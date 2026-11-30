@@ -89,6 +89,11 @@ class StripPlan:
         return sum(sizes)
 
 
+# Почему файл пропускается (StripPlan.warning) — вкладка по ним объясняет, что делать.
+WARN_ALL = "удалились бы все озвучки"
+WARN_DEFAULT = "удаляется озвучка по умолчанию — сначала поставьте другую"
+
+
 def plan(files, keys) -> list[StripPlan]:
     """Что удалить в каждом файле: все аудиодорожки с ключами `keys`
     (core.audio_identity — по названию и языку, как в выборе по умолчанию)."""
@@ -101,9 +106,9 @@ def plan(files, keys) -> list[StripPlan]:
         drop = [t for t in f.audio if core.audio_identity(t) in keys]
         warning = ""
         if drop and len(drop) == len(f.audio):
-            warning = "удалились бы все озвучки"
+            warning = WARN_ALL
         elif any(t.default for t in drop):
-            warning = "удаляется озвучка по умолчанию — сначала поставьте другую"
+            warning = WARN_DEFAULT
         plans.append(StripPlan(f, drop, warning))
     return plans
 

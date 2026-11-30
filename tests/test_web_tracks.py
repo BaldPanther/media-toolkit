@@ -230,7 +230,8 @@ def test_strip_asks_then_runs_and_rescans(env, monkeypatch):
     assert ask["id"] == "strip"
     assert "Удалить озвучки «LostFilm [rus]»\nиз файлов: 1." in ask["text"]
     assert "Освободится около 200 МБ." in ask["text"]
-    assert "С предупреждениями (будут пропущены): 1." in ask["text"]
+    assert "Будут пропущены файлы, где по умолчанию стоит «LostFilm [rus]»: 1 — озвучку по " \
+           "умолчанию удалить нельзя. Сначала выберите в «Аудио»" in ask["text"]
     assert done == []
     run = c.post("/api/tracks/strip", json={"answers": {"strip": True}}).get_json()
     assert run["job"]["title"] == "Удаление озвучек"
@@ -283,5 +284,14 @@ def test_strip_nothing_chosen_or_nothing_to_do(env, monkeypatch):
     _strip_env(st, monkeypatch, [_sized("S01E01.mkv")])
     assert c.post("/api/tracks/strip", json={}).get_json()["message"]["title"] == "Ничего не отмечено"
     c.post("/api/tracks/strip_choice", json={"ids": [_strip_id(c, "Original")]})
+    # Original стоит по умолчанию — объясняем, что сделать сначала.
     msg = c.post("/api/tracks/strip", json={}).get_json()["message"]
-    assert msg["title"] == "Нечего удалять" and "колонке «Удалить»" in msg["text"]
+    assert msg["title"] == "Озвучку по умолчанию удалить нельзя"
+    assert msg["text"] == ("В этих файлах по умолчанию стоит «Original [eng]». Сначала выберите в "
+                           "«Аудио» другую озвучку и нажмите «Применить (дорожки/субтитры)», "
+                           "потом удаляйте.")
+    # Отмечены обе озвучки — в файле не осталось бы ни одной.
+    c.post("/api/tracks/strip_choice", json={"ids": [_strip_id(c, "Original"), _strip_id(c, "LostFilm")]})
+    msg = c.post("/api/tracks/strip", json={}).get_json()["message"]
+    assert msg["title"] == "Нечего удалять"
+    assert msg["text"] == "В этих файлах удалились бы все озвучки — хотя бы одна должна остаться."

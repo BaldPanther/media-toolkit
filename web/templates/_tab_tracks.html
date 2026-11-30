@@ -84,7 +84,7 @@
         x-show="scope === 'sel'"> — по выделенным</span>
     </span>
     <button type="button" class="btn" @click="strip()" :class="{ 'btn-primary btn-next': stripNext }"
-            :disabled="$store.app.busy || stripCount('change') === 0">
+            :disabled="$store.app.busy || !stripOn">
       <svg class="icon"><use href="#i-trash"/></svg>Удалить отмеченные озвучки
     </button>
   </section>

@@ -330,6 +330,29 @@ def strip_choice():
     return jsonify({"ok": True})
 
 
+def _skipped_text(skipped, whole: bool) -> str:
+    """Почему файлы пропускаются и что сделать. whole — пропускаются все, удалять
+    нечего (сообщение вместо вопроса «Удалить?»)."""
+    default = [p for p in skipped if p.warning == strip.WARN_DEFAULT]
+    every = [p for p in skipped if p.warning == strip.WARN_ALL]
+    parts = []
+    if default:
+        names = _quoted(sorted({core.audio_label(t) for p in default for t in p.drop if t.default}))
+        how = ("Сначала выберите в «Аудио» другую озвучку и нажмите «Применить "
+               "(дорожки/субтитры)», потом удаляйте.")
+        if whole and not every:
+            parts.append(f"В этих файлах по умолчанию стоит {names}. {how}")
+        else:
+            parts.append(f"Будут пропущены файлы, где по умолчанию стоит {names}: {len(default)} — "
+                         f"озвучку по умолчанию удалить нельзя. {how}")
+    if every and whole and not default:
+        parts.append("В этих файлах удалились бы все озвучки — хотя бы одна должна остаться.")
+    elif every:
+        parts.append(f"Будут пропущены файлы, где удалились бы все озвучки: {len(every)} — "
+                     "хотя бы одна должна остаться.")
+    return "\n\n".join(parts)
+
+
 @bp.post("/api/tracks/strip")
 def strip_apply():
     """«Удалить озвучки»: перепаковка без отмеченных озвучек (strip.py).
@@ -350,11 +373,12 @@ def strip_apply():
         raise UserError("MKVToolNix не найден", "Нужны " + ", ".join(missing) + ".")
     plans = t.strip_plans(files)
     todo = [p for p in plans if p.todo]
-    warns = sum(1 for p in plans if p.warning and not p.file.error)
+    skipped = [p for p in plans if p.warning and not p.file.error]
     if not todo:
-        if warns:
-            raise Info("Нечего удалять", "Все файлы с отмеченными озвучками пропускаются — "
-                                         "почему, видно в колонке «Удалить».")
+        if skipped and all(p.warning == strip.WARN_DEFAULT for p in skipped):
+            raise Info("Озвучку по умолчанию удалить нельзя", _skipped_text(skipped, whole=True))
+        if skipped:
+            raise Info("Нечего удалять", _skipped_text(skipped, whole=True))
         raise Info("Нечего удалять", "В этих файлах нет отмеченных озвучек.")
 
     owners, qbit_error = t.torrent_owners([p.file.path for p in todo])
@@ -378,8 +402,8 @@ def strip_apply():
             f"из файлов: {len(todo)}{t.scope_phrase(data)}.")
     if known:
         text += f"\nОсвободится {'не меньше ' if None in sizes else 'около '}{fmt_size(known)}."
-    if warns:
-        text += f"\nС предупреждениями (будут пропущены): {warns}."
+    if skipped:
+        text += "\n\n" + _skipped_text(skipped, whole=False)
     if seeding:
         text += (f"\nЕщё в раздаче qBittorrent (будут пропущены): {len(seeding)} — "
                  f"сначала уберите раздачу {torrents}.")
