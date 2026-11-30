@@ -104,6 +104,7 @@ class Item:
     replaces: str = ""             # хеш старой версии, которую эта обновляет
     update_step: str = ""          # шаг обновления: "" → «rename» → «check»
     update_since: float = 0.0      # когда запущена перепроверка
+    redo: bool = False             # «Заново»: снять прежние «не загружать» перед раскладкой
 
 
 # --------------------------------------------------------------------------- #
@@ -398,6 +399,7 @@ class Autopilot:
             item = self.items.get(torrent_hash)
             if item is not None and item.status in (ERROR, SKIP, DONE, ASK):
                 item.status, item.error, item.warned = NEW, "", False
+                item.redo = True
         self._wake.set()
 
     # ------------------------------------------------------------ проверка --
@@ -642,18 +644,31 @@ class Autopilot:
                 # режиссёрская версия — склеенными сериями (`packs`).
                 maze = packs.tvmaze_specials(tmdb_id, meta.tmdb_key)
                 pack = packs.layout(full, nb, packs.tmdb_runtimes(tmdb_id, meta.tmdb_key), maze)
-                tracker = self._tracker_episodes(item, full, nb, pack) if nb.grouped else pack
+                single = self._torrent_season(item, full, pack, tmdb_id, meta)
+                tracker = (self._tracker_episodes(item, full, nb, pack, single) if nb.grouped
+                           else self._season_episodes(full, pack, single))
                 minis = set() if search.load_prefs().minis else packs.minis(full)
+                if item.redo:
+                    # «Заново»: прежние «не загружать» — от прошлой раскладки, нужное
+                    # отметится снова (`_skip_unwanted`, `_skip_owned`).
+                    client.set_file_priority(torrent.hash, [f.index for f in torrent.files], 1)
+                    item.redo = False
                 skipped = self._skip_unwanted(item, torrent, client, tracker, minis)
                 extra = {p: s for p, s in extra.items() if p not in skipped}
                 scan = library.scan_folder(folder, extra)
                 if nb.grouped:
                     info, overrides = self._grouped_info(tmdb_id, meta, nb, scan, tracker)
                 else:
-                    info = metadata.fetch(item.kind, tmdb_id, meta, seasons=scan.seasons(),
-                                          season_sizes=scan.season_sizes())
                     videos = set(scan.videos)
                     overrides = {v: se for v, se in tracker.items() if v in videos}
+                    sizes: dict[int, int] = {}
+                    for v in scan.videos:
+                        season, numbers = overrides.get(v) or scan.episodes_of(v)
+                        if season is not None:
+                            sizes[season] = sizes.get(season, 0) + max(len(numbers), 1)
+                    info = metadata.fetch(item.kind, tmdb_id, meta,
+                                          seasons=sorted(set(sizes) | set(scan.season_dirs.values())),
+                                          season_sizes=sizes)
                 overrides.update(packs.specials(
                     scan, info, self._specials_taken(tmdb_id, meta, files),
                     packs.tmdb_movies(info, meta.tmdb_key, meta.meta_language), maze))
@@ -699,19 +714,49 @@ class Autopilot:
                  + (f", уже есть в медиатеке — не загружать: {owned}" if owned else ""))
         self._kodi(item.root, roots)
 
-    def _tracker_episodes(self, item: Item, scan, nb, pack=None) -> dict:
+    @staticmethod
+    def _explicit_season(scan, video) -> bool:
+        """Сезон видео написан: «S02E05» в имени или папка «Season 2»."""
+        return library.parse_episodes(video)[0] is not None or video.parent in scan.season_dirs
+
+    def _torrent_season(self, item: Item, scan, pack, tmdb_id: int, meta) -> int | None:
+        """Сезон раздачи одного сезона: из поиска, пометкой в названии («[S02]», «ТВ-2»)
+        или числом за названием тайтла («Cyberpunk: Edgerunners 2» у AniLiberty, у
+        раздачи, добавленной мимо поиска). Нужен, только если у какой-то серии сезон не
+        написан — иначе названия у TMDb не спрашиваются. Несколько сезонов — None."""
+        seasons = item.seasons or search.parse_title(item.name).get("seasons", [])
+        if not seasons and any(v not in pack and scan.episodes_of(v)[1]
+                               and not self._explicit_season(scan, v) for v in scan.videos):
+            title = search.title_info(library.TV, tmdb_id, meta.tmdb_key)
+            n = search.sequel_season(item.name, title.names, [s.number for s in title.seasons])
+            seasons = [n] if n else []
+        return seasons[0] if len(seasons) == 1 else None
+
+    def _season_episodes(self, scan, pack, single: int | None) -> dict:
+        """Обычный сериал: серии, у которых сезон не написан (раздача одного сезона
+        плоской папкой: «Cyberpunk_Edgerunners_2_[01].mkv»), — в сезон раздачи
+        `single`, а не в первый. → {видео: (сезон, [серии])} поверх сборника `pack`."""
+        out = dict(pack or {})
+        if single is None:
+            return out
+        for v in scan.videos:
+            season, numbers = scan.episodes_of(v)
+            if v not in out and numbers and season != 0 and not self._explicit_season(scan, v):
+                out[v] = (single, numbers)
+        return out
+
+    def _tracker_episodes(self, item: Item, scan, nb, pack=None, single=None) -> dict:
         """Серии аниме со сквозной нумерацией в TMDb → {видео: (сезон, [серии])} в
         нумерации трекеров: «[ТВ-3] - 02», «S03E02» и сквозное «50» — одна (3, [2]).
-        `pack` — уже разобранные серии сборника (`packs.layout`). Спецвыпуски и видео
-        без номера — как есть, их разберёт план."""
-        seasons = item.seasons or search.parse_title(item.name).get("seasons", [])
-        single = seasons[0] if len(seasons) == 1 else None
+        `pack` — уже разобранные серии сборника (`packs.layout`), `single` — сезон
+        раздачи (`_torrent_season`). Спецвыпуски и видео без номера — как есть, их
+        разберёт план."""
         out = dict(pack or {})
         for v in scan.videos:
             season, numbers = scan.episodes_of(v)
             if v in out or not numbers or season == 0:
                 continue
-            explicit = library.parse_episodes(v)[0] is not None or v.parent in scan.season_dirs
+            explicit = self._explicit_season(scan, v)
             season, episode = nb.place(numbers[0], season if explicit else single)
             out[v] = (season, [episode])
         return out

@@ -40,6 +40,68 @@ def test_parse_title_episodes_quality_hdr_dv():
     assert search.parse_title("Show [S01-03] 1080p")["seasons"] == [1, 2, 3]
 
 
+def test_parse_title_aniliberty_episodes_in_brackets():
+    p = search.parse_title("Киберпанк: Бегущие по краю 2 / Cyberpunk: Edgerunners 2 / 2026 / "
+                           "[WEB-DL 1080p][HEVC][1-10]")
+    assert p["episodes"] == [1, 10, 0] and "seasons" not in p
+    assert search.parse_title("Show / 2026 / [WEB-DL 1080p][AVC][1]")["episodes"] == [1, 1, 0]
+    # Год и качество в скобках — не серии; «из» важнее скобок.
+    assert "episodes" not in search.parse_title("Show [2026] [1080p]")
+    assert search.parse_title("Show [1-7 из 12] [3]")["episodes"] == [1, 7, 12]
+
+
+def test_sequel_season_number_right_after_title():
+    names = ["Cyberpunk: Edgerunners", "Киберпанк: Бегущие по краю", "Киберпанк: Бегущие по краю 2"]
+    seasons = [1, 2]
+    assert search.sequel_season("Киберпанк: Бегущие по краю 2 / Cyberpunk: Edgerunners 2 / 2026 / "
+                                "[WEB-DL 1080p][HEVC][1-10]", names, seasons) == 2
+    # Имя папки и файла раздачи — подчёркивания и без двоеточия.
+    assert search.sequel_season("Cyberpunk Edgerunners 2 - AniLiberty [WEB-DL 1080p]", names, seasons) == 2
+    assert search.sequel_season("Cyberpunk_Edgerunners_2_[01].mkv", names, seasons) == 2
+    assert search.sequel_season("Overlord III [1-13]", ["Overlord"], [1, 2, 3, 4]) == 3
+    # Первый сезон, сезона нет у тайтла, серии, год — не сезон.
+    assert search.sequel_season("Киберпанк: Бегущие по краю / 2022 / [1-10]", names, seasons) is None
+    assert search.sequel_season("Cyberpunk: Edgerunners 1", names, seasons) is None
+    assert search.sequel_season("Cyberpunk: Edgerunners 3", names, seasons) is None
+    assert search.sequel_season("Cyberpunk: Edgerunners 2-8 из 10", names, seasons) is None
+    assert search.sequel_season("Cyberpunk: Edgerunners 2 - 8 из 10", names, seasons) is None
+    assert search.sequel_season("Cyberpunk: Edgerunners 2022", names, seasons) is None
+    assert search.sequel_season("Cyberpunk: Edgerunners x264", names, seasons) is None
+    # «Show 2 - 01» — аниме-имя файла: сезон 2, серия 1.
+    assert search.sequel_season("[Group] Cyberpunk Edgerunners 2 - 01 (1080p).mkv", names, seasons) == 2
+
+
+def test_find_gives_aniliberty_season_and_drops_its_old_versions(monkeypatch):
+    def ani(eps, h, codec="HEVC", sid=10, year=2026, sequel=" 2"):
+        item = _item("aniliberty", f"Тёмная материя{sequel} / Dark Matter{sequel} / {year} / "
+                     f"[WEB-DL 1080p][{codec}][{eps}]", h=h, sid=sid, seasons=(), year=year,
+                     types=())
+        item["url"] = f"https://aniliberty.top/anime/releases/release/dark-matter-2?hash={h}"
+        return item
+
+    monkeypatch.setattr(search.net, "get_json", lambda url, timeout=None, **kw: [
+        ani("1-10", "1" * 40, sid=69), ani("1-7", "2" * 40, sid=38), ani("1", "3" * 40, sid=12),
+        ani("1-9", "4" * 40, codec="AVC"), ani("1-10", "5" * 40, codec="AVC"),
+        _item("rutor", "Тёмная материя [S02] 1-7 из 10", h="6" * 40, seasons=(2,), year=2026)])
+    monkeypatch.setattr(search, "check_alive", lambda cards, seasons=(): None)
+    rels = search.find(_title(), sources=[{"type": "jacred", "url": "https://jac.red"}])
+    by_hash = {r.hash[0]: r for r in rels}
+    # Из версий одной страницы остаются полные — своя на каждый кодек; чужая страница
+    # (rutor) с серий меньше — не версия.
+    assert sorted(by_hash) == ["1", "5", "6"]
+    assert by_hash["1"].seasons == [2] and by_hash["1"].episodes[:2] == [1, 10]
+    assert search.complete(by_hash["1"], _title(), [2])
+
+
+def test_seasonless_release_complete_against_selected_season():
+    rel = search._from_jacred(_item("aniliberty", "Тёмная материя / 2024 / [WEBRip 1080p][1-9]",
+                                    seasons=()))
+    assert rel.seasons == [] and rel.episodes == [1, 9, 0]
+    assert search.complete(rel, _title(), [1])
+    assert rel.episodes == [1, 9, 0]                 # сезон выбран, а не раздачи — не пишется
+    assert not search.complete(rel, _title(), [2])   # во втором — 10
+
+
 def test_group_merges_same_hash_across_trackers():
     rels = _releases([
         _item("rutor", "Тёмная материя [S01] 1080p", sid=5, voices=["LostFilm"]),

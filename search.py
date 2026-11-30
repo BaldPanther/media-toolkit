@@ -395,6 +395,8 @@ class Release:
 _BTIH = re.compile(r"urn:btih:([0-9a-fA-F]{40}|[A-Za-z2-7]{32})")
 _EPISODES = re.compile(
     r"(?:(\d{1,4})\s*[-–]\s*)?(\d{1,4})\s*(?:сери[яий]\s*)?из\s*(\d{1,4})", re.I)
+# AniLiberty: серии в скобках без «из» — «… / 2026 / [WEB-DL 1080p][HEVC][1-10]», «[1]».
+_BRACKET_EPISODES = re.compile(r"\[(\d{1,3})(?:\s*[-–]\s*(\d{1,3}))?\]")
 _DV = re.compile(r"dolby\s*vision|\bdovi\b|\bdv\b", re.I)
 _HDR = re.compile(r"\bhdr(?:10\+?)?\b", re.I)
 # Кодек видео: HEVC (x265), AVC (x264), AV1 — см. CODEC_FACTOR.
@@ -447,6 +449,11 @@ def parse_title(text: str) -> dict:
         first = int(m.group(1)) if m.group(1) else last
         if 0 < last <= total < 2000:
             out["episodes"] = [first, last, total]
+    elif b := _BRACKET_EPISODES.search(text or ""):
+        first = int(b.group(1))
+        last = int(b.group(2) or first)
+        if 0 < first <= last:
+            out["episodes"] = [first, last, 0]          # всего — из TMDb, см. complete()
     q = _QUALITY.search(text or "")
     if q:
         out["quality"] = int(q.group(1)) if q.group(1) else 2160
@@ -477,6 +484,34 @@ def parse_title(text: str) -> dict:
     elif m := _TV_PART.search(text or ""):
         out["seasons"] = [int(m.group(1) or m.group(2))]
     return out
+
+
+_ROMAN = {"ii": 2, "iii": 3, "iv": 4, "v": 5, "vi": 6, "vii": 7, "viii": 8, "ix": 9, "x": 10}
+
+
+def sequel_season(text: str, names, seasons) -> int | None:
+    """Сезон числом сразу за названием тайтла — так пишет AniLiberty: «Киберпанк: Бегущие
+    по краю 2 / Cyberpunk: Edgerunners 2 / 2026 / [1-10]», «Overlord III»; так же в
+    имени папки и файла раздачи — «Cyberpunk_Edgerunners_2_[01].mkv».
+
+    `names` — названия тайтла, `seasons` — номера его сезонов. Сезон — только второй
+    и дальше, который у тайтла есть: «Loaded Weapon 1» — не сезон. Число серий за
+    названием («Show 2-8», «Show 2 - 8 из 12») — тоже. Разные числа — None."""
+    have = {int(n) for n in seasons}
+    found = set()
+    text = (text or "").casefold().replace("ё", "е")
+    for name in names:
+        words = re.findall(r"[^\W_]+", name.casefold().replace("ё", "е"))
+        if not words:
+            continue
+        pattern = (r"(?<![^\W_])" + r"[\W_]+".join(map(re.escape, words))
+                   + r"[\s._]+(\d{1,2}|[ivx]{1,4})(?![^\W_])"
+                   + r"(?!-\d)(?!\s*[-–]\s*\d{1,4}\s*(?:сери\w*\s*)?(?:из|of)\b)")
+        for m in re.finditer(pattern, text):
+            n = int(m.group(1)) if m.group(1).isdigit() else _ROMAN.get(m.group(1), 0)
+            if n >= 2 and n in have:
+                found.add(n)
+    return found.pop() if len(found) == 1 else None
 
 
 def russian(rel: Release) -> bool:
@@ -1134,14 +1169,41 @@ def find(title: Title, sources=None, log=None, seasons=()) -> list[Release]:
     warming.shutdown(wait=True)     # начатую порцию — дождаться: иначе check_alive спросил бы
                                     # о тех же хешах ещё раз
     items = [r for part in parts for r in part]
+    numbers = [s.number for s in title.seasons]
     for r in items:
         r.seeds_at = r.seeds_at or r.updated
+        if title.kind == library.TV and not r.seasons:
+            n = sequel_season(r.title, title.names, numbers)
+            r.seasons = [n] if n else []
     # Живость — только у подходящих тайтлу (тип, год): остальные jac.red нашёл по
     # созвучию, их не покажут.
-    out = group(items, live=lambda cards: check_alive([c for c in cards if fits(c, title)], seasons))
+    out = drop_old_versions(
+        group(items, live=lambda cards: check_alive([c for c in cards if fits(c, title)], seasons)))
     for r in out:
         count_in_season(r, title)
     return out
+
+
+def _version_page(url: str) -> str:
+    """Страница раздачи, у которой каждая версия — своя ссылка: у AniLiberty
+    «…/release/cyberpunk-edgerunners-2?hash=…», страница одна."""
+    return page_key(re.sub(r"[?&]hash=[0-9A-Za-z]+", "", url))
+
+
+def drop_old_versions(rels: list[Release]) -> list[Release]:
+    """Без прежних версий раздачи, которая обновляется новым торрентом: AniLiberty
+    выкладывает новый с каждой серией ([1], [1-2] … [1-10]), а jac.red помнит все — у
+    старых остаются сиды тех, кто их скачал. Прежняя — с той же страницы, в том же
+    качестве, кодеке и источнике, у неё серий меньше, чем у другой."""
+    pages: dict[tuple, list[Release]] = {}
+    for r in rels:
+        if len(r.episodes) == 3:
+            for url in {_version_page(u) for _, u in r.trackers if u}:
+                key = (url, r.quality, r.codec, r.source, tuple(sorted(r.seasons)))
+                pages.setdefault(key, []).append(r)
+    old = {id(a) for same in pages.values() for a in same
+           if any(b.episodes[0] <= a.episodes[0] and b.episodes[1] > a.episodes[1] for b in same)}
+    return [r for r in rels if id(r) not in old]
 
 
 def count_in_season(rel: Release, title: Title) -> None:
@@ -1278,12 +1340,14 @@ def complete(rel: Release, title: Title, seasons=()) -> bool:
             rel.episodes = [rel.episodes[0], rel.episodes[1], s.episodes]
     if rel.episodes:
         first, last, total = rel.episodes
-        if first <= 1 and len(rel.seasons) == 1:
+        # Без сезона в названии («… / 2022 / [1-10]» у AniLiberty) раздача показана под
+        # выбранным сезоном (по году, `fits`) — серии сверяются с ним, в раздачу не пишутся.
+        own = rel.seasons or (list(seasons) if len(seasons) == 1 else [])
+        s = title.season(own[0]) if len(own) == 1 else None
+        if first <= 1 and s is not None and s.episodes and last >= s.episodes:
             # Сезон аниме выходит частями: трекер пишет «1-12 из 24», а TMDb пока
             # знает 12 — все вышедшие серии сезона в раздаче есть.
-            s = title.season(rel.seasons[0])
-            if s is not None and s.episodes and last >= s.episodes:
-                return True
+            return True
         return bool(total) and last >= total and first <= 1
     if rel.pack and rel.seasons:
         return (set(seasons or rel.seasons) <= set(rel.seasons)

@@ -42,6 +42,9 @@ def env(tmp_path, monkeypatch):
     monkeypatch.setattr(numbering, "for_title", lambda tmdb_id, key: numbering.Numbering())
     monkeypatch.setattr(packs, "tmdb_movies", lambda info, key, language: lambda title, year: None)
     monkeypatch.setattr(packs, "tvmaze_specials", lambda tmdb_id, key: lambda: [])
+    monkeypatch.setattr(search, "title_info", lambda kind, tmdb_id, key: search.Title(
+        kind, tmdb_id, "Show", 2026, names=["Show"],
+        seasons=[search.Season(1, 2, 2026), search.Season(2, 2, 2026)]))
     return tv, fake, hits
 
 
@@ -226,6 +229,39 @@ def test_episodes_already_in_library_are_not_downloaded(env):
     assert [new for _, new in fake.renamed] == ["Show (2026)/Season 01/Show - S01E02 - Ep 2.mkv"]
     assert have.read_bytes() == b"old"
     assert ("start", "h1") in fake.events and not item.hold
+
+
+def test_flat_sequel_torrent_goes_to_its_season_not_first(env, monkeypatch):
+    tv, fake, hits = env
+    hits.clear()
+    # Первый сезон уже лежит; раздача AniLiberty второго — без «S02» и папки сезона,
+    # сезон только числом за названием: «Show 2», файлы «Show_2_[01].mkv».
+    for n in (1, 2):
+        have = tv / "Show (2026)" / "Season 01" / f"Show - S01E0{n} - Э{n}.mkv"
+        have.parent.mkdir(parents=True, exist_ok=True)
+        have.write_bytes(b"old")
+    info, calls = _info(), []
+    for n in (1, 2):
+        info.episodes[(2, n)] = metadata.EpisodeInfo(2, n, title=f"Э2{n}", title_en=f"Ep 2x{n}")
+    monkeypatch.setattr(metadata, "fetch",
+                        lambda kind, tmdb_id, s, **kw: calls.append(kw) or info)
+    root = "Show 2 - AniLiberty [WEB-DL 1080p]"
+    fake.add("ani", {f"{root}/Show_2_[01].mkv": 100, f"{root}/Show_2_[02].mkv": 100})
+    ap = autopilot.Autopilot()
+    ap.expect("ani", library.TV, 1, "Шоу 2 / Show 2 / 2026 / [WEB-DL 1080p][AVC][1-2]", hold=True)
+    ap.tick()
+    item = ap.items["ani"]
+    assert item.status == autopilot.DONE, item.error
+    assert calls[-1]["seasons"] == [2] and calls[-1]["season_sizes"] == {2: 2}
+    assert getattr(fake, "priorities", []) == []    # первый сезон тут ни при чём
+    assert sorted(new for _, new in fake.renamed) == [
+        "Show (2026)/Season 02/Show - S02E01 - Ep 2x1.mkv",
+        "Show (2026)/Season 02/Show - S02E02 - Ep 2x2.mkv"]
+    # «Заново» снимает прежние «не загружать» — нужное отметится снова.
+    ap.retry("ani")
+    ap.tick()
+    assert fake.priorities == [("ani", [0, 1], 1)] and ap.items["ani"].status == autopilot.DONE
+    assert not ap.items["ani"].redo
 
 
 fetched = []           # аргументы metadata.fetch в тестах аниме
