@@ -64,6 +64,35 @@
 
   <section class="card">
     <div class="card-head">
+      <h2>Удалить озвучки</h2><span class="sub">файл пересобирается без них — видео не перекодируется</span>
+    </div>
+    <p class="small muted" x-show="!hasFiles()">Озвучки появятся здесь после сканирования.</p>
+    <div class="strip-list" x-show="hasFiles()">
+      <template x-for="o in t.strip_options || []" :key="o.id">
+        <label class="check" :class="{ disabled: $store.app.busy || o.default }"
+               :title="o.default ? 'Выбрана по умолчанию — её не удалить' : ''">
+          <input type="checkbox" :checked="stripChoice.includes(o.id)" :disabled="$store.app.busy || o.default"
+                 @change="toggleStrip(o.id, $event.target.checked)">
+          <span><span x-text="o.label"></span><span class="muted" x-show="o.size" x-text="' · ' + o.size"></span></span>
+        </label>
+      </template>
+    </div>
+    <div class="card-foot">
+      <button type="button" class="btn" @click="strip()" :class="{ 'btn-primary btn-next': stripNext }"
+              :disabled="$store.app.busy || stripCount('change') === 0">
+        <svg class="icon"><use href="#i-trash"/></svg>Удалить отмеченные озвучки
+      </button>
+      <span class="small muted" x-show="stripOn">
+        Файлов: <b class="accent-text" x-text="stripCount('change')"></b><span x-show="stripSize()">,
+          освободится <b x-text="stripSize()"></b></span>,
+        предупреждений: <b :class="stripCount('warn') > 0 ? 'warn-text' : ''" x-text="stripCount('warn')"></b><span
+          x-show="scope === 'sel'"> — по выделенным</span>
+      </span>
+    </div>
+  </section>
+
+  <section class="card">
+    <div class="card-head">
       <h2>Файлы</h2>
       <span class="sub" x-show="hasFiles()" x-text="rows.length + ' ' + fmt.plural(rows.length, 'файл', 'файла', 'файлов')"></span>
       <div class="spacer"></div>
@@ -87,12 +116,12 @@
           <tr>
             <th class="check-cell"><label class="check"><input type="checkbox" :checked="allSelected()" @change="toggleAll()" title="Выделить все"></label></th>
             <th>Файл</th><th>Аудио сейчас</th><th>→ Новая аудио</th>
-            <th>Субтитры сейчас</th><th>→ Новые субтитры</th><th>Статус</th>
+            <th>Субтитры сейчас</th><th>→ Новые субтитры</th><th x-show="stripOn">Удалить</th><th>Статус</th>
           </tr>
         </thead>
         <tbody>
           <template x-for="(r, i) in rows" :key="r.path">
-            <tr class="clickable" :class="{ dim: r.kind === 'nochange' || r.kind === 'ok' || !inScope(r), selected: sel[r.path] }"
+            <tr class="clickable" :class="{ dim: dim(r), selected: sel[r.path] }"
                 @click="rowClick($event, r, i)">
               <td class="check-cell" @click.stop><label class="check"><input type="checkbox" :checked="sel[r.path]" @change="toggleRow(r, i)"></label></td>
               <td class="file" x-text="r.file" :title="r.path"></td>
@@ -100,7 +129,11 @@
               <td :class="{ 'accent-text': r.kind === 'change' && r.anew !== '(не трогаем)' }" x-text="r.anew"></td>
               <td x-text="r.scur"></td>
               <td :class="{ 'accent-text': r.kind === 'change' && r.snew !== '(не трогаем)' }" x-text="r.snew"></td>
-              <td><span class="badge" :class="badge(r.kind)" x-text="r.status"></span></td>
+              <td x-show="stripOn" :class="{ 'accent-text': r.strip_kind === 'change', 'warn-text': r.strip_kind === 'warn' }"
+                  :title="r.strip_title" x-text="r.strip"></td>
+              <!-- «не трогаем» — про дорожки по умолчанию; у файла, из которого удаляются озвучки, не пишем -->
+              <td><span class="badge" :class="badge(r.kind)" x-text="r.status"
+                        x-show="!(r.kind === 'nochange' && r.strip_kind)"></span></td>
             </tr>
           </template>
         </tbody>

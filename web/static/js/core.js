@@ -28,6 +28,10 @@ const fmt = {
     }
     return s;
   },
+  // Байты → «1.9 ГБ» / «430 МБ» — как пишет сервер.
+  size(n) {
+    return n >= 1024 ** 3 ? `${(n / 1024 ** 3).toFixed(1)} ГБ` : `${Math.round(n / 1024 ** 2)} МБ`;
+  },
   plural(n, one, few, many) {
     const a = Math.abs(n) % 100, b = a % 10;
     if (a > 10 && a < 20) return many;

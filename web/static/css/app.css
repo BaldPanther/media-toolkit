@@ -403,6 +403,7 @@ select.input option { background: var(--surface-2); color: var(--text); }
 .tracks-top { display: grid; grid-template-columns: minmax(0, 3fr) minmax(0, 2fr); gap: var(--gap); }
 .tracks-choice { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--gap); }
 .tracks-choice select { width: 100%; }
+.strip-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: 8px 20px; }
 @media (max-width: 1100px) { .tracks-top { grid-template-columns: 1fr; } }
 @media (max-width: 640px) { .tracks-choice { grid-template-columns: 1fr; } }
 

@@ -1,7 +1,9 @@
-"""Вкладка «Дорожки и субтитры»: дорожки по умолчанию в MKV и русские .ru.srt.
+"""Вкладка «Дорожки и субтитры»: дорожки по умолчанию в MKV, удаление лишних
+озвучек и русские .ru.srt.
 
-Логика — в `core` (сканирование, план, mkvpropedit) и `subs` (subliminal);
-здесь выбор дорожек, предпросмотр, подтверждение и запуск в фоне.
+Логика — в `core` (сканирование, план, mkvpropedit), `strip` (перепаковка без
+озвучек) и `subs` (subliminal); здесь выбор дорожек, предпросмотр,
+подтверждение и запуск в фоне.
 """
 from __future__ import annotations
 
@@ -11,6 +13,9 @@ from pathlib import Path
 from flask import Blueprint, current_app, jsonify
 
 import core
+import metaconf
+import qbit
+import strip
 from web import replies
 from web.replies import Info, UserError
 
@@ -23,6 +28,14 @@ def _option_id(key: tuple) -> str:
     return json.dumps(list(key), ensure_ascii=False)
 
 
+def fmt_size(n: int) -> str:
+    return f"{n / 1024 ** 3:.1f} ГБ" if n >= 1024 ** 3 else f"{n / 1024 ** 2:.0f} МБ"
+
+
+def _quoted(names) -> str:
+    return ", ".join(f"«{n}»" for n in names)
+
+
 class TracksTab:
     def __init__(self, state):
         self.st = state
@@ -31,6 +44,7 @@ class TracksTab:
         self.total = 0
         self.audio_key: tuple | None = None          # None — «не трогать»
         self.sub_key: tuple | None = None            # None — «не трогать», SUB_DISABLE — выключить
+        self.strip_keys: set[tuple] = set()          # озвучки, отмеченные на удаление
         self.subs_only_missing = True
         self.subs_status = ""
 
@@ -46,14 +60,44 @@ class TracksTab:
                 self.audio_key = None
             if self.sub_key not in {o.key for o in self.sub_options} | {core.SUB_DISABLE}:
                 self.sub_key = None
+            # Удалённые озвучки из файлов пропали — и из отмеченных тоже.
+            self.strip_keys &= {o.key for o in self.audio_options}
         else:
             self.audio_key = self.sub_key = None
+            self.strip_keys = set()
         self.subs_status = ""
 
     # ------------------------------------------------------------- план --
     def plans(self, files=None):
         return core.plan_changes(self.st.files if files is None else files,
                                  self.audio_key, self.sub_key)
+
+    def strip_plans(self, files=None):
+        return strip.plan(self.st.files if files is None else files, self.strip_keys)
+
+    def strip_names(self) -> list[str]:
+        return [o.label for o in self.audio_options if o.key in self.strip_keys]
+
+    def torrent_owners(self, paths) -> tuple[dict[str, str], str]:
+        """Какие файлы ещё в раздачах qBittorrent: путь → название раздачи.
+
+        Вторым — почему не удалось спросить qBittorrent ("" — ответил или не
+        настроен). Это сеть, но быстрая: список раздач и файлы тех, что в папке.
+        """
+        meta = metaconf.load_settings()
+        try:
+            found = qbit.torrents_in(self.st.path, qbit.load_settings(),
+                                     meta.tv_roots + meta.movies_roots)
+        except qbit.QbitError as e:
+            return {}, str(e)
+        if found is None:
+            return {}, ""
+        owners = {}
+        for p in paths:
+            torrent = found.owner(p)
+            if torrent is not None:
+                owners[str(p)] = torrent.name
+        return owners, ""
 
     def scope(self, data: dict) -> list:
         """Файлы, к которым применять: все или выделенные в таблице («Применять к»)."""
@@ -77,10 +121,25 @@ class TracksTab:
         d = [t for t in tracks if t.default]
         return d[0].label() if d else "—"
 
+    @staticmethod
+    def _strip_cell(sp: strip.StripPlan) -> dict:
+        """Колонка «Удалить»: сколько озвучек уйдёт из файла и сколько это места."""
+        if sp.file.error or not sp.drop:
+            return {"strip": "", "strip_kind": "", "strip_title": "", "strip_bytes": None}
+        names = ", ".join(t.label() for t in sp.drop)
+        if sp.warning:
+            return {"strip": f"⚠ {sp.warning}", "strip_kind": "warn", "strip_title": names,
+                    "strip_bytes": None}
+        text = f"−{len(sp.drop)}"
+        if sp.saved is not None:
+            text += f" · {fmt_size(sp.saved)}"
+        return {"strip": text, "strip_kind": "change", "strip_title": names,
+                "strip_bytes": sp.saved}
+
     def _rows(self):
         rows, n_change, n_warn = [], 0, 0
         base = Path(self.st.path) if self.st.path else None
-        for plan in self.plans():
+        for plan, sp in zip(self.plans(), self.strip_plans()):
             f = plan.file
             name = f.path.name
             if base is not None and base.is_dir():
@@ -91,7 +150,7 @@ class TracksTab:
             if f.error:
                 rows.append({"file": name, "path": str(f.path), "acur": "", "anew": "",
                              "scur": "", "snew": "", "status": f"ошибка: {f.error}",
-                             "kind": "error"})
+                             "kind": "error", **self._strip_cell(sp)})
                 n_warn += 1
                 continue
             if self.audio_key is None:
@@ -122,11 +181,28 @@ class TracksTab:
             rows.append({"file": name, "path": str(f.path),
                          "acur": self._cur_default(f.audio), "anew": anew,
                          "scur": self._cur_default(f.subtitles), "snew": snew,
-                         "status": status, "kind": kind})
+                         "status": status, "kind": kind, **self._strip_cell(sp)})
         return rows, n_change, n_warn
 
     def _opt_text(self, o: core.Option) -> str:
         return f"{o.label} — {o.count}/{self.total}"
+
+    def _strip_options(self) -> list[dict]:
+        """Озвучки для «Удалить озвучки» и сколько места они занимают во всех файлах.
+        Размер — из статистики дорожек; у части файлов её нет — «не меньше»."""
+        out = []
+        for o in self.audio_options:
+            sizes = [t.size for f in self.st.files if not f.error
+                     for t in f.audio if core.audio_identity(t) == o.key]
+            known = sum(s for s in sizes if s is not None)
+            size = ""
+            if known and all(s is not None for s in sizes):
+                size = fmt_size(known)
+            elif known:
+                size = "≥ " + fmt_size(known)
+            out.append({"id": _option_id(o.key), "label": self._opt_text(o), "size": size,
+                        "default": o.key == self.audio_key})
+        return out
 
     def to_dict(self) -> dict:
         rows, n_change, n_warn = self._rows() if self.st.files else ([], 0, 0)
@@ -146,16 +222,25 @@ class TracksTab:
             "n_warn": n_warn,
             "subs_only_missing": self.subs_only_missing,
             "subs_status": self.subs_status,
+            "strip_options": self._strip_options() if self.st.files else [],
+            "strip_choice": [_option_id(o.key) for o in self.audio_options
+                             if o.key in self.strip_keys],
         }
 
     def choose(self, audio: str, sub: str) -> None:
         by_id = {_option_id(o.key): o.key for o in self.audio_options}
         self.audio_key = by_id.get(audio) if audio else None
+        # Озвучку по умолчанию не удаляют — выбор её снимает с удаления.
+        self.strip_keys.discard(self.audio_key)
         if sub == SUB_OFF:
             self.sub_key = core.SUB_DISABLE
         else:
             by_id = {_option_id(o.key): o.key for o in self.sub_options}
             self.sub_key = by_id.get(sub) if sub else None
+
+    def choose_strip(self, ids) -> None:
+        by_id = {_option_id(o.key): o.key for o in self.audio_options}
+        self.strip_keys = {by_id[i] for i in ids if i in by_id} - {self.audio_key}
 
 
 def tab() -> TracksTab:
@@ -229,6 +314,131 @@ def apply():
         st.apply_scan(files, rescan=True)
 
     job = st.jobs.start("Применение дорожек", work, on_done=done)
+    return jsonify({"job": job.to_dict()})
+
+
+@bp.post("/api/tracks/strip_choice")
+def strip_choice():
+    t = tab()
+    t.st.jobs.ensure_idle()
+    ids = replies.body().get("ids") or []
+    t.choose_strip([str(i) for i in ids] if isinstance(ids, list) else [])
+    t.st.touch()
+    return jsonify({"ok": True})
+
+
+@bp.post("/api/tracks/strip")
+def strip_apply():
+    """«Удалить озвучки»: перепаковка без отмеченных озвучек (strip.py).
+
+    Файл, который ещё в раздаче qBittorrent, не трогаем: после перепаковки он
+    перестанет совпадать с раздачей, и при перепроверке qBittorrent начнёт
+    докачивать «недостающее» прямо поверх него. Раздачу убирает человек сам.
+    """
+    t = tab()
+    st = t.st
+    st.jobs.ensure_idle()
+    data = replies.body()
+    files = t.scope(data)
+    if not t.strip_keys:
+        raise Info("Ничего не отмечено", "Отметьте озвучки, которые удалить.")
+    tools, missing = strip.find_tools()
+    if tools is None:
+        raise UserError("MKVToolNix не найден", "Нужны " + ", ".join(missing) + ".")
+    plans = t.strip_plans(files)
+    todo = [p for p in plans if p.todo]
+    warns = sum(1 for p in plans if p.warning and not p.file.error)
+    if not todo:
+        if warns:
+            raise Info("Нечего удалять", "Все файлы с отмеченными озвучками пропускаются — "
+                                         "почему, видно в колонке «Удалить».")
+        raise Info("Нечего удалять", "В этих файлах нет отмеченных озвучек.")
+
+    owners, qbit_error = t.torrent_owners([p.file.path for p in todo])
+    torrents = _quoted(sorted(set(owners.values())))
+    if owners and len(owners) == len(todo):
+        raise UserError("Файлы ещё в qBittorrent",
+                        f"Сначала уберите из qBittorrent раздачу {torrents}.\n\n"
+                        "После удаления озвучки файл перестанет совпадать с раздачей, и при "
+                        "перепроверке qBittorrent начнёт докачивать его заново поверх.")
+    seeding = [p for p in todo if str(p.file.path) in owners]
+    todo = [p for p in todo if str(p.file.path) not in owners]
+    if qbit_error:
+        replies.confirm("qbit", "qBittorrent не ответил",
+                        f"{qbit_error}\n\nНе проверить, нет ли этих файлов в раздаче. Если есть, "
+                        "qBittorrent при перепроверке будет докачивать их заново поверх.",
+                        yes="Удалять всё равно", danger=True)
+
+    sizes = [p.saved for p in todo]
+    known = sum(s for s in sizes if s is not None)
+    text = (f"Удалить озвучки {_quoted(t.strip_names())}\n"
+            f"из файлов: {len(todo)}{t.scope_phrase(data)}.")
+    if known:
+        text += f"\nОсвободится {'не меньше ' if None in sizes else 'около '}{fmt_size(known)}."
+    if warns:
+        text += f"\nС предупреждениями (будут пропущены): {warns}."
+    if seeding:
+        text += (f"\nЕщё в раздаче qBittorrent (будут пропущены): {len(seeding)} — "
+                 f"сначала уберите раздачу {torrents}.")
+    text += ("\n\nВидео и остальные дорожки не перекодируются, но каждый файл "
+             "переписывается целиком. Удалённые озвучки не вернуть — только скачав заново.")
+    replies.confirm("strip", "Удалить озвучки?", text, yes="Удалить", danger=True)
+
+    folder, recursive = st.path, st.recursive
+    st.log.add(f"УДАЛЕНИЕ ОЗВУЧЕК {_quoted(t.strip_names())}: {len(todo)} файл(ов)")
+    for p in seeding:
+        st.log.add(f"  – {p.file.path.name}: ещё в раздаче «{owners[str(p.file.path)]}» — пропущен")
+
+    def work(job):
+        weights = []
+        for p in todo:
+            try:
+                weights.append(max(1, p.file.path.stat().st_size))
+            except OSError:
+                weights.append(1)
+        total = sum(weights)
+        ok, saved = 0, 0
+        for n, p in enumerate(todo):
+            if job.cancelled():
+                break
+            name = p.file.path.name
+            before = sum(weights[:n])
+            label = f"{n + 1}/{len(todo)}: {name}"
+
+            def waiting(on, name=name, label=label, before=before):
+                if on:
+                    job.progress(before, total, f"{label} · нет доступа к файлу — жду сеть")
+                    st.log.add(f"  ⚠ {name}: пропал доступ к файлу — похоже, отвалилась сеть. "
+                               "Оригинал цел. Жду связь и повторю. Не ждать — «Отмена».")
+                else:
+                    st.log.add(f"  … {name}: связь вернулась, перепаковываю заново")
+
+            job.progress(before, total, label)
+            res = strip.strip_file_retrying(
+                p.file.path, p.drop, tools,
+                progress=lambda frac, n=n, before=before, label=label: job.progress(
+                    before + frac * weights[n], total, f"{label} · {frac * 100:.0f}%"),
+                cancel=job.cancelled, waiting=waiting)
+            if res.ok:
+                ok += 1
+                saved += res.saved
+                st.log.add(f"  ✓ {name}: {res.message}")
+            elif res.cancelled:
+                st.log.add(f"  — {name}: {res.message}")
+            else:
+                st.log.add(f"  ✗ {name}: {res.message} — оригинал не тронут")
+        msg = f"Озвучки удалены в {ok}/{len(todo)} файлах, освобождено {fmt_size(saved)}."
+        if job.cancelled():
+            msg = "Отменено. " + msg
+        st.log.add(msg + " Обновляю состояние…")
+        job.summary = msg
+        job.progress(0, 0, "обновляю состояние…")
+        return core.scan_folder(folder, recursive)
+
+    def done(job, files):
+        st.apply_scan(files, rescan=True)
+
+    job = st.jobs.start("Удаление озвучек", work, on_done=done)
     return jsonify({"job": job.to_dict()})
 
 

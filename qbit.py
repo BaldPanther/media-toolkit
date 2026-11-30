@@ -435,6 +435,11 @@ class TorrentFiles:
     def owns(self, path) -> bool:
         return path is not None and _key(path) in self._owner
 
+    def owner(self, path) -> Torrent | None:
+        """Раздача, в которой лежит файл; None — файл не из раздачи."""
+        got = self._owner.get(_key(path)) if path is not None else None
+        return got[0] if got else None
+
     def index_of(self, path) -> int | None:
         """Номер файла в раздаче — для приоритета «не загружать»."""
         owner = self._owner.get(_key(path))

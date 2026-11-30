@@ -158,3 +158,126 @@ def test_subs_only_selected_files(env, monkeypatch):
     ask = c.post("/api/tracks/subs", json={"only_missing": False, "scope": "sel",
                                            "selected": [str(Path("/lib/Show/S01E02.mkv"))]}).get_json()
     assert "для 1 серий — по выделенным файлам?" in ask["ask"]["text"]
+
+
+# ------------------------------------------------------ удаление озвучек --
+
+def _sized(name, audio_default="Original"):
+    f = _file(name, audio_default)
+    for t in f.audio:
+        t.size = 200 * 1024 ** 2
+    return f
+
+
+def _strip_id(c, label):
+    return next(o["id"] for o in _tab(c)["strip_options"] if o["label"].startswith(label))
+
+
+def test_strip_options_rows_and_default_guard(env):
+    st, c = env
+    st.apply_scan([_sized("S01E01.mkv"), _sized("S01E02.mkv", "LostFilm")])
+    opts = _tab(c)["strip_options"]
+    assert [(o["label"], o["size"]) for o in opts] == \
+        [("LostFilm [rus] — 2/2", "400 МБ"), ("Original [eng] — 2/2", "400 МБ")]
+    lostfilm = _strip_id(c, "LostFilm")
+    c.post("/api/tracks/strip_choice", json={"ids": [lostfilm]})
+    t = _tab(c)
+    assert t["strip_choice"] == [lostfilm]
+    assert [(r["strip"], r["strip_kind"]) for r in t["rows"]] == [
+        ("−1 · 200 МБ", "change"),
+        ("⚠ удаляется озвучка по умолчанию — сначала поставьте другую", "warn")]
+    # Выбранная по умолчанию озвучка снимается с удаления и не отмечается снова.
+    c.post("/api/tracks/choice", json={"audio": _tab(c)["audio_options"][0]["id"], "sub": ""})
+    t = _tab(c)
+    assert t["strip_choice"] == [] and t["strip_options"][0]["default"] is True
+    c.post("/api/tracks/strip_choice", json={"ids": [lostfilm]})
+    assert _tab(c)["strip_choice"] == []
+
+
+def _strip_env(st, monkeypatch, files, rescanned=None):
+    import strip
+    st.apply_scan(files)
+    monkeypatch.setattr(strip, "find_tools", lambda: (strip.Tools("mkvmerge", "mkvextract"), []))
+    done = []
+
+    def fake(path, drop, tools, progress=None, cancel=None, waiting=None):
+        done.append(Path(path).name)
+        progress(1.0)
+        return strip.StripResult(True, "удалено", saved=sum(t.size or 0 for t in drop))
+
+    monkeypatch.setattr(strip, "strip_file_retrying", fake)
+    monkeypatch.setattr(core, "scan_folder", lambda folder, recursive, **kw: rescanned or files)
+    return done
+
+
+def _seeding(monkeypatch, *names):
+    import qbit
+    torrent = qbit.Torrent("abc", "Show.S01.1080p", "tv", 1.0, Path("/lib"), Path("/lib/Show"),
+                           [qbit.TorrentFile(f"Show/{n}", 1, 1.0) for n in names])
+    monkeypatch.setattr(qbit, "torrents_in",
+                        lambda folder, settings, roots: qbit.TorrentFiles(None, [torrent]))
+
+
+def test_strip_asks_then_runs_and_rescans(env, monkeypatch):
+    st, c = env
+    files = [_sized("S01E01.mkv"), _sized("S01E02.mkv", "LostFilm")]
+    after = [_file("S01E01.mkv"), _file("S01E02.mkv", "LostFilm")]
+    after[0].tracks = [t for t in after[0].tracks if t.name != "LostFilm"]
+    done = _strip_env(st, monkeypatch, files, rescanned=after)
+    c.post("/api/tracks/strip_choice", json={"ids": [_strip_id(c, "LostFilm")]})
+    ask = c.post("/api/tracks/strip", json={}).get_json()["ask"]
+    assert ask["id"] == "strip"
+    assert "Удалить озвучки «LostFilm [rus]»\nиз файлов: 1." in ask["text"]
+    assert "Освободится около 200 МБ." in ask["text"]
+    assert "С предупреждениями (будут пропущены): 1." in ask["text"]
+    assert done == []
+    run = c.post("/api/tracks/strip", json={"answers": {"strip": True}}).get_json()
+    assert run["job"]["title"] == "Удаление озвучек"
+    assert st.jobs.wait()
+    assert st.jobs.last.status == "done", st.jobs.last.error
+    assert done == ["S01E01.mkv"]
+    assert st.jobs.last.summary == "Озвучки удалены в 1/1 файлах, освобождено 200 МБ."
+    # LostFilm остался во второй серии — отметка пережила пересканирование.
+    assert _tab(c)["strip_choice"] == [_strip_id(c, "LostFilm")]
+
+
+def test_strip_refuses_files_still_in_qbittorrent(env, monkeypatch):
+    st, c = env
+    done = _strip_env(st, monkeypatch, [_sized("S01E01.mkv"), _sized("S01E02.mkv")])
+    c.post("/api/tracks/strip_choice", json={"ids": [_strip_id(c, "LostFilm")]})
+    _seeding(monkeypatch, "S01E01.mkv", "S01E02.mkv")
+    err = c.post("/api/tracks/strip", json={"answers": {"strip": True}}).get_json()["error"]
+    assert err["title"] == "Файлы ещё в qBittorrent"
+    assert "уберите из qBittorrent раздачу «Show.S01.1080p»" in err["text"]
+    # Часть сезона в раздаче — эти серии пропускаются, остальные идут.
+    _seeding(monkeypatch, "S01E02.mkv")
+    ask = c.post("/api/tracks/strip", json={}).get_json()["ask"]
+    assert "из файлов: 1." in ask["text"]
+    assert "Ещё в раздаче qBittorrent (будут пропущены): 1" in ask["text"]
+    c.post("/api/tracks/strip", json={"answers": {"strip": True}})
+    assert st.jobs.wait()
+    assert done == ["S01E01.mkv"]
+
+
+def test_strip_asks_when_qbittorrent_silent(env, monkeypatch):
+    import qbit
+    st, c = env
+    _strip_env(st, monkeypatch, [_sized("S01E01.mkv")])
+    c.post("/api/tracks/strip_choice", json={"ids": [_strip_id(c, "LostFilm")]})
+
+    def down(folder, settings, roots):
+        raise qbit.QbitError("qBittorrent недоступен")
+
+    monkeypatch.setattr(qbit, "torrents_in", down)
+    ask = c.post("/api/tracks/strip", json={}).get_json()["ask"]
+    assert ask["id"] == "qbit" and "qBittorrent недоступен" in ask["text"]
+    assert c.post("/api/tracks/strip", json={"answers": {"qbit": True}}).get_json()["ask"]["id"] == "strip"
+
+
+def test_strip_nothing_chosen_or_nothing_to_do(env, monkeypatch):
+    st, c = env
+    _strip_env(st, monkeypatch, [_sized("S01E01.mkv")])
+    assert c.post("/api/tracks/strip", json={}).get_json()["message"]["title"] == "Ничего не отмечено"
+    c.post("/api/tracks/strip_choice", json={"ids": [_strip_id(c, "Original")]})
+    msg = c.post("/api/tracks/strip", json={}).get_json()["message"]
+    assert msg["title"] == "Нечего удалять" and "колонке «Удалить»" in msg["text"]

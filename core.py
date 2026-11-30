@@ -88,6 +88,9 @@ class Track:
     # Длительность из статистики дорожки (тег DURATION от mkvmerge/ffmpeg), если
     # она есть. По ней видно, что звук длиннее видео — см. trim.py.
     duration: float | None = None
+    # Размер дорожки в байтах из той же статистики (NUMBER_OF_BYTES) — сколько
+    # места освободит её удаление (strip.py). Без статистики — None.
+    size: int | None = None
 
     def label(self) -> str:
         return self.name.strip() if self.name.strip() else f"[{self.language or 'und'}]"
@@ -168,6 +171,14 @@ def tag_seconds(value) -> float | None:
         return None
 
 
+def tag_int(value) -> int | None:
+    """Числовой тег статистики (mkvmerge отдаёт его строкой) → int. Нет или мусор → None."""
+    try:
+        return int(value) if value is not None else None
+    except (TypeError, ValueError):
+        return None
+
+
 def scan_file(mkvmerge: str, path: Path) -> MkvFile:
     cp = _run([mkvmerge, "-J", str(path)])
     if cp.returncode not in (0, 1):  # 1 = предупреждения, тоже валидный JSON
@@ -191,6 +202,7 @@ def scan_file(mkvmerge: str, path: Path) -> MkvFile:
             default=bool(props.get("default_track", False)),
             forced=bool(props.get("forced_track", False)),
             duration=tag_seconds(props.get("tag_duration")),
+            size=tag_int(props.get("tag_number_of_bytes")),
         ))
 
     # Длительность контейнера (mkvmerge отдаёт наносекунды) — нужна для конца титров.
