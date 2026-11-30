@@ -81,7 +81,8 @@
       Файлов: <b class="accent-text" x-text="stripCount('change')"></b><span x-show="stripSize()">,
         освободится <b x-text="stripSize()"></b></span><span x-show="stripCount('warn') > 0">,
         предупреждений: <b class="warn-text" x-text="stripCount('warn')"></b></span><span
-        x-show="scope === 'sel'"> — по выделенным</span>
+        x-show="count('change') > 0">, заодно по умолчанию — в <b class="accent-text"
+        x-text="count('change')"></b></span><span x-show="scope === 'sel'"> — по выделенным</span>
     </span>
     <button type="button" class="btn" @click="strip()" :class="{ 'btn-primary btn-next': stripNext }"
             :disabled="$store.app.busy || !stripOn">

@@ -10,15 +10,15 @@ document.addEventListener("alpine:init", () => {
     hasFiles() { return this.rows.length > 0; },
     get stripChoice() { return this.t.strip_choice || []; },
     get stripOn() { return this.stripChoice.length > 0; },
-    // Следующий шаг: после сканирования — выбрать в списках, потом «Применить»;
-    // отмеченные озвучки — «Удалить», когда дорожки по умолчанию уже применены.
+    // Следующий шаг: после сканирования — выбрать в списках, потом «Применить».
+    // Отмечены озвучки — «Удалить»: она применяет и выбранное по умолчанию.
     get chooseNext() {
       return this.hasFiles() && !this.t.audio_choice && !this.t.sub_choice && !this.stripOn;
     },
+    get stripNext() { return this.stripOn && this.stripCount("change") > 0; },
     get applyNext() {
-      return (!!this.t.audio_choice || !!this.t.sub_choice) && this.count("change") > 0;
+      return (!!this.t.audio_choice || !!this.t.sub_choice) && this.count("change") > 0 && !this.stripNext;
     },
-    get stripNext() { return this.stripOn && this.stripCount("change") > 0 && !this.applyNext; },
 
     init() {
       this.$watch("t.rows", (rows) => this.pruneSelection(rows));

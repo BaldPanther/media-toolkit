@@ -73,7 +73,28 @@ class TracksTab:
                                  self.audio_key, self.sub_key)
 
     def strip_plans(self, files=None):
-        return strip.plan(self.st.files if files is None else files, self.strip_keys)
+        """План удаления. «Удалить» сначала применяет выбранное в «Что поставить по
+        умолчанию», поэтому озвучка, выбранная в «Аудио», считается уже стоящей по
+        умолчанию — а прежнюю можно удалять."""
+        files = self.st.files if files is None else files
+        will = {}
+        if self.audio_key is not None:
+            will = {str(p.file.path): p.audio_target for p in self.plans(files)
+                    if p.audio_target is not None}
+        return strip.plan(files, self.strip_keys, will)
+
+    def default_text(self) -> str:
+        """Что выбрано по умолчанию — для вопроса «Удалить?»: «озвучка «X», субтитры выключены»."""
+        parts = []
+        if self.audio_key is not None:
+            label = next((o.label for o in self.audio_options if o.key == self.audio_key), "")
+            parts.append(f"озвучка «{label}»")
+        if self.sub_key == core.SUB_DISABLE:
+            parts.append("субтитры выключены")
+        elif self.sub_key is not None:
+            label = next((o.label for o in self.sub_options if o.key == self.sub_key), "")
+            parts.append(f"субтитры «{label}»")
+        return ", ".join(parts)
 
     def strip_names(self) -> list[str]:
         return [o.label for o in self.audio_options if o.key in self.strip_keys]
@@ -338,8 +359,8 @@ def _skipped_text(skipped, whole: bool) -> str:
     parts = []
     if default:
         names = _quoted(sorted({core.audio_label(t) for p in default for t in p.drop if t.default}))
-        how = ("Сначала выберите в «Аудио» другую озвучку и нажмите «Применить "
-               "(дорожки/субтитры)», потом удаляйте.")
+        how = ("Выберите в «Аудио» другую озвучку, которая есть в этих файлах, — "
+               "«Удалить отмеченные озвучки» поставит её по умолчанию тем же проходом.")
         if whole and not every:
             parts.append(f"В этих файлах по умолчанию стоит {names}. {how}")
         else:
@@ -355,10 +376,12 @@ def _skipped_text(skipped, whole: bool) -> str:
 
 @bp.post("/api/tracks/strip")
 def strip_apply():
-    """«Удалить озвучки»: перепаковка без отмеченных озвучек (strip.py).
+    """«Удалить озвучки»: сначала выбранное в «Что поставить по умолчанию» (как
+    «Применить»), потом перепаковка без отмеченных озвучек (strip.py) — одним
+    проходом по файлам. Так прежнюю озвучку по умолчанию можно удалить сразу.
 
-    Файл, который ещё в раздаче qBittorrent, не трогаем: после перепаковки он
-    перестанет совпадать с раздачей, и при перепроверке qBittorrent начнёт
+    Файл, который ещё в раздаче qBittorrent, не трогаем вовсе: после перепаковки
+    он перестанет совпадать с раздачей, и при перепроверке qBittorrent начнёт
     докачивать «недостающее» прямо поверх него. Раздачу убирает человек сам.
     """
     t = tab()
@@ -381,15 +404,28 @@ def strip_apply():
             raise Info("Нечего удалять", _skipped_text(skipped, whole=True))
         raise Info("Нечего удалять", "В этих файлах нет отмеченных озвучек.")
 
-    owners, qbit_error = t.torrent_owners([p.file.path for p in todo])
+    # Выбранное по умолчанию — тем же проходом, во всех файлах «Применять к».
+    defaults = {str(p.file.path): p for p in t.plans(files)
+                if not p.file.error and p.has_changes}
+    propedit = None
+    if defaults:
+        propedit = core.find_tool("mkvpropedit")
+        if propedit is None:
+            raise UserError("MKVToolNix не найден", "Нужен mkvpropedit.")
+
+    by_path = {str(p.file.path): p for p in todo}
+    touched = [f for f in files if str(f.path) in by_path or str(f.path) in defaults]
+    owners, qbit_error = t.torrent_owners([f.path for f in touched])
     torrents = _quoted(sorted(set(owners.values())))
-    if owners and len(owners) == len(todo):
+    if all(str(p.file.path) in owners for p in todo):
         raise UserError("Файлы ещё в qBittorrent",
                         f"Сначала уберите из qBittorrent раздачу {torrents}.\n\n"
                         "После удаления озвучки файл перестанет совпадать с раздачей, и при "
                         "перепроверке qBittorrent начнёт докачивать его заново поверх.")
-    seeding = [p for p in todo if str(p.file.path) in owners]
+    seeding = [f for f in touched if str(f.path) in owners]
+    touched = [f for f in touched if str(f.path) not in owners]
     todo = [p for p in todo if str(p.file.path) not in owners]
+    n_default = sum(1 for f in touched if str(f.path) in defaults)
     if qbit_error:
         replies.confirm("qbit", "qBittorrent не ответил",
                         f"{qbit_error}\n\nНе проверить, нет ли этих файлов в раздаче. Если есть, "
@@ -402,35 +438,57 @@ def strip_apply():
             f"из файлов: {len(todo)}{t.scope_phrase(data)}.")
     if known:
         text += f"\nОсвободится {'не меньше ' if None in sizes else 'около '}{fmt_size(known)}."
+    if n_default:
+        text += f"\nПо умолчанию — {t.default_text()} (файлов: {n_default})."
     if skipped:
         text += "\n\n" + _skipped_text(skipped, whole=False)
     if seeding:
-        text += (f"\nЕщё в раздаче qBittorrent (будут пропущены): {len(seeding)} — "
+        text += (f"\n\nЕщё в раздаче qBittorrent (будут пропущены): {len(seeding)} — "
                  f"сначала уберите раздачу {torrents}.")
     text += ("\n\nВидео и остальные дорожки не перекодируются, но каждый файл "
              "переписывается целиком. Удалённые озвучки не вернуть — только скачав заново.")
     replies.confirm("strip", "Удалить озвучки?", text, yes="Удалить", danger=True)
 
     folder, recursive = st.path, st.recursive
-    st.log.add(f"УДАЛЕНИЕ ОЗВУЧЕК {_quoted(t.strip_names())}: {len(todo)} файл(ов)")
-    for p in seeding:
-        st.log.add(f"  – {p.file.path.name}: ещё в раздаче «{owners[str(p.file.path)]}» — пропущен")
+    st.log.add(f"УДАЛЕНИЕ ОЗВУЧЕК {_quoted(t.strip_names())}: {len(todo)} файл(ов)"
+               + (f", по умолчанию — {t.default_text()}: {n_default}" if n_default else ""))
+    for f in seeding:
+        st.log.add(f"  – {f.path.name}: ещё в раздаче «{owners[str(f.path)]}» — пропущен")
 
     def work(job):
+        # Перепаковка — секунды и минуты на файл, смена по умолчанию — доли секунды.
         weights = []
-        for p in todo:
+        for f in touched:
             try:
-                weights.append(max(1, p.file.path.stat().st_size))
+                weights.append(max(1, f.path.stat().st_size) if str(f.path) in by_path else 1)
             except OSError:
                 weights.append(1)
         total = sum(weights)
-        ok, saved = 0, 0
-        for n, p in enumerate(todo):
+        ok, saved, set_ok = 0, 0, 0
+        for n, f in enumerate(touched):
             if job.cancelled():
                 break
-            name = p.file.path.name
+            name = f.path.name
             before = sum(weights[:n])
-            label = f"{n + 1}/{len(todo)}: {name}"
+            label = f"{n + 1}/{len(touched)}: {name}"
+            job.progress(before, total, label)
+            sp = by_path.get(str(f.path))
+            dp = defaults.get(str(f.path))
+            if dp is not None:
+                res = core.apply_plan(propedit, dp)
+                if res.ok:
+                    set_ok += 1
+                    if sp is None:
+                        st.log.add(f"  ✓ {name}: дорожки по умолчанию")
+                else:
+                    st.log.add(f"  ✗ {name}: дорожки по умолчанию: {res.output}")
+                    # Удаляется прежняя по умолчанию, а новая не встала — не удаляем.
+                    if sp is not None and any(t.default for t in sp.drop):
+                        st.log.add(f"  – {name}: озвучка по умолчанию не сменилась — "
+                                   "удаление пропущено")
+                        continue
+            if sp is None:
+                continue
 
             def waiting(on, name=name, label=label, before=before):
                 if on:
@@ -440,21 +498,23 @@ def strip_apply():
                 else:
                     st.log.add(f"  … {name}: связь вернулась, перепаковываю заново")
 
-            job.progress(before, total, label)
             res = strip.strip_file_retrying(
-                p.file.path, p.drop, tools,
+                f.path, sp.drop, tools,
                 progress=lambda frac, n=n, before=before, label=label: job.progress(
                     before + frac * weights[n], total, f"{label} · {frac * 100:.0f}%"),
                 cancel=job.cancelled, waiting=waiting)
+            done_default = " (и дорожки по умолчанию)" if dp is not None and res.ok else ""
             if res.ok:
                 ok += 1
                 saved += res.saved
-                st.log.add(f"  ✓ {name}: {res.message}")
+                st.log.add(f"  ✓ {name}: {res.message}{done_default}")
             elif res.cancelled:
                 st.log.add(f"  — {name}: {res.message}")
             else:
                 st.log.add(f"  ✗ {name}: {res.message} — оригинал не тронут")
         msg = f"Озвучки удалены в {ok}/{len(todo)} файлах, освобождено {fmt_size(saved)}."
+        if n_default:
+            msg += f" Дорожки по умолчанию: {set_ok}/{n_default}."
         if job.cancelled():
             msg = "Отменено. " + msg
         st.log.add(msg + " Обновляю состояние…")

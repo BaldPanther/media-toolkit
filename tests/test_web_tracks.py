@@ -186,7 +186,7 @@ def test_strip_options_rows_and_default_guard(env):
     assert t["strip_choice"] == [lostfilm]
     assert [(r["strip"], r["strip_kind"]) for r in t["rows"]] == [
         ("−1 · 200 МБ", "change"),
-        ("⚠ удаляется озвучка по умолчанию — сначала поставьте другую", "warn")]
+        ("⚠ удаляется озвучка по умолчанию — выберите другую в «Аудио»", "warn")]
     # Выбранная по умолчанию озвучка снимается с удаления и не отмечается снова.
     c.post("/api/tracks/choice", json={"audio": _tab(c)["audio_options"][0]["id"], "sub": ""})
     t = _tab(c)
@@ -231,7 +231,8 @@ def test_strip_asks_then_runs_and_rescans(env, monkeypatch):
     assert "Удалить озвучки «LostFilm [rus]»\nиз файлов: 1." in ask["text"]
     assert "Освободится около 200 МБ." in ask["text"]
     assert "Будут пропущены файлы, где по умолчанию стоит «LostFilm [rus]»: 1 — озвучку по " \
-           "умолчанию удалить нельзя. Сначала выберите в «Аудио»" in ask["text"]
+           "умолчанию удалить нельзя. Выберите в «Аудио» другую озвучку" in ask["text"]
+    assert "По умолчанию —" not in ask["text"]           # в «Аудио» ничего не выбрано
     assert done == []
     run = c.post("/api/tracks/strip", json={"answers": {"strip": True}}).get_json()
     assert run["job"]["title"] == "Удаление озвучек"
@@ -287,11 +288,67 @@ def test_strip_nothing_chosen_or_nothing_to_do(env, monkeypatch):
     # Original стоит по умолчанию — объясняем, что сделать сначала.
     msg = c.post("/api/tracks/strip", json={}).get_json()["message"]
     assert msg["title"] == "Озвучку по умолчанию удалить нельзя"
-    assert msg["text"] == ("В этих файлах по умолчанию стоит «Original [eng]». Сначала выберите в "
-                           "«Аудио» другую озвучку и нажмите «Применить (дорожки/субтитры)», "
-                           "потом удаляйте.")
+    assert msg["text"] == ("В этих файлах по умолчанию стоит «Original [eng]». Выберите в «Аудио» "
+                           "другую озвучку, которая есть в этих файлах, — «Удалить отмеченные "
+                           "озвучки» поставит её по умолчанию тем же проходом.")
     # Отмечены обе озвучки — в файле не осталось бы ни одной.
     c.post("/api/tracks/strip_choice", json={"ids": [_strip_id(c, "Original"), _strip_id(c, "LostFilm")]})
     msg = c.post("/api/tracks/strip", json={}).get_json()["message"]
     assert msg["title"] == "Нечего удалять"
     assert msg["text"] == "В этих файлах удалились бы все озвучки — хотя бы одна должна остаться."
+
+
+def test_strip_sets_chosen_default_in_same_pass(env, monkeypatch):
+    """В «Аудио» выбран LostFilm, отмечен Original — прежний по умолчанию в первой
+    серии: «Удалить» сначала ставит LostFilm (mkvpropedit), потом удаляет Original."""
+    import strip
+    st, c = env
+    files = [_sized("S01E01.mkv"), _sized("S01E02.mkv", "LostFilm")]
+    done = _strip_env(st, monkeypatch, files)
+    monkeypatch.setattr(core, "find_tool", lambda name: name)
+    order = []
+
+    def fake_apply(propedit, plan):
+        order.append(("default", plan.file.path.name, plan.audio_target.name))
+        return core.ApplyResult(plan=plan, ok=True)
+
+    monkeypatch.setattr(core, "apply_plan", fake_apply)
+    fake_strip = strip.strip_file_retrying
+
+    def logged_strip(path, drop, *a, **kw):
+        order.append(("strip", Path(path).name))
+        return fake_strip(path, drop, *a, **kw)
+
+    monkeypatch.setattr(strip, "strip_file_retrying", logged_strip)
+    c.post("/api/tracks/choice", json={"audio": _tab(c)["audio_options"][0]["id"], "sub": ""})
+    c.post("/api/tracks/strip_choice", json={"ids": [_strip_id(c, "Original")]})
+    t = _tab(c)
+    assert [r["strip_kind"] for r in t["rows"]] == ["change", "change"]   # не предупреждение
+    ask = c.post("/api/tracks/strip", json={}).get_json()["ask"]
+    assert "из файлов: 2." in ask["text"]
+    assert "По умолчанию — озвучка «LostFilm [rus]» (файлов: 1)." in ask["text"]
+    c.post("/api/tracks/strip", json={"answers": {"strip": True}})
+    assert st.jobs.wait()
+    assert st.jobs.last.status == "done", st.jobs.last.error
+    assert order == [("default", "S01E01.mkv", "LostFilm"), ("strip", "S01E01.mkv"),
+                     ("strip", "S01E02.mkv")]
+    assert done == ["S01E01.mkv", "S01E02.mkv"]
+    assert st.jobs.last.summary == ("Озвучки удалены в 2/2 файлах, освобождено 400 МБ. "
+                                    "Дорожки по умолчанию: 1/1.")
+
+
+def test_strip_keeps_file_when_default_not_set(env, monkeypatch):
+    """mkvpropedit не смог поставить новую по умолчанию — прежнюю не удаляем."""
+    st, c = env
+    files = [_sized("S01E01.mkv"), _sized("S01E02.mkv", "LostFilm")]
+    done = _strip_env(st, monkeypatch, files)
+    monkeypatch.setattr(core, "find_tool", lambda name: name)
+    monkeypatch.setattr(core, "apply_plan",
+                        lambda propedit, plan: core.ApplyResult(plan=plan, ok=False, output="занят"))
+    c.post("/api/tracks/choice", json={"audio": _tab(c)["audio_options"][0]["id"], "sub": ""})
+    c.post("/api/tracks/strip_choice", json={"ids": [_strip_id(c, "Original")]})
+    c.post("/api/tracks/strip", json={"answers": {"strip": True}})
+    assert st.jobs.wait()
+    assert done == ["S01E02.mkv"]
+    log = " | ".join(line["text"] for line in st.log.since(0))
+    assert "S01E01.mkv: озвучка по умолчанию не сменилась — удаление пропущено" in log

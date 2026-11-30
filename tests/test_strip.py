@@ -193,3 +193,13 @@ def test_strip_not_enough_space(tmp_path, monkeypatch):
     res = strip.strip_file(path, drop, strip.Tools("mkvmerge", "mkvextract"))
     assert not res.ok and res.message.startswith("мало места на диске")
     assert path.stat().st_size == 1000
+
+
+def test_plan_allows_old_default_when_new_one_will_be_set():
+    """В «Аудио» выбрана другая — прежнюю по умолчанию удалять можно, выбранную — нет."""
+    f = _file()                                            # по умолчанию Original
+    lost = next(t for t in f.audio if t.name == "LostFilm")
+    [p] = strip.plan([f], {_key(f, "Original")}, {str(f.path): lost})
+    assert p.todo and not p.warning
+    [p] = strip.plan([f], {_key(f, "LostFilm")}, {str(f.path): lost})
+    assert not p.todo and p.warning == strip.WARN_DEFAULT
