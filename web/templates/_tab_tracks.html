@@ -62,33 +62,31 @@
     </section>
   </div>
 
-  <section class="card">
-    <div class="card-head">
-      <h2>Удалить озвучки</h2><span class="sub">файл пересобирается без них — видео не перекодируется</span>
-    </div>
-    <p class="small muted" x-show="!hasFiles()">Озвучки появятся здесь после сканирования.</p>
-    <div class="strip-list" x-show="hasFiles()">
-      <template x-for="o in t.strip_options || []" :key="o.id">
-        <label class="check" :class="{ disabled: $store.app.busy || o.default }"
-               :title="o.default ? 'Выбрана по умолчанию — её не удалить' : ''">
-          <input type="checkbox" :checked="stripChoice.includes(o.id)" :disabled="$store.app.busy || o.default"
-                 @change="toggleStrip(o.id, $event.target.checked)">
-          <span><span x-text="o.label"></span><span class="muted" x-show="o.size" x-text="' · ' + o.size"></span></span>
-        </label>
-      </template>
-    </div>
-    <div class="card-foot">
-      <button type="button" class="btn" @click="strip()" :class="{ 'btn-primary btn-next': stripNext }"
-              :disabled="$store.app.busy || stripCount('change') === 0">
-        <svg class="icon"><use href="#i-trash"/></svg>Удалить отмеченные озвучки
+  <!-- Одной строкой: заголовок, озвучки переключателями, итог и кнопка (переносятся, если тесно). -->
+  <section class="card strip-bar">
+    <h2>Удалить озвучки</h2>
+    <span class="small muted" x-show="!hasFiles()">— озвучки появятся после сканирования</span>
+    <template x-for="o in t.strip_options || []" :key="o.id">
+      <button type="button" class="btn btn-sm btn-chip" :class="{ 'btn-on': stripChoice.includes(o.id) }"
+              :disabled="$store.app.busy || o.default"
+              :title="o.default ? 'Выбрана по умолчанию — её не удалить' : o.label"
+              @click="toggleStrip(o.id, !stripChoice.includes(o.id))">
+        <span x-text="o.name"></span><span class="chip-note" x-show="o.files" x-text="o.files"></span><span
+          class="chip-note" x-show="o.size" x-text="o.size"></span>
       </button>
-      <span class="small muted" x-show="stripOn">
-        Файлов: <b class="accent-text" x-text="stripCount('change')"></b><span x-show="stripSize()">,
-          освободится <b x-text="stripSize()"></b></span>,
-        предупреждений: <b :class="stripCount('warn') > 0 ? 'warn-text' : ''" x-text="stripCount('warn')"></b><span
-          x-show="scope === 'sel'"> — по выделенным</span>
-      </span>
-    </div>
+    </template>
+    <div class="spacer"></div>
+    <span class="small muted" x-show="hasFiles() && !stripOn">файл пересобирается без них — видео не перекодируется</span>
+    <span class="small muted" x-show="stripOn">
+      Файлов: <b class="accent-text" x-text="stripCount('change')"></b><span x-show="stripSize()">,
+        освободится <b x-text="stripSize()"></b></span><span x-show="stripCount('warn') > 0">,
+        предупреждений: <b class="warn-text" x-text="stripCount('warn')"></b></span><span
+        x-show="scope === 'sel'"> — по выделенным</span>
+    </span>
+    <button type="button" class="btn" @click="strip()" :class="{ 'btn-primary btn-next': stripNext }"
+            :disabled="$store.app.busy || stripCount('change') === 0">
+      <svg class="icon"><use href="#i-trash"/></svg>Удалить отмеченные озвучки
+    </button>
   </section>
 
   <section class="card">

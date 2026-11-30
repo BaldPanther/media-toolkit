@@ -177,6 +177,7 @@ def test_strip_options_rows_and_default_guard(env):
     st, c = env
     st.apply_scan([_sized("S01E01.mkv"), _sized("S01E02.mkv", "LostFilm")])
     opts = _tab(c)["strip_options"]
+    assert [(o["name"], o["files"]) for o in opts] == [("LostFilm [rus]", ""), ("Original [eng]", "")]
     assert [(o["label"], o["size"]) for o in opts] == \
         [("LostFilm [rus] — 2/2", "400 МБ"), ("Original [eng] — 2/2", "400 МБ")]
     lostfilm = _strip_id(c, "LostFilm")
@@ -238,7 +239,10 @@ def test_strip_asks_then_runs_and_rescans(env, monkeypatch):
     assert done == ["S01E01.mkv"]
     assert st.jobs.last.summary == "Озвучки удалены в 1/1 файлах, освобождено 200 МБ."
     # LostFilm остался во второй серии — отметка пережила пересканирование.
-    assert _tab(c)["strip_choice"] == [_strip_id(c, "LostFilm")]
+    t = _tab(c)
+    assert t["strip_choice"] == [_strip_id(c, "LostFilm")]
+    files = {o["name"]: o["files"] for o in t["strip_options"]}
+    assert files == {"Original [eng]": "", "LostFilm [rus]": "1/2"}   # «1/2» — не во всех файлах
 
 
 def test_strip_refuses_files_still_in_qbittorrent(env, monkeypatch):

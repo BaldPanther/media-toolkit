@@ -200,8 +200,11 @@ class TracksTab:
                 size = fmt_size(known)
             elif known:
                 size = "≥ " + fmt_size(known)
-            out.append({"id": _option_id(o.key), "label": self._opt_text(o), "size": size,
-                        "default": o.key == self.audio_key})
+            # В переключателе — название, «5/10» (только если озвучка не во всех
+            # файлах) и размер; полная подпись — во всплывающей подсказке.
+            out.append({"id": _option_id(o.key), "label": self._opt_text(o), "name": o.label,
+                        "files": f"{o.count}/{self.total}" if o.count < self.total else "",
+                        "size": size, "default": o.key == self.audio_key})
         return out
 
     def to_dict(self) -> dict:
