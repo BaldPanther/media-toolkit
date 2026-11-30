@@ -343,6 +343,58 @@ def _norm_private(codec_id: str, hexdata: str | None) -> str | None:
     return data.hex()
 
 
+def track_problems(a: dict, b: dict, if_present=(), frames=("video",)) -> list[str]:
+    """Чем дорожка b нового файла расходится с дорожкой a оригинала.
+
+    if_present — свойства из _SAME, которые сверяются, только если были в
+    оригинале: другой муксер вправе их дописать (mkvmerge после ffmpeg добавляет
+    язык IETF и длительность кадра звука). frames — у дорожек каких типов число
+    кадров из статистики оригинала обязано совпасть.
+    """
+    pa, pb = a.get("properties", {}) or {}, b.get("properties", {}) or {}
+    label = f"дорожка {a.get('id')} ({a.get('type')})"
+    if a.get("type") != b.get("type"):
+        return [f"{label}: тип {b.get('type')}"]
+    problems: list[str] = []
+    keys = [k for k in _SAME if k not in if_present] + \
+        [k for k in (*_SAME_IF_PRESENT, *if_present) if k in pa]
+    for key in keys:
+        if pa.get(key) != pb.get(key):
+            problems.append(f"{label}: {key} {pa.get(key)!r} → {pb.get(key)!r}")
+    for key, (_, default) in _FLAGS.items():
+        if bool(pa.get(key, default)) != bool(pb.get(key, default)):
+            problems.append(f"{label}: {key} {pa.get(key, default)} → {pb.get(key, default)}")
+    cid = pa.get("codec_id", "")
+    if _norm_private(cid, pa.get("codec_private_data")) != \
+            _norm_private(cid, pb.get("codec_private_data")):
+        problems.append(f"{label}: заголовок кодека другой")
+    ta, tb = pa.get("minimum_timestamp"), pb.get("minimum_timestamp")
+    if ta is not None and tb is not None and abs(ta - tb) > 1_000_000:
+        problems.append(f"{label}: сдвинулось начало ({ta / 1e9:.3f} → {tb / 1e9:.3f} с)")
+    if a.get("type") in frames and pa.get("tag_number_of_frames") and \
+            str(pa.get("tag_number_of_frames")) != str(pb.get("tag_number_of_frames")):
+        problems.append(f"{label}: кадров было {pa.get('tag_number_of_frames')}, "
+                        f"стало {pb.get('tag_number_of_frames')}")
+    return problems
+
+
+def container_problems(src: dict, new: dict, chapters: int) -> list[str]:
+    """Вложения, число глав (chapters — сколько их должно быть) и название файла."""
+    problems: list[str] = []
+
+    def atts(info):
+        return [(x.get("file_name"), x.get("content_type"), x.get("size"),
+                 x.get("description") or "") for x in info.get("attachments", []) or []]
+    if atts(src) != atts(new):
+        problems.append("вложения не совпали")
+    if _chapter_count(new) != chapters:
+        problems.append(f"глав {_chapter_count(new)} вместо {chapters}")
+    title = lambda info: (info.get("container", {}).get("properties", {}) or {}).get("title")
+    if title(src) != title(new):
+        problems.append("название файла не совпало")
+    return problems
+
+
 def compare(src: dict, new: dict, cut: float, chapters_left: int) -> list[str]:
     """Чем новый файл расходится с оригиналом. Пусто — можно заменять."""
     problems: list[str] = []
@@ -350,43 +402,14 @@ def compare(src: dict, new: dict, cut: float, chapters_left: int) -> list[str]:
     if len(st) != len(nt):
         return [f"дорожек было {len(st)}, стало {len(nt)}"]
     for a, b in zip(st, nt):
-        pa, pb = a.get("properties", {}) or {}, b.get("properties", {}) or {}
-        label = f"дорожка {a.get('id')} ({a.get('type')})"
+        problems += track_problems(a, b)
         if a.get("type") != b.get("type"):
-            problems.append(f"{label}: тип {b.get('type')}")
             continue
-        keys = list(_SAME) + [k for k in _SAME_IF_PRESENT if k in pa]
-        for key in keys:
-            if pa.get(key) != pb.get(key):
-                problems.append(f"{label}: {key} {pa.get(key)!r} → {pb.get(key)!r}")
-        for key, (_, default) in _FLAGS.items():
-            if bool(pa.get(key, default)) != bool(pb.get(key, default)):
-                problems.append(f"{label}: {key} {pa.get(key, default)} → {pb.get(key, default)}")
-        cid = pa.get("codec_id", "")
-        if _norm_private(cid, pa.get("codec_private_data")) != \
-                _norm_private(cid, pb.get("codec_private_data")):
-            problems.append(f"{label}: заголовок кодека другой")
-        ta, tb = pa.get("minimum_timestamp"), pb.get("minimum_timestamp")
-        if ta is not None and tb is not None and abs(ta - tb) > 1_000_000:
-            problems.append(f"{label}: сдвинулось начало ({ta / 1e9:.3f} → {tb / 1e9:.3f} с)")
-        if a.get("type") == "video" and pa.get("tag_number_of_frames") and \
-                pa.get("tag_number_of_frames") != pb.get("tag_number_of_frames"):
-            problems.append(f"{label}: кадров было {pa.get('tag_number_of_frames')}, "
-                            f"стало {pb.get('tag_number_of_frames')}")
-        end = core.tag_seconds(pb.get("tag_duration"))
+        end = core.tag_seconds((b.get("properties", {}) or {}).get("tag_duration"))
         if a.get("type") in ("video", "audio") and end is not None and end > cut + 0.5:
+            label = f"дорожка {a.get('id')} ({a.get('type')})"
             problems.append(f"{label}: кончается на {end:.3f} с, а видео на {cut:.3f}")
-
-    def atts(info):
-        return [(x.get("file_name"), x.get("content_type"), x.get("size"),
-                 x.get("description") or "") for x in info.get("attachments", []) or []]
-    if atts(src) != atts(new):
-        problems.append("вложения не совпали")
-    if _chapter_count(new) != chapters_left:
-        problems.append(f"глав {_chapter_count(new)} вместо {chapters_left}")
-    title = lambda info: (info.get("container", {}).get("properties", {}) or {}).get("title")
-    if title(src) != title(new):
-        problems.append("название файла не совпало")
+    problems += container_problems(src, new, chapters_left)
     return problems
 
 
@@ -437,10 +460,13 @@ def _progress_ffmpeg(proc, cut: float, progress, cancel) -> bool:
 _MKV_PROGRESS = re.compile(r"(?:Progress:|#GUI#progress)\s*(\d+)%")
 
 
-def _run_stats(mkvpropedit: str, path: Path, progress, cancel) -> tuple[bool, str]:
-    """Пересчёт статистики дорожек. (успех, текст ошибки); отмена — (False, '')."""
-    proc = subprocess.Popen([mkvpropedit, str(path), "--add-track-statistics-tags"],
-                            stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+def run_mkvtool(args: list[str], percent=None, cancel=None) -> tuple[int | None, list[str]]:
+    """Запуск mkvmerge/mkvpropedit с процентами: percent(0..100) по ходу.
+
+    → (код возврата, строки вывода без процентов); отменили — (None, []).
+    Код 0 — всё хорошо, 1 — предупреждения (файл записан), 2 — ошибка.
+    """
+    proc = subprocess.Popen(args, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                             creationflags=_CREATE_NO_WINDOW)
     out: list[str] = []
     buf = b""
@@ -451,19 +477,33 @@ def _run_stats(mkvpropedit: str, path: Path, progress, cancel) -> tuple[bool, st
         if cancel and cancel():
             proc.terminate()
             proc.wait()
-            return False, ""
+            return None, []
         buf += chunk
         # mkvpropedit обновляет процент через \r, а не перевод строки
         *lines, buf = re.split(rb"[\r\n]", buf)
         for raw in lines:
             line = raw.decode("utf-8", "replace")
             m = _MKV_PROGRESS.search(line)
-            if m and progress:
-                progress(REMUX_SHARE + (1 - REMUX_SHARE) * int(m.group(1)) / 100)
+            if m and percent:
+                percent(int(m.group(1)))
             elif line.strip():
                 out.append(line)
+    if buf.strip():
+        out.append(buf.decode("utf-8", "replace"))
     proc.wait()
-    return proc.returncode in (0, 1), "\n".join(out[-5:])
+    return proc.returncode, out
+
+
+def _run_stats(mkvpropedit: str, path: Path, progress, cancel) -> tuple[bool, str]:
+    """Пересчёт статистики дорожек. (успех, текст ошибки); отмена — (False, '')."""
+    percent = None
+    if progress:
+        percent = lambda p: progress(REMUX_SHARE + (1 - REMUX_SHARE) * p / 100)
+    code, out = run_mkvtool([mkvpropedit, str(path), "--add-track-statistics-tags"],
+                            percent, cancel)
+    if code is None:
+        return False, ""
+    return code in (0, 1), "\n".join(out[-5:])
 
 
 def trim_file(path, tools: Tools, progress=None, cancel=None) -> TrimResult:
