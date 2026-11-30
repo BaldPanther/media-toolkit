@@ -366,6 +366,7 @@ class Release:
     dv_only: bool = False
     codec: str = ""                     # HEVC / AVC — из названия; "" — не указан
     source: str = ""                    # Remux / BDRip / WEB-DL / WEBRip… — из названия
+    reencoded: bool = False             # «WEB-DL» в HEVC/AV1, а на деле пережат (mark_reencodes)
     voices: list[str] = field(default_factory=list)
     seasons: list[int] = field(default_factory=list)
     year: int | None = None
@@ -1181,7 +1182,40 @@ def find(title: Title, sources=None, log=None, seasons=()) -> list[Release]:
         group(items, live=lambda cards: check_alive([c for c in cards if fits(c, title)], seasons)))
     for r in out:
         count_in_season(r, title)
+    mark_reencodes(out, title)
     return out
+
+
+# Настоящий WEB-DL в HEVC/AV1 с поправкой на кодек (`CODEC_FACTOR`) весит примерно как
+# WEB-DL в AVC; легче этой доли от него — пережат.
+REENCODE_SHARE = 0.5
+
+
+def mark_reencodes(rels: list[Release], title: Title) -> None:
+    """«WEB-DL» в HEVC или AV1, который с поправкой на кодек вдвое легче WEB-DL в AVC
+    того же качества и сезонов (на серию), — пережатый: источник — WEBRip, и при равных
+    прочих AVC выше. Так AniLiberty подписывает WEB-DL и свой HEVC: поток сервиса в AVC —
+    11.7 ГБ на сезон, их HEVC — 2.5 ГБ (с поправкой — около 4).
+
+    Мерка — самый лёгкий AVC: серии в названии бывают разобраны неточно («10 из 10» —
+    одна серия), и ошибка тогда только снимает пометку, а не ставит лишнюю — настоящему
+    WEB-DL в HEVC (Netflix с HDR) она ни к чему."""
+    def per_episode(r: Release) -> float:
+        n = episode_count(r, title)
+        return r.size / n if n and r.size else 0.0
+
+    def key(r: Release) -> tuple:
+        return r.quality, tuple(sorted(r.seasons))
+
+    avc: dict[tuple, float] = {}
+    for r in rels:
+        if r.source == WEBDL and r.codec == AVC and (size := per_episode(r)):
+            avc[key(r)] = min(avc.get(key(r), size), size)
+    for r in rels:
+        factor, ref = CODEC_FACTOR.get(r.codec), avc.get(key(r))
+        if (r.source == WEBDL and factor and ref and (size := per_episode(r))
+                and size / factor < ref * REENCODE_SHARE):
+            r.source, r.reencoded = WEBRIP, True
 
 
 def _version_page(url: str) -> str:
@@ -1392,6 +1426,9 @@ def rank(releases: list[Release], title: Title, prefs: Prefs, seasons=()) -> lis
             r.notes.append("мало сидов" if r.seeds else "нет сидов")
         if r.dv_only:
             r.notes.append("только Dolby Vision")
+        if r.reencoded:
+            r.notes.append("пережатый WEB-DL: даже с поправкой на кодек больше чем вдвое "
+                           "легче AVC")
         if title.kind == library.TV and seasons and r.seasons and not set(r.seasons) <= set(seasons):
             r.notes.append("сборник: сезоны " + _ranges(r.seasons))
         if title.kind == library.TV and r.episodes and not full:

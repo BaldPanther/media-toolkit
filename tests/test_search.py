@@ -93,6 +93,31 @@ def test_find_gives_aniliberty_season_and_drops_its_old_versions(monkeypatch):
     assert search.complete(by_hash["1"], _title(), [2])
 
 
+def test_hevc_far_lighter_than_avc_web_dl_is_reencode():
+    gb = 2 ** 30
+
+    def web(codec, size, h, eps="1-10"):
+        return search._from_jacred(_item("aniliberty", f"Тёмная материя 2 / 2026 / [WEB-DL 1080p]"
+                                         f"[{codec}][{eps}]", h=h, seasons=(2,), year=2026,
+                                         size=int(size * gb), sid=30))
+    avc, light, fair = web("AVC", 11.7, "1" * 40), web("HEVC", 2.5, "2" * 40), web("HEVC", 7, "3" * 40)
+    # Неполная — сравнивается на серию: 7 серий по 0.25 ГБ — тоже пережатие.
+    part = web("HEVC", 1.75, "4" * 40, eps="1-7")
+    rip = search._from_jacred(_item("rutor", "Тёмная материя [S02] WEBRip-HEVC 1080p", h="5" * 40,
+                                    seasons=(2,), year=2026, size=4 * gb))
+    # «10 из 10» разобрано одной серией — мерку (самый лёгкий AVC) не завышает.
+    odd = search._from_jacred(_item("nnmclub", "Тёмная материя [2026, Web, 10 из 10] WEB-DL 1080p AVC",
+                                    h="6" * 40, seasons=(2,), year=2026, size=12 * gb))
+    t = _title()
+    search.mark_reencodes([avc, light, fair, part, rip, odd], t)
+    assert (light.source, light.reencoded) == (search.WEBRIP, True)
+    assert part.reencoded and not fair.reencoded and not rip.reencoded
+    assert (avc.source, fair.source) == (search.WEBDL, search.WEBDL)
+    ranked = search.rank([light, avc], t, search.Prefs(quality=1080), [2])
+    assert ranked[0] is avc and ranked[0].recommended
+    assert any("пережатый WEB-DL" in n for n in light.notes)
+
+
 def test_seasonless_release_complete_against_selected_season():
     rel = search._from_jacred(_item("aniliberty", "Тёмная материя / 2024 / [WEBRip 1080p][1-9]",
                                     seasons=()))
