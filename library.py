@@ -772,6 +772,21 @@ def _add_with_sidecars(rows: list[Row], video: Path, dst: Path, sidecars: list[P
                              "sidecar"))
 
 
+def _art_rows(scan: Scan, target_root: Path, settings) -> list[Row]:
+    """Картинки и `.nfo` тайтла переезжают в его корень.
+
+    То, что лежит в `Extras/`, остаётся там: туда уходит прежняя картинка, когда
+    её заменяют выбранной вручную (`artwork.plan_art`), — под своим же именем
+    `poster.jpg`. В корень она поехала бы на место новой.
+    """
+    rows = []
+    for art in scan.arts:
+        rel = art.relative_to(scan.root)
+        in_extras = len(rel.parts) > 1 and rel.parts[0] == settings.extras_folder
+        rows.append(_row_for(art, target_root / (rel if in_extras else art.name), "art"))
+    return rows
+
+
 def _junk_rows(scan: Scan, target_root: Path, settings) -> list[Row]:
     """Строки для посторонних файлов.
 
@@ -875,8 +890,7 @@ def build_tv_plan(folder, info, settings, overrides=None, extra=None) -> Plan:
         if note:
             plan.rows[-1].note = note
 
-    for art in scan.arts:
-        plan.rows.append(_row_for(art, show_root / art.name, "art"))
+    plan.rows += _art_rows(scan, show_root, settings)
     plan.rows += _junk_rows(scan, show_root, settings)
     _mark_conflicts(plan)
     return plan
@@ -919,8 +933,7 @@ def build_movie_plan(path, info, settings, overrides=None, extra=None) -> Plan:
             # Сам фильм угадан по размеру, остальное уезжает в Extras.
             plan.rows.append(Row(video, movie_root / settings.extras_folder / video.name,
                                  A_JUNK, S_JUNK, "junk", note="лишнее видео в папке фильма"))
-    for art in scan.arts:
-        plan.rows.append(_row_for(art, movie_root / art.name, "art"))
+    plan.rows += _art_rows(scan, movie_root, settings)
     plan.rows += _junk_rows(scan, movie_root, settings)
     _mark_conflicts(plan)
     return plan

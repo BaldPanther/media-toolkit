@@ -40,13 +40,6 @@ DO_SKIP = "skip"
 DO_ASK = "ask"
 
 
-def previous_name(name: str) -> str:
-    """Имя, под которым заменённая вручную картинка остаётся в Extras:
-    `poster.jpg` → `poster_old.jpg`."""
-    p = Path(name)
-    return f"{p.stem}_old{p.suffix}"
-
-
 def target_name(kind: str, season: int | None = None) -> str:
     """Имя файла картинки в папке тайтла."""
     if kind == metadata.ART_SEASON:
@@ -91,8 +84,9 @@ def plan_art(root, chosen: dict, policy: str = POLICY_MISSING,
     `force` — ключи (вид, сезон), которые человек выбрал сам: такая картинка
     заменяет лежащую при любой политике — иначе выбор молча пропал бы. Прежняя
     при этом не пропадает: с `backup_dir` (папка Extras тайтла) она переезжает
-    туда под именем `previous_name`. Замена по политике «перезаписывать всё»
-    копий не оставляет — там просят именно перезаписать.
+    туда под своим же именем — вернуть её значит просто положить обратно. Замена
+    по политике «перезаписывать всё» копий не оставляет — там просят именно
+    перезаписать.
 
     `exists` подменяет проверку «файл уже на месте». Нужно предпросмотру: там
     картинки ещё лежат в папке под старым именем и переедут только при
@@ -119,7 +113,7 @@ def plan_art(root, chosen: dict, policy: str = POLICY_MISSING,
             action = DO_SKIP
         backup = None
         if action == DO_REPLACE and (kind, season) in force and backup_dir is not None:
-            backup = Path(backup_dir) / previous_name(dest.name)
+            backup = Path(backup_dir) / dest.name
         tasks.append(ArtTask(kind=kind, candidate=candidate, dest=dest,
                              action=action, season=season, backup=backup))
     return tasks

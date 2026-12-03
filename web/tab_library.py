@@ -305,7 +305,7 @@ class LibraryTab:
             fate = "keep"
         available = bool(self.info is not None and metadata.art_of(self.info.art, kind, season))
         # Куда уедет лежащая картинка, если её заменяют выбранной вручную.
-        backup = (f"{self.settings.extras_folder}/{artwork.previous_name(local.name)}"
+        backup = (f"{self.settings.extras_folder}/{local.name}"
                   if fate == "replace" and key in self.picked else None)
         return {"kind": kind, "label": label, "season": season,
                 "candidate": _candidate(candidate), "available": available,

@@ -1112,3 +1112,24 @@ def test_delete_falls_back_to_rename_when_unlink_is_refused(tmp_path, monkeypatc
     assert refused, "подмена не сработала — тест ничего не проверил"
     assert not victim.exists()
     assert list(tmp_path.iterdir()) == []      # временное имя за собой не оставили
+
+
+def test_art_in_extras_stays_in_extras(tmp_path):
+    # Прежний постер, убранный в Extras при замене, лежит там под своим именем
+    # poster.jpg. План не должен тащить его в корень — на место нового постера.
+    settings = metaconf.Settings()
+    show = tmp_path / "Archer (2009)"
+    (show / "Season 01").mkdir(parents=True)
+    (show / "Season 01" / "Archer - S01E01 - Mole Hunt.mkv").write_bytes(b"x")
+    (show / "poster.jpg").write_bytes(b"new")
+    (show / settings.extras_folder).mkdir()
+    (show / settings.extras_folder / "poster.jpg").write_bytes(b"old")
+    info = MediaInfo(kind=library.TV, tmdb_id=1, title="Арчер", title_en="Archer",
+                     original_title="Archer", original_language="en", year=2009,
+                     name_language=metaconf.NAME_EN)
+    info.episodes[(1, 1)] = EpisodeInfo(1, 1, title="Охота на крота", title_en="Mole Hunt")
+    plan = library.build_plan(show, library.TV, info, settings)
+    dst = {r.src: r.dst for r in plan.rows if r.src is not None}
+    assert dst[show / "poster.jpg"] == show / "poster.jpg"
+    assert dst[show / "Extras" / "poster.jpg"] == show / "Extras" / "poster.jpg"
+    assert not plan.conflicts() and not plan.changed()
