@@ -42,9 +42,9 @@ DO_ASK = "ask"
 
 def previous_name(name: str) -> str:
     """Имя, под которым заменённая вручную картинка остаётся в Extras:
-    `poster.jpg` → `poster — прежний.jpg`."""
+    `poster.jpg` → `poster_old.jpg`."""
     p = Path(name)
-    return f"{p.stem} — прежний{p.suffix}"
+    return f"{p.stem}_old{p.suffix}"
 
 
 def target_name(kind: str, season: int | None = None) -> str:

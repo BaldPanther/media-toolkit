@@ -302,10 +302,10 @@ def test_manual_pick_replaces_existing_art(env, monkeypatch):
     row = next(r for r in _tab(c)["rows"] if r.get("write") and r["next"].endswith("poster.jpg"))
     assert row["status"] == "перезапишется" and row["kind"] == "change"
     # Прежний постер не пропадёт: в плане видно, что он переедет в Extras.
-    assert poster["backup"] == "Extras/poster — прежний.jpg"
+    assert poster["backup"] == "Extras/poster_old.jpg"
     kept = next(r for r in _tab(c)["rows"] if r["status"] == "прежняя — в Extras")
     assert kept["now"].replace("\\", "/").endswith("/poster.jpg")
-    assert kept["next"].replace("\\", "/") == "Archer (2009)/Extras/poster — прежний.jpg"
+    assert kept["next"].replace("\\", "/") == "Archer (2009)/Extras/poster_old.jpg"
     # Передумали — остаётся прежняя.
     c.post("/api/library/art/keep", json={"kind": metadata.ART_POSTER})
     poster = _poster(c)
@@ -343,10 +343,10 @@ def test_apply_moves_replaced_picture_to_extras(env, monkeypatch):
     assert st.jobs.last.status == "done", st.jobs.last.error
     root = raw.parent / "Archer (2009)"
     assert (root / "poster.jpg").read_bytes() == b"new:https://x/p-en.jpg"
-    assert (root / "Extras" / "poster — прежний.jpg").read_bytes() == b"old"
+    assert (root / "Extras" / "poster_old.jpg").read_bytes() == b"old"
     assert "прежних картинок в Extras 1" in st.jobs.last.summary
     rows = _tab(c)["rows"]
-    assert not any(r["junk"] and "прежний" in r["now"] for r in rows)
+    assert not any(r["junk"] and "poster_old" in r["now"] for r in rows)
     assert "В плане изменений: 0" in _tab(c)["plan_status"]
 
 

@@ -548,7 +548,7 @@ def test_manual_replace_keeps_previous_picture_in_extras(tmp_path, monkeypatch):
     plan = lambda: artwork.plan_art(tmp_path, chosen, POLICY_MISSING,
                                     force={("poster", None)}, backup_dir=tmp_path / "Extras")
     task = plan()[0]
-    assert task.backup == tmp_path / "Extras" / "poster — прежний.jpg"
+    assert task.backup == tmp_path / "Extras" / "poster_old.jpg"
     result = artwork.download([task])[0]
     assert result.ok and result.kept == task.backup
     assert (tmp_path / "poster.jpg").read_bytes() == b"new"
@@ -558,7 +558,9 @@ def test_manual_replace_keeps_previous_picture_in_extras(tmp_path, monkeypatch):
     new["body"] = b"newer"
     artwork.download(plan())
     assert task.backup.read_bytes() == b"new"
-    assert sorted(p.name for p in (tmp_path / "Extras").iterdir()) == ["poster — прежний.jpg"]
+    assert sorted(p.name for p in (tmp_path / "Extras").iterdir()) == ["poster_old.jpg"]
+    # У постера сезона — так же, по его имени.
+    assert artwork.previous_name("season02-poster.jpg") == "season02-poster_old.jpg"
     # Выбрали ту же самую картинку — копия не нужна, прежняя «прежняя» цела.
     result = artwork.download(plan())[0]
     assert result.ok and result.kept is None
