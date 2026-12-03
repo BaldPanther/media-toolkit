@@ -35,7 +35,9 @@ document.addEventListener("alpine:init", () => {
         const key = ws.path + "|" + ws.recursive;
         if (autoScanned === key) return;
         autoScanned = key;
-        this.scan();
+        // Путь — тот, что уже выбран на сервере, а не из поля на странице: поле
+        // обновляется позже, и сканирование ушло бы на прежнюю папку, вернув её.
+        this.scan(ws.path);
       });
 
       const fromHash = location.hash.slice(1);
@@ -97,9 +99,11 @@ document.addEventListener("alpine:init", () => {
       const name = parts.pop() || ws.path;
       return /^(season|сезон|specials)\b/i.test(name) && parts.length ? `${parts.pop()} / ${name}` : name;
     },
+    // Постер в шапке: тот, что уже лежит в папке тайтла (виден сразу, до «Найти»);
+    // в папке нет — постер найденного тайтла.
     get ctxPoster() {
-      const hit = (this.$store.app.tabs.library || {}).hit;
-      return (hit && hit.poster) || "";
+      const lib = this.$store.app.tabs.library || {};
+      return lib.local_poster || (lib.hit && lib.hit.poster) || "";
     },
     get pendingCount() { return ((this.$store.app.tabs.library || {}).pending || []).length; },
     // Счётчики у подпунктов «Торрентов»: сколько тайтлов в слежении, сколько раздач
@@ -151,9 +155,12 @@ document.addEventListener("alpine:init", () => {
       await api.post("/api/path", { path: this.$store.app.workspace.path, recursive: value });
       this.$store.app.pollSoon();
     },
-    async scan() {
+    // Без аргумента — по кнопке: сканируется то, что в поле пути (его могли только
+    // что вписать). С аргументом — автоматически, ровно эту папку.
+    async scan(path) {
       const ws = this.$store.app.workspace;
-      await api.post("/api/scan", { path: this.pathInput.trim() || ws.path, recursive: ws.recursive });
+      const target = typeof path === "string" ? path : (this.pathInput.trim() || ws.path);
+      await api.post("/api/scan", { path: target, recursive: ws.recursive });
     },
 
     // ------------------------------------------------------ операции --

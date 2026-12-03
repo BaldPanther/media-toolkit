@@ -255,3 +255,66 @@ def test_find_without_key(env):
     res = c.post("/api/library/find", json={})
     assert res.status_code == 400
     assert res.get_json()["error"]["title"] == "Нет ключа TMDb"
+
+
+# ------------------------------------------------ картинки из папки --
+
+def _poster(c):
+    return next(a for a in _tab(c)["art"] if a["kind"] == metadata.ART_POSTER)
+
+
+def test_local_art_is_shown_before_find_and_kept_by_default(env):
+    st, c, raw, _ = env
+    (raw / "poster.jpg").write_bytes(b"old")
+    c.post("/api/path", json={"path": str(raw)})
+    # Тайтл ещё не искали, а постер из папки уже виден — и в шапке, и в «Картинках».
+    poster = _poster(c)
+    assert poster["fate"] == "keep" and poster["candidate"] is None
+    assert _tab(c)["local_poster"] == poster["local"]
+    assert c.get(poster["local"]).data == b"old"
+    c.post("/api/library/find", json={})
+    st.jobs.wait()
+    # Нашли: лежащий постер остаётся (политика «докачивать недостающее»), хотя
+    # папку переименуют; чего в папке нет — скачается.
+    poster = _poster(c)
+    assert poster["fate"] == "keep" and not poster["picked"]
+    assert c.get(poster["local"]).data == b"old"
+    season = next(a for a in _tab(c)["art"] if a["kind"] == metadata.ART_SEASON)
+    assert season["fate"] == "download" and season["local"] is None
+
+
+def test_manual_pick_replaces_existing_art(env, monkeypatch):
+    st, c, raw, _ = env
+    import core
+    monkeypatch.setattr(core, "scan_folder", lambda folder, recursive, **kw: [])
+    (raw / "poster.jpg").write_bytes(b"old")
+    c.post("/api/path", json={"path": str(raw)})
+    c.post("/api/library/find", json={})
+    st.jobs.wait()
+    opts = c.post("/api/library/art/options", json={"kind": metadata.ART_POSTER}).get_json()
+    en = next(i for i in opts["items"] if i["lang"] == "en")
+    c.post("/api/library/art/choose", json={"kind": metadata.ART_POSTER, "index": en["i"]})
+    # Выбрали сами — заменит лежащую, хотя политика «докачивать недостающее».
+    poster = _poster(c)
+    assert poster["fate"] == "replace" and poster["picked"]
+    row = next(r for r in _tab(c)["rows"] if r.get("write") and r["next"].endswith("poster.jpg"))
+    assert row["status"] == "перезапишется" and row["kind"] == "change"
+    # Передумали — остаётся прежняя.
+    c.post("/api/library/art/keep", json={"kind": metadata.ART_POSTER})
+    poster = _poster(c)
+    assert poster["fate"] == "keep" and not poster["picked"]
+    # Выбрали снова и применили: постер перезаписан, выбор больше не висит.
+    c.post("/api/library/art/choose", json={"kind": metadata.ART_POSTER, "index": en["i"]})
+    c.post("/api/library/apply", json={"answers": {"apply": True}})
+    assert st.jobs.wait()
+    assert st.jobs.last.status == "done", st.jobs.last.error
+    assert (raw.parent / "Archer (2009)" / "poster.jpg").read_bytes() == b"img"
+    poster = _poster(c)
+    assert poster["fate"] == "keep" and not poster["picked"]
+
+
+def test_local_art_route_serves_only_known_kinds(env):
+    st, c, raw, _ = env
+    c.post("/api/path", json={"path": str(raw)})
+    assert c.get("/api/library/local-art/poster").status_code == 404        # в папке постера нет
+    assert c.get("/api/library/local-art/RARBG.txt").status_code == 404     # не вид картинки

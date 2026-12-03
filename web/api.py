@@ -436,7 +436,18 @@ def remember_path(path: str) -> None:
 
 
 # --------------------------------------------------------- сканирование --
-def scan_summary(files, target: Path) -> str:
+def other_videos(folder: Path, recursive: bool) -> list[str]:
+    """Имена видеофайлов папки, которые не MKV (.mp4, .avi…): с ними «Дорожки» и
+    «EDL» не работают, и человеку надо сказать, почему папка «пустая»."""
+    try:
+        found = folder.rglob("*") if recursive else folder.iterdir()
+        return sorted(p.name for p in found
+                      if p.suffix.lower() != ".mkv" and library.is_video(p) and p.is_file())
+    except OSError:
+        return []
+
+
+def scan_summary(files, target: Path, recursive: bool = True) -> str:
     ok = [f for f in files if not f.error]
     groups = core.group_by_audio_signature(ok)
     errs = len(files) - len(ok)
@@ -448,6 +459,16 @@ def scan_summary(files, target: Path) -> str:
         # только с MKV, но вкладка «Медиатека» такой файл всё равно разложит.
         msg = (f"«{target.name}» — не MKV, дорожки в нём менять нечем. "
                "Разложить его по папкам можно на вкладке «Медиатека».")
+    elif not files and target.is_dir():
+        # Папка без MKV. Частый случай — фильм лежит файлом .mp4: назвать его прямо,
+        # иначе «Найдено MKV: 0» выглядит как поломка.
+        other = other_videos(target, recursive)
+        if other:
+            names = ", ".join(f"«{n}»" for n in other[:2]) + (f" и ещё {len(other) - 2}" if len(other) > 2 else "")
+            msg = (f"MKV в папке нет. Есть {names} — не MKV: дорожки и заставки программа "
+                   "правит только в MKV.")
+        else:
+            msg = "MKV в папке нет."
     return msg
 
 
@@ -470,7 +491,7 @@ def start_scan(st, folder: str, recursive: bool, rescan: bool = False, title="С
             st.log.add("Сканирование отменено.")
             job.summary = st.summary
             return
-        msg = scan_summary(files, Path(folder))
+        msg = scan_summary(files, Path(folder), recursive)
         st.summary = msg
         st.log.add(msg)
         job.summary = msg

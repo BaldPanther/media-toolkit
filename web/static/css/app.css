@@ -552,7 +552,8 @@ select.input option { background: var(--surface-2); color: var(--text); }
 .art-cell .art-box { grid-column: 1; grid-row: 1 / span 3; }
 .art-cell-head { grid-column: 2; grid-row: 1; height: var(--h-sm); color: var(--text); font-size: 13.5px; gap: 8px; }
 .art-cell-head .input-num { width: 70px; }
-.art-cell > .btn { grid-column: 2; grid-row: 3; justify-self: start; align-self: start; margin-top: 4px; }
+.art-actions { grid-column: 2; grid-row: 3; display: flex; flex-direction: column; align-items: flex-start;
+               gap: 5px; margin-top: 4px; }
 .art-box { display: grid; place-items: center; overflow: hidden; border-radius: 8px;
            background: var(--surface-2); border: 1px solid var(--border); }
 .art-box img { width: 100%; height: 100%; object-fit: contain; display: block; }
@@ -565,7 +566,7 @@ select.input option { background: var(--surface-2); color: var(--text); }
             background-image: linear-gradient(45deg, #232838 25%, transparent 25%, transparent 75%, #232838 75%),
                               linear-gradient(45deg, #232838 25%, transparent 25%, transparent 75%, #232838 75%);
             background-size: 16px 16px; background-position: 0 0, 8px 8px; }
-.art-label { grid-column: 2; grid-row: 2; max-width: 220px; min-height: 18px; }
+.art-label { grid-column: 2; grid-row: 2; max-width: 230px; min-height: 18px; }
 
 /* План: сколько изменений, а под таблицей — сколько файлов уже верно и скрыто. */
 .plan-sum { font-size: 14.5px; color: var(--text); }

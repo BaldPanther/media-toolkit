@@ -210,7 +210,8 @@
     </div>
     <div class="empty" x-show="!t.have_eps">
       <svg class="icon"><use href="#i-film"/></svg>
-      <div>Выберите папку сериала — она просканируется сама, затем «Определить автоматически».</div>
+      <div x-show="!scanned">Выберите папку сериала — она просканируется сама, затем «Определить автоматически».</div>
+      <div x-show="scanned" x-text="$store.app.workspace.summary"></div>
     </div>
     <div class="table-wrap edl-table" x-show="t.have_eps">
       <table class="table">

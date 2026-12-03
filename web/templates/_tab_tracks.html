@@ -62,7 +62,8 @@
   <!-- Одной строкой: заголовок, озвучки переключателями, итог и кнопка (переносятся, если тесно). -->
   <section class="card strip-bar">
     <h2>Удалить озвучки</h2>
-    <span class="small muted" x-show="!hasFiles()">— озвучки появятся после сканирования</span>
+    <span class="small muted" x-show="!hasFiles()"
+          x-text="scanned ? '— в папке нет MKV' : '— озвучки появятся после сканирования'"></span>
     <template x-for="o in t.strip_options || []" :key="o.id">
       <button type="button" class="btn btn-sm btn-chip" :class="{ 'btn-on': stripChoice.includes(o.id) }"
               :disabled="$store.app.busy || o.default"
@@ -103,8 +104,10 @@
     </div>
     <div class="empty" x-show="!hasFiles()">
       <svg class="icon"><use href="#i-film"/></svg>
-      <div>Выберите папку сериала или фильма — она просканируется сама, и здесь появятся её MKV
-        и что в них поменяется.</div>
+      <div x-show="!scanned">Выберите папку сериала или фильма — она просканируется сама, и здесь
+        появятся её MKV и что в них поменяется.</div>
+      <!-- Просканировали, а MKV нет: сводка сканирования говорит, что лежит вместо них. -->
+      <div x-show="scanned" x-text="$store.app.workspace.summary"></div>
     </div>
     <div class="table-wrap" x-show="hasFiles()">
       <table class="table">
@@ -144,8 +147,9 @@
   <template x-teleport="#dock-action">
     <button type="button" class="btn btn-lg" x-show="tab === 'tracks'" @click="apply()"
             :class="{ 'btn-primary btn-next': applyNext }"
-            :disabled="$store.app.busy || !hasFiles() || (!t.audio_choice && !t.sub_choice)"
-            title="Поставить выбранные аудио и субтитры по умолчанию">
+            :disabled="$store.app.busy || !hasFiles() || (!t.audio_choice && !t.sub_choice) || applyCount === 0"
+            :title="(t.audio_choice || t.sub_choice) && applyCount === 0 ? 'Менять нечего: выбранное уже стоит по умолчанию'
+                    : 'Поставить выбранные аудио и субтитры по умолчанию'">
       <svg class="icon"><use href="#i-check"/></svg>Применить
       <span class="count" x-show="count('change') > 0" x-text="count('change')" title="Столько файлов изменится"></span>
     </button>

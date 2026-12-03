@@ -23,7 +23,9 @@ document.addEventListener("alpine:init", () => {
     // Следующий шаг (синяя кнопка): папка выбрана — «Найти», тайтл выбран и в плане
     // есть изменения — «Применить».
     get findNext() { return !!this.$store.app.workspace.path && !this.t.hit; },
-    get applyNext() { return !!this.t.can_apply && this.t.changes > 0; },
+    get applyNext() { return !!this.t.can_apply && this.changed.length > 0; },
+    // В папке уже лежат картинки — показываем их и до «Найти».
+    get hasLocalArt() { return (this.t.art || []).some((c) => c.local); },
     // Тайтл выбран — «Что это» одной строкой, пока не нажали «Изменить…».
     get collapsed() { return !!this.t.hit && !this.editing; },
     // План: в таблице по умолчанию только то, что изменится; «уже верно» свёрнуто.
@@ -118,6 +120,31 @@ document.addEventListener("alpine:init", () => {
       this.art = null;
       await api.post("/api/library/art/choose", { kind, index: item.i });
       this.$store.app.loadState();
+    },
+    async keepArt(kind) {
+      await api.post("/api/library/art/keep", { kind });
+      this.$store.app.loadState();
+    },
+    // Ячейка показывает то, что окажется в папке после «Применить» (cell.fate):
+    // keep/ask — лежащая в папке остаётся; replace/download — предложенная запишется.
+    artWillChange(cell) { return cell.fate === "replace" || cell.fate === "download"; },
+    artSrc(cell) {
+      if (this.artWillChange(cell)) return cell.candidate ? cell.candidate.thumb : "";
+      return cell.local || "";
+    },
+    artNote(cell) {
+      const label = cell.candidate ? cell.candidate.label : "";
+      if (cell.fate === "replace") return label + " — заменит ту, что в папке";
+      if (cell.fate === "download") return label + " — скачается";
+      if (cell.fate === "ask") return "в папке — спросит при «Применить»";
+      if (cell.fate === "keep") return this.t.hit ? "в папке — остаётся" : "в папке";
+      return "";
+    },
+    artHint(cell) {
+      if (cell.fate === "keep" && this.t.hit) {
+        return "Эта картинка уже лежит в папке и останется. Заменить её — «Выбрать…»";
+      }
+      return "";
     },
     artClass(kind) {
       return { poster: "art-poster", seasonposter: "art-poster", fanart: "art-fanart", clearlogo: "art-logo" }[kind];

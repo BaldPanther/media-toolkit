@@ -282,3 +282,16 @@ def test_settings_search_voices(client, cfg):
     assert got["sources"] == [{"url": "https://jac.red", "on": False, "label": "https://jac.red"}]
     client.post("/api/settings", json={"search": {"voices": [], "sources_on": {"https://jac.red": True}}})
     assert search.load_sources() == [{"type": "jacred", "url": "https://jac.red"}]
+
+
+def test_scan_summary_names_videos_that_are_not_mkv(tmp_path):
+    # Фильм лежит файлом .mp4: «Найдено MKV: 0» выглядело бы поломкой — говорим прямо.
+    from web import api
+    movie = tmp_path / "The Nice Guys (2016)"
+    movie.mkdir()
+    (movie / "The Nice Guys (2016).mp4").write_bytes(b"x")
+    text = api.scan_summary([], movie, recursive=True)
+    assert "MKV в папке нет" in text and "«The Nice Guys (2016).mp4»" in text
+    empty = tmp_path / "empty"
+    empty.mkdir()
+    assert api.scan_summary([], empty) == "MKV в папке нет."

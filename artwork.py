@@ -68,12 +68,15 @@ class ArtResult:
 
 
 def plan_art(root, chosen: dict, policy: str = POLICY_MISSING,
-             exists=None) -> list[ArtTask]:
+             exists=None, force=()) -> list[ArtTask]:
     """Выбранные кандидаты → список задач на скачивание.
 
     `chosen` — {(вид, сезон): ArtCandidate}; сезон у постера тайтла None.
     Политика решает судьбу уже лежащего файла: пропустить, перезаписать или
     спросить (тогда решение проставит UI, заменив DO_ASK).
+
+    `force` — ключи (вид, сезон), которые человек выбрал сам: такая картинка
+    заменяет лежащую при любой политике — иначе выбор молча пропал бы.
 
     `exists` подменяет проверку «файл уже на месте». Нужно предпросмотру: там
     картинки ещё лежат в папке под старым именем и переедут только при
@@ -92,7 +95,7 @@ def plan_art(root, chosen: dict, policy: str = POLICY_MISSING,
         dest = root / target_name(kind, season)
         if not present(dest):
             action = DO_DOWNLOAD
-        elif policy == POLICY_OVERWRITE:
+        elif policy == POLICY_OVERWRITE or (kind, season) in force:
             action = DO_REPLACE
         elif policy == POLICY_ASK:
             action = DO_ASK

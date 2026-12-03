@@ -20,9 +20,20 @@ document.addEventListener("alpine:init", () => {
       return (!!this.t.audio_choice || !!this.t.sub_choice) && this.count("change") > 0 && !this.stripNext;
     },
 
+    // Папка просканирована (а MKV в ней может и не оказаться — тогда сводка
+    // сканирования объясняет почему: например, фильм лежит файлом .mp4).
+    get scanned() {
+      const ws = this.$store.app.workspace;
+      return !!ws.path && ws.path === ws.scanned_path;
+    },
+    // Сколько файлов «Применить» тронет: изменяемые и с предупреждением (эти
+    // меняются частично). Ноль — применять нечего, кнопка выключена.
+    get applyCount() {
+      return this.rows.filter((r) => this.inScope(r) && (r.kind === "change" || r.kind === "warn")).length;
+    },
     // Подсказка в нижней панели (папку и сканирование до этого просит каркас).
     get hint() {
-      if (!this.hasFiles()) return '<span class="muted">В этой папке нет файлов MKV.</span>';
+      if (!this.hasFiles()) return `<span class="muted">${esc(this.$store.app.workspace.summary)}</span>`;
       if (this.stripNext) {
         return nextHint("нажмите «Удалить отмеченные озвучки».", "Файлы пересоберутся без них, видео не перекодируется.");
       }

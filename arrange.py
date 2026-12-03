@@ -135,12 +135,13 @@ class Outcome:
 
 
 def apply(plan, info, chosen: dict, policy: str, delete_junk: bool = False,
-          torrents=None, stop=None, progress=None, status=None) -> Outcome:
+          torrents=None, stop=None, progress=None, status=None, force_art=()) -> Outcome:
     """Файлы по местам, затем .nfo серий, картинки и .nfo тайтла.
 
     `.nfo` тайтла пишется после картинок: в него идут URL именно тех, что легли
     на диск. `torrents` — раздачи qBittorrent в папке тайтла (`qbit.TorrentFiles`).
     `progress(i, total, item)` — ход по файлам, `status(text)` — смена этапа.
+    `force_art` — картинки, выбранные вручную: заменяют лежащие при любой политике.
     """
     stop = stop or (lambda: False)
     status = status or (lambda text: None)
@@ -170,7 +171,7 @@ def apply(plan, info, chosen: dict, policy: str, delete_junk: bool = False,
         status("запись .nfo…")
         out.nfo = write_episode_nfo(plan, info, policy)
     if not stop():
-        tasks = artwork.plan_art(plan.root, chosen, policy)
+        tasks = artwork.plan_art(plan.root, chosen, policy, force=force_art)
         art_results = artwork.download(tasks, stop=stop, progress=progress)
         out.art_done = sum(1 for r in art_results if r.ok and not r.skipped)
         out.art_skipped = sum(1 for r in art_results if r.skipped)

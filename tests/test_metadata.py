@@ -524,3 +524,15 @@ def test_art_request_adds_the_original_language():
     assert metadata.art_languages_param("fr") == "ru,en,null,fr"
     for known in ("ru", "en", ""):
         assert metadata.art_languages_param(known) == "ru,en,null"
+
+
+def test_plan_art_force_replaces_existing_whatever_the_policy(tmp_path):
+    # Картинку выбрали вручную — она заменяет лежащую и при «докачивать недостающее».
+    (tmp_path / "poster.jpg").write_bytes(b"old")
+    (tmp_path / "fanart.jpg").write_bytes(b"old")
+    chosen = {("poster", None): cand("poster", "ru"),
+              ("fanart", None): cand("fanart", "")}
+    tasks = {t.kind: t for t in artwork.plan_art(tmp_path, chosen, POLICY_MISSING,
+                                                 force={("poster", None)})}
+    assert tasks["poster"].action == artwork.DO_REPLACE
+    assert tasks["fanart"].action == artwork.DO_SKIP

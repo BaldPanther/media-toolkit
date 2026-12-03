@@ -7,7 +7,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from flask import Blueprint, current_app, jsonify
+from flask import Blueprint, abort, current_app, jsonify, send_file
 
 import arrange
 import artwork
@@ -73,6 +73,18 @@ def _rel(path: Path | None, base: Path) -> str:
         return str(path)
 
 
+def _local_url(kind: str, season: int | None, path: Path | None) -> str | None:
+    """Адрес картинки из папки тайтла для страницы. Время правки и сезон — в
+    адресе, чтобы браузер не показал прежнюю картинку из своего кэша."""
+    if path is None:
+        return None
+    try:
+        stamp = int(path.stat().st_mtime)
+    except OSError:
+        stamp = 0
+    return f"/api/library/local-art/{kind}?s={'' if season is None else season}&v={stamp}"
+
+
 def _candidate(c: metadata.ArtCandidate | None) -> dict | None:
     if c is None:
         return None
@@ -97,6 +109,9 @@ class LibraryTab:
         self.torrents: qbit.TorrentFiles | None = None
         self.torrent_error = ""        # qBittorrent настроен, но не ответил
         self.chosen: dict[tuple[str, int | None], metadata.ArtCandidate] = {}
+        # Картинки, выбранные вручную («Выбрать…»): такая заменит уже лежащую в
+        # папке при любой политике — иначе выбор молча пропал бы.
+        self.picked: set[tuple[str, int | None]] = set()
         self.overrides: dict[Path, tuple[int, int]] = {}
         self.art_lang = "settings"
         self.season: int | None = None
@@ -158,6 +173,7 @@ class LibraryTab:
         self.torrents = None
         self.torrent_error = ""
         self.chosen.clear()
+        self.picked.clear()
         self.overrides.clear()
         self.season = None
         self.plan_status = ""
@@ -222,6 +238,7 @@ class LibraryTab:
 
     def auto_choose_art(self) -> None:
         self.chosen.clear()
+        self.picked.clear()
         if self.info is None:
             return
         self.chosen.update(arrange.choose_art(self.info, self.art_languages()))
@@ -234,6 +251,63 @@ class LibraryTab:
             return []
         return metadata.rank_art(metadata.art_of(self.info.art, kind, season),
                                  self.art_languages())
+
+    def title_folder(self) -> Path | None:
+        """Папка тайтла, как она лежит на диске сейчас (у папки сезона — её родитель)."""
+        folder = self.folder()
+        if folder is None or not folder.is_dir():
+            return None
+        return folder.parent if library.season_of_dir(folder.name) is not None else folder
+
+    def local_art_file(self, kind: str, season: int | None) -> Path | None:
+        """Картинка этого вида, которая уже лежит в папке тайтла, — или None.
+
+        План построен — смотрим, откуда файл переедет на своё место: папку ещё не
+        переименовали, и по новому пути его пока нет. Постер сезона до «Найти»
+        (сезон ещё не известен) — первый из лежащих.
+        """
+        try:
+            if kind == metadata.ART_SEASON and season is None:
+                root = self.title_folder()
+                found = sorted(root.glob("season*-poster.jpg")) if root else []
+                return found[0] if found else None
+            name = artwork.target_name(kind, season)
+            if self.plan is not None:
+                dest = self.plan.root / name
+                target = library.norm(dest)
+                for row in self.plan.rows:
+                    if (row.dst is not None and row.src is not None
+                            and row.action != library.A_SKIP
+                            and library.norm(row.dst) == target and row.src.is_file()):
+                        return row.src
+                return dest if dest.is_file() else None
+            root = self.title_folder()
+            path = root / name if root else None
+            return path if path is not None and path.is_file() else None
+        except OSError:
+            return None
+
+    def art_cell(self, kind: str, label: str) -> dict:
+        """Ячейка блока «Картинки»: что лежит в папке, что предлагается и что из
+        этого окажется на диске после «Применить» (`fate`)."""
+        season = self.season if kind == metadata.ART_SEASON else None
+        key = (kind, season)
+        candidate = self.chosen.get(key)
+        local = self.local_art_file(kind, season)
+        policy = self.settings.existing_policy
+        if local is None:
+            fate = "download" if candidate is not None else "none"
+        elif candidate is not None and (key in self.picked or policy == metaconf.POLICY_OVERWRITE):
+            fate = "replace"
+        elif candidate is not None and policy == metaconf.POLICY_ASK:
+            fate = "ask"
+        else:
+            fate = "keep"
+        available = bool(self.info is not None and metadata.art_of(self.info.art, kind, season))
+        return {"kind": kind, "label": label, "season": season,
+                "candidate": _candidate(candidate), "available": available,
+                "local": _local_url(kind, season, local), "picked": key in self.picked,
+                "fate": fate}
 
     # ------------------------------------------------------- qBittorrent --
     def find_torrents(self, folder: Path, quiet: bool = False) -> None:
@@ -348,8 +422,11 @@ class LibraryTab:
             if episodes:
                 rows.append(self._episodes_row(episodes, policy))
         for task in artwork.plan_art(self.plan.root, self.chosen, policy,
-                                     exists=self._will_exist):
-            rows.append(self._write_row(task.dest, base, policy,
+                                     exists=self._will_exist, force=self.picked):
+            # Выбранная вручную заменит лежащую при любой политике.
+            forced = task.action == artwork.DO_REPLACE
+            rows.append(self._write_row(task.dest, base,
+                                        metaconf.POLICY_OVERWRITE if forced else policy,
                                         exists=task.action != artwork.DO_DOWNLOAD))
         return rows
 
@@ -397,14 +474,11 @@ class LibraryTab:
     def to_dict(self) -> dict:
         info = self.info
         rows, plan_status = self.plan_rows()
-        art = []
-        for kind, label in ART_ROWS + ((metadata.ART_SEASON, "Сезон"),):
-            season = self.season if kind == metadata.ART_SEASON else None
-            available = bool(info is not None and metadata.art_of(info.art, kind, season))
-            art.append({"kind": kind, "label": label, "season": season,
-                        "candidate": _candidate(self.chosen.get((kind, season))),
-                        "available": available})
+        art = [self.art_cell(kind, label)
+               for kind, label in ART_ROWS + ((metadata.ART_SEASON, "Сезон"),)]
         return {
+            # Постер из папки тайтла — для шапки страницы: виден сразу, до «Найти».
+            "local_poster": art[0]["local"],
             "kind_choice": self.kind_choice,
             "query": self.query,
             "year": self.year,
@@ -647,8 +721,30 @@ def art_choose():
     except (TypeError, ValueError, IndexError):
         raise UserError("Нет такого варианта", "Откройте выбор заново.")
     t.chosen[(kind, season)] = candidate
+    t.picked.add((kind, season))
     t.st.log.add(f"Выбрана картинка: {ART_TITLES[kind]} — {candidate.label()}")
     return _ok()
+
+
+@bp.post("/api/library/art/keep")
+def art_keep():
+    """Передумали менять: картинка, что лежит в папке, остаётся."""
+    t = _idle()
+    t.picked.discard(_art_key(t, replies.body()))
+    return _ok()
+
+
+@bp.get("/api/library/local-art/<kind>")
+def local_art(kind: str):
+    """Картинка из папки тайтла — как она лежит на диске сейчас. Путь страница не
+    передаёт: он берётся из состояния вкладки, по виду картинки."""
+    t = tab()
+    if kind not in ART_TITLES:
+        abort(404)
+    path = t.local_art_file(kind, t.season if kind == metadata.ART_SEASON else None)
+    if path is None:
+        abort(404)
+    return send_file(path, max_age=0, conditional=True)
 
 
 # --------------------------------------------------------------- план --
@@ -762,6 +858,7 @@ def apply():
                                  ("Оставить как есть", metaconf.POLICY_MISSING, "secondary"),
                                  ("Перезаписать", metaconf.POLICY_OVERWRITE, "primary")])
     plan, recursive = t.plan, st.recursive
+    picked = set(t.picked)
     before = Path(st.path) if st.path else None
 
     def work(job):
@@ -770,7 +867,10 @@ def apply():
         torrents = t.torrents
         out = arrange.apply(plan, t.info, t.chosen, policy, delete_junk=delete,
                             torrents=torrents, stop=stop, progress=progress,
-                            status=lambda text: job.progress(0, 0, text))
+                            status=lambda text: job.progress(0, 0, text), force_art=picked)
+        if not stop():
+            # Выбранные вручную картинки записаны — дальше это просто «лежит в папке».
+            t.picked.difference_update(picked)
         results, failed, via, written = out.results, out.failed, out.via_qbit, out.nfo
         art_done, art_skipped = out.art_done, out.art_skipped
         for r in failed:
@@ -824,6 +924,9 @@ def apply():
     def done(job, files):
         t.build_plan(quiet=True)
         if files is not None:
+            # Новую папку только что просканировали сами — страница не должна
+            # сканировать её второй раз.
+            st.scanned_path = st.path
             st.apply_scan(files)
 
     job = st.jobs.start("Применение плана", work, on_done=done)

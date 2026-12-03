@@ -87,12 +87,15 @@
     </div>
   </section>
 
-  <!-- Шаг 2. Картинки: лучший вариант уже подставлен, «Выбрать…» — сетка вариантов. -->
-  <section class="card" :class="{ compact: !t.hit }">
+  <!-- Шаг 2. Картинки. Ячейка показывает то, что окажется в папке после «Применить»:
+       уже лежащую картинку (она остаётся) или предложенную — если в папке такой нет
+       или её выбрали взамен через «Выбрать…». -->
+  <section class="card" :class="{ compact: !t.hit && !hasLocalArt }">
     <div class="card-head">
       <span class="stepn" :class="step(2)">2</span>
       <h2>Картинки</h2>
-      <span class="sub" x-show="!t.hit">подставятся сами после «Найти»</span>
+      <span class="sub" x-show="!t.hit && !hasLocalArt">подставятся сами после «Найти»</span>
+      <span class="sub" x-show="!t.hit && hasLocalArt">уже лежат в папке — после «Найти» можно выбрать другие</span>
       <div class="spacer"></div>
       <label class="small muted" for="l-artlang" x-show="t.hit"
              title="Язык картинок — приоритет, а не фильтр: если на этом языке нет, берётся следующий из настроек">Язык картинок</label>
@@ -104,7 +107,7 @@
         </template>
       </select>
     </div>
-    <div class="art-cells" x-show="t.hit">
+    <div class="art-cells" x-show="t.hit || hasLocalArt">
       <template x-for="cell in t.art || []" :key="cell.kind">
         <div class="art-cell">
           <div class="row nowrap art-cell-head">
@@ -117,11 +120,17 @@
             </select>
           </div>
           <div class="art-box" :class="artClass(cell.kind)">
-            <img x-show="cell.candidate" :src="cell.candidate && cell.candidate.thumb" alt="" loading="lazy">
-            <span x-show="!cell.candidate" class="faint" x-text="t.info ? 'нет' : '—'"></span>
+            <img x-show="artSrc(cell)" :src="artSrc(cell)" alt="" loading="lazy">
+            <span x-show="!artSrc(cell)" class="faint" x-text="t.info ? 'нет' : '—'"></span>
           </div>
-          <div class="small faint art-label" x-text="cell.candidate ? cell.candidate.label : ''"></div>
-          <button type="button" class="btn btn-sm" :disabled="busy || !cell.available" @click="openArt(cell.kind)">Выбрать…</button>
+          <div class="small art-label" :class="artWillChange(cell) ? 'change-text' : 'faint'"
+               :title="artHint(cell)" x-text="artNote(cell)"></div>
+          <div class="art-actions">
+            <button type="button" class="btn btn-sm" :disabled="busy || !cell.available" @click="openArt(cell.kind)"
+                    :title="cell.available ? '' : 'Варианты появятся после «Найти»'">Выбрать…</button>
+            <button type="button" class="link small" x-show="cell.picked && cell.local" @click="keepArt(cell.kind)"
+                    :disabled="busy" title="Не менять: оставить картинку, которая лежит в папке">Оставить прежнюю</button>
+          </div>
         </div>
       </template>
     </div>
@@ -199,10 +208,12 @@
   </template>
   <template x-teleport="#dock-action">
     <button type="button" class="btn btn-lg" x-show="tab === 'library'" @click="apply()"
-            :disabled="busy || !t.can_apply" :class="{ 'btn-primary btn-next': applyNext }">
+            :disabled="busy || !t.can_apply || changed.length === 0"
+            :title="t.can_apply && changed.length === 0 ? 'Менять нечего: всё уже в порядке' : ''"
+            :class="{ 'btn-primary btn-next': applyNext }">
       <svg class="icon"><use href="#i-check"/></svg>Применить
-      <span class="count" x-show="t.changes > 0" x-text="t.changes"
-            title="Столько файлов и папок переименуется или переедет"></span>
+      <span class="count" x-show="changed.length > 0" x-text="changed.length"
+            title="Столько строк плана изменится"></span>
     </button>
   </template>
 
