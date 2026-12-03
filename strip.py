@@ -99,24 +99,31 @@ WARN_ALL = "удалились бы все озвучки"
 WARN_DEFAULT = "удаляется озвучка по умолчанию — выберите другую в «Аудио»"
 
 
-def plan(files, keys, will_default=None) -> list[StripPlan]:
-    """Что удалить в каждом файле: все аудиодорожки с ключами `keys`
-    (core.audio_identity — по названию и языку, как в выборе по умолчанию).
+def kept_default(f, will_default=None) -> list[core.Track]:
+    """Озвучки файла, которые будут стоять по умолчанию к моменту удаления, — их
+    из него не удаляют.
 
     will_default — путь файла → озвучка, которая станет по умолчанию до удаления
     (вкладка сначала применяет выбранное в «Аудио»). Тогда прежнюю по умолчанию
     удалять можно: на её месте уже будет другая.
     """
+    new = (will_default or {}).get(str(f.path))
+    return [new] if new is not None else [t for t in f.audio if t.default]
+
+
+def plan(files, keys, will_default=None) -> list[StripPlan]:
+    """Что удалить в каждом файле: все аудиодорожки с ключами `keys`
+    (core.audio_identity — по названию и языку, как в выборе по умолчанию).
+    will_default — см. kept_default.
+    """
     keys = set(keys)
-    will_default = will_default or {}
     plans = []
     for f in files:
         if f.error or not keys:
             plans.append(StripPlan(f))
             continue
         drop = [t for t in f.audio if core.audio_identity(t) in keys]
-        new = will_default.get(str(f.path))
-        defaults = [new] if new is not None else [t for t in f.audio if t.default]
+        defaults = kept_default(f, will_default)
         warning = ""
         if drop and len(drop) == len(f.audio):
             warning = WARN_ALL

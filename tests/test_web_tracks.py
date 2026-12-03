@@ -226,6 +226,46 @@ def test_strip_options_rows_and_default_guard(env):
     assert _tab(c)["strip_choice"] == []
 
 
+def _default_marks(c):
+    return {o["name"]: (o["default"], o["default_note"], o["chosen"])
+            for o in _tab(c)["strip_options"]}
+
+
+def test_strip_option_marks_current_default(env):
+    # Озвучка, которая стоит по умолчанию во всех своих файлах, помечена (на странице —
+    # оранжевая) и не отмечается на удаление, пока в «Аудио» не выбрана другая.
+    st, c = env
+    st.apply_scan([_sized("S01E01.mkv"), _sized("S01E02.mkv")])
+    assert _default_marks(c) == {"LostFilm [rus]": (False, "", False),
+                                 "Original [eng]": (True, "по умолчанию", False)}
+    original, lostfilm = _strip_id(c, "Original"), _strip_id(c, "LostFilm")
+    c.post("/api/tracks/strip_choice", json={"ids": [original]})
+    assert _tab(c)["strip_choice"] == []
+    # Выбрали в «Аудио» другую — она под защитой, прежнюю можно отметить.
+    c.post("/api/tracks/choice", json={"audio": lostfilm, "sub": ""})
+    assert _default_marks(c) == {"LostFilm [rus]": (True, "по умолчанию", True),
+                                 "Original [eng]": (False, "", False)}
+    c.post("/api/tracks/strip_choice", json={"ids": [original]})
+    assert _tab(c)["strip_choice"] == [original]
+    # Выбор в «Аудио» сняли — прежняя снова по умолчанию, отметка с неё снята.
+    c.post("/api/tracks/choice", json={"audio": "", "sub": ""})
+    t = _tab(c)
+    assert t["strip_choice"] == []
+    assert _default_marks(c)["Original [eng]"] == (True, "по умолчанию", False)
+
+
+def test_strip_option_default_in_part_of_files(env):
+    # По умолчанию только в части файлов — отметить можно (эти файлы будут пропущены),
+    # пометка говорит, в скольких.
+    st, c = env
+    st.apply_scan([_sized("S01E01.mkv"), _sized("S01E02.mkv"), _sized("S01E03.mkv", "LostFilm")])
+    assert _default_marks(c) == {"LostFilm [rus]": (False, "по умолчанию в 1 из 3", False),
+                                 "Original [eng]": (False, "по умолчанию в 2 из 3", False)}
+    lostfilm = _strip_id(c, "LostFilm")
+    c.post("/api/tracks/strip_choice", json={"ids": [lostfilm]})
+    assert _tab(c)["strip_choice"] == [lostfilm]
+
+
 def _strip_env(st, monkeypatch, files, rescanned=None):
     import strip
     st.apply_scan(files)
@@ -287,11 +327,12 @@ def test_strip_asks_then_runs_and_rescans(env, monkeypatch):
     assert st.jobs.last.status == "done", st.jobs.last.error
     assert done == ["S01E01.mkv"]
     assert st.jobs.last.summary == "Озвучки удалены в 1/1 файлах, освобождено 200 МБ."
-    # LostFilm остался во второй серии — отметка пережила пересканирование.
+    # LostFilm остался только во второй серии, где он по умолчанию: удалять больше
+    # неоткуда — отметка снята, озвучка помечена «по умолчанию».
     t = _tab(c)
-    assert t["strip_choice"] == [_strip_id(c, "LostFilm")]
-    files = {o["name"]: o["files"] for o in t["strip_options"]}
-    assert files == {"Original [eng]": "", "LostFilm [rus]": "1/2"}   # «1/2» — не во всех файлах
+    assert t["strip_choice"] == []
+    files = {o["name"]: (o["files"], o["default"]) for o in t["strip_options"]}
+    assert files == {"Original [eng]": ("", False), "LostFilm [rus]": ("1/2", True)}   # «1/2» — не во всех файлах
 
 
 def test_strip_refuses_files_still_in_qbittorrent(env, monkeypatch):
@@ -329,11 +370,12 @@ def test_strip_asks_when_qbittorrent_silent(env, monkeypatch):
 
 def test_strip_nothing_chosen_or_nothing_to_do(env, monkeypatch):
     st, c = env
-    _strip_env(st, monkeypatch, [_sized("S01E01.mkv")])
+    _strip_env(st, monkeypatch, [_sized("S01E01.mkv"), _sized("S01E02.mkv", "LostFilm")])
     assert c.post("/api/tracks/strip", json={}).get_json()["message"]["title"] == "Ничего не отмечено"
     c.post("/api/tracks/strip_choice", json={"ids": [_strip_id(c, "Original")]})
-    # Original стоит по умолчанию — объясняем, что сделать сначала.
-    msg = c.post("/api/tracks/strip", json={}).get_json()["message"]
+    # В выделенной серии Original стоит по умолчанию — объясняем, что сделать сначала.
+    only_first = {"scope": "sel", "selected": [str(Path("/lib/Show/S01E01.mkv"))]}
+    msg = c.post("/api/tracks/strip", json=only_first).get_json()["message"]
     assert msg["title"] == "Озвучку по умолчанию удалить нельзя"
     assert msg["text"] == ("В этих файлах по умолчанию стоит «Original [eng]». Выберите в «Аудио» "
                            "другую озвучку, которая есть в этих файлах, — «Удалить отмеченные "

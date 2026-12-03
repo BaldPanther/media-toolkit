@@ -51,6 +51,7 @@
   --change-soft: rgba(251, 191, 36, 0.12);
   --warn: #fb923c;                          /* обратить внимание */
   --warn-soft: rgba(251, 146, 60, 0.14);
+  --warn-line: rgba(251, 146, 60, 0.55);
   --danger: #f87171;
   --danger-bg: #b3261e;
   --danger-hover: #c8342b;
@@ -541,6 +542,14 @@ select.input option { background: var(--surface-2); color: var(--text); }
 .strip-bar { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .strip-bar h2 { font-size: 16px; margin-right: 6px; }
 .chip-note { color: var(--text-3); font-weight: 400; }
+/* Озвучка по умолчанию: удалить её нельзя — оранжевая и не нажимается (и пока идёт
+   операция, когда остальные переключатели гаснут). */
+.btn-chip.chip-default, .btn-chip.chip-default:disabled {
+  border-color: var(--warn-line); background: var(--warn-soft); color: var(--warn); cursor: default;
+}
+.chip-default .chip-note { color: var(--warn); opacity: 0.85; }
+/* По умолчанию только в части файлов — отметить можно, оранжевая лишь пометка. */
+.chip-note.warn-text { color: var(--warn); }
 @media (max-width: 1100px) { .tracks-top { grid-template-columns: 1fr; } }
 @media (max-width: 640px) { .tracks-choice { grid-template-columns: 1fr; } }
 

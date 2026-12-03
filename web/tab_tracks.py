@@ -78,8 +78,10 @@ class TracksTab:
                 self.audio_key = None
             if self.sub_key not in {o.key for o in self.sub_options} | {core.SUB_DISABLE}:
                 self.sub_key = None
-            # Удалённые озвучки из файлов пропали — и из отмеченных тоже.
+            # Удалённые озвучки из файлов пропали — и из отмеченных тоже. Как и та, что
+            # осталась только там, где стоит по умолчанию: оттуда её не удалить.
             self.strip_keys &= {o.key for o in self.audio_options}
+            self.strip_keys -= self._locked()
         else:
             self.audio_key = self.sub_key = None
             self.strip_keys = set()
@@ -90,16 +92,37 @@ class TracksTab:
         return core.plan_changes(self.st.files if files is None else files,
                                  self.audio_key, self.sub_key)
 
+    def _will_default(self, files) -> dict:
+        """Путь файла → озвучка, которая станет в нём по умолчанию до удаления:
+        «Удалить» сначала применяет выбранное в «Что поставить по умолчанию»."""
+        if self.audio_key is None:
+            return {}
+        return {str(p.file.path): p.audio_target for p in self.plans(files)
+                if p.audio_target is not None}
+
     def strip_plans(self, files=None):
-        """План удаления. «Удалить» сначала применяет выбранное в «Что поставить по
-        умолчанию», поэтому озвучка, выбранная в «Аудио», считается уже стоящей по
+        """План удаления. Озвучка, выбранная в «Аудио», считается уже стоящей по
         умолчанию — а прежнюю можно удалять."""
         files = self.st.files if files is None else files
-        will = {}
-        if self.audio_key is not None:
-            will = {str(p.file.path): p.audio_target for p in self.plans(files)
-                    if p.audio_target is not None}
-        return strip.plan(files, self.strip_keys, will)
+        return strip.plan(files, self.strip_keys, self._will_default(files))
+
+    def _default_counts(self) -> dict[tuple, int]:
+        """Озвучка → в скольких файлах она по умолчанию к моменту удаления (выбранная
+        в «Аудио» — там, где она есть; в остальных — помеченная сейчас). Из этих
+        файлов её не удалить."""
+        files = [f for f in self.st.files if not f.error]
+        will = self._will_default(files)
+        counts: dict[tuple, int] = {}
+        for f in files:
+            for key in {core.audio_identity(t) for t in strip.kept_default(f, will)}:
+                counts[key] = counts.get(key, 0) + 1
+        return counts
+
+    def _locked(self) -> set[tuple]:
+        """Озвучки, которые не удалить ни из одного файла: везде, где они есть, они
+        по умолчанию. Такую не отметить — в «Удалить озвучки» она оранжевая."""
+        counts = self._default_counts()
+        return {o.key for o in self.audio_options if counts.get(o.key, 0) >= o.count}
 
     def default_text(self) -> str:
         """Что выбрано по умолчанию — для вопроса «Удалить?»: «озвучка «X», субтитры выключены»."""
@@ -236,7 +259,9 @@ class TracksTab:
         Размер — из статистики дорожек; нет её — примерный, по битрейту («≈»); не
         вышло и так у части файлов — «не меньше», у всех — размер неизвестен."""
         out = []
+        defaults = self._default_counts()
         for o in self.audio_options:
+            n_default = defaults.get(o.key, 0)
             tracks = [t for f in self.st.files if not f.error
                       for t in f.audio if core.audio_identity(t) == o.key]
             sizes = [t.size for t in tracks]
@@ -248,12 +273,18 @@ class TracksTab:
                 size = "≥ " + fmt_size(known)
             # В переключателе — название (длинное — обрезанное, `short`), «5/10» (только
             # если озвучка не во всех файлах) и размер; полная подпись — во всплывающей
-            # подсказке.
+            # подсказке. Озвучка по умолчанию — оранжевая: `default` — она по умолчанию
+            # везде, где есть, отметить её нельзя; только в части файлов — отметить можно,
+            # эти файлы будут пропущены (`default_note` говорит, в скольких).
+            locked = n_default >= o.count
+            note = "по умолчанию" if locked else (
+                f"по умолчанию в {n_default} из {o.count}" if n_default else "")
             out.append({"id": _option_id(o.key), "label": self._opt_text(o), "name": o.label,
                         "short": short_label(o.label),
                         "files": f"{o.count}/{self.total}" if o.count < self.total else "",
                         "size": size, "size_unknown": bool(tracks) and not known,
-                        "default": o.key == self.audio_key})
+                        "default": locked, "default_note": note,
+                        "chosen": o.key == self.audio_key})
         return out
 
     def to_dict(self) -> dict:
@@ -282,8 +313,9 @@ class TracksTab:
     def choose(self, audio: str, sub: str) -> None:
         by_id = {_option_id(o.key): o.key for o in self.audio_options}
         self.audio_key = by_id.get(audio) if audio else None
-        # Озвучку по умолчанию не удаляют — выбор её снимает с удаления.
-        self.strip_keys.discard(self.audio_key)
+        # Озвучку по умолчанию не удаляют — выбор её снимает с удаления. И наоборот:
+        # выбор сняли — прежняя по умолчанию снова под защитой.
+        self.strip_keys -= self._locked()
         if sub == SUB_OFF:
             self.sub_key = core.SUB_DISABLE
         else:
@@ -292,7 +324,7 @@ class TracksTab:
 
     def choose_strip(self, ids) -> None:
         by_id = {_option_id(o.key): o.key for o in self.audio_options}
-        self.strip_keys = {by_id[i] for i in ids if i in by_id} - {self.audio_key}
+        self.strip_keys = {by_id[i] for i in ids if i in by_id} - self._locked()
 
 
 def tab() -> TracksTab:

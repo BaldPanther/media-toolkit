@@ -72,6 +72,24 @@ document.addEventListener("alpine:init", () => {
         : rows.some((r) => r.strip_approx) ? "≈ " : "";
       return prefix + fmt.size(known);
     },
+    // Подсказка на озвучке в «Удалить озвучки»: полное название, почему её не удалить
+    // (по умолчанию) и откуда размер.
+    stripTitle(o) {
+      let text = o.label;
+      if (o.default && o.chosen) {
+        text += " · выбрана в «Аудио» по умолчанию — её не удалить";
+      } else if (o.default) {
+        text += " · стоит по умолчанию — её не удалить. Чтобы удалить, выберите в «Аудио» другую озвучку";
+      } else if (o.default_note) {
+        text += ` · ${o.default_note} файлов — из них её не удалить, пока в «Аудио» не выбрана другая`;
+      }
+      if (o.size_unknown) {
+        text += " · размер неизвестен: в файле нет статистики дорожек, а битрейт у этой озвучки переменный";
+      } else if (o.size.startsWith("≈")) {
+        text += " · размер примерный, по битрейту: статистики дорожек в файле нет";
+      }
+      return text;
+    },
     // Строка, которую ни «Применить», ни «Удалить» не изменят, — приглушённая.
     dim(r) {
       return !this.inScope(r) || ((r.kind === "nochange" || r.kind === "ok") && !r.strip_kind);

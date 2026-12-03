@@ -65,16 +65,16 @@
     <span class="small muted" x-show="!hasFiles()"
           x-text="scanned ? '— в папке нет MKV' : '— озвучки появятся после сканирования'"></span>
     <template x-for="o in t.strip_options || []" :key="o.id">
-      <button type="button" class="btn btn-sm btn-chip" :class="{ 'btn-on': stripChoice.includes(o.id) }"
-              :disabled="$store.app.busy || o.default"
-              :title="o.label + (o.default ? ' · выбрана по умолчанию — её не удалить'
-                                 : o.size_unknown ? ' · размер неизвестен: в файле нет статистики дорожек, а битрейт у этой озвучки переменный'
-                                 : o.size.startsWith('≈') ? ' · размер примерный, по битрейту: статистики дорожек в файле нет' : '')"
+      <!-- Озвучка по умолчанию — оранжевая (chip-default): удалить её нельзя. -->
+      <button type="button" class="btn btn-sm btn-chip"
+              :class="{ 'btn-on': stripChoice.includes(o.id), 'chip-default': o.default }"
+              :disabled="$store.app.busy || o.default" :title="stripTitle(o)"
               @click="toggleStrip(o.id, !stripChoice.includes(o.id))">
         <!-- Длинное название — коротко (o.short), полное — в подсказке. -->
         <span x-text="o.short"></span><span class="chip-note" x-show="o.files" x-text="o.files"></span><span
           class="chip-note" x-show="o.size" x-text="o.size"></span><span
-          class="chip-note" x-show="o.size_unknown">размер неизвестен</span>
+          class="chip-note" x-show="o.size_unknown">размер неизвестен</span><span
+          class="chip-note warn-text" x-show="o.default_note" x-text="o.default_note"></span>
       </button>
     </template>
     <div class="spacer"></div>
