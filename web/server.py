@@ -185,12 +185,16 @@ def serve(state: AppState, host: str, port: int, password: str = "",
     torrents = state.tabs.get("torrents")
     if torrents is not None:
         torrents.start_background()
-    url = f"http://{'127.0.0.1' if host in ('0.0.0.0', '') else host}:{port}/"
+    listen_all = host in ("0.0.0.0", "")
+    url = f"http://{'127.0.0.1' if listen_all else host}:{port}/"
     if idle_exit:
         threading.Thread(target=_idle_watchdog, args=(state, idle_exit), daemon=True).start()
     if open_browser:
         threading.Timer(1.0, webbrowser.open, [url]).start()
-    print(f"Media Toolkit: {url}", flush=True)
+    # Слушаем сеть (Docker, NAS): «127.0.0.1» в журнале контейнера сбивает с толку —
+    # с другого устройства страница открывается по адресу сервера.
+    print(f"Media Toolkit: порт {port} — откройте http://<адрес-сервера>:{port}/" if listen_all
+          else f"Media Toolkit: {url}", flush=True)
     waitress_serve(app, host=host, port=port, threads=8, ident="media-toolkit")
 
 

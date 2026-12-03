@@ -37,7 +37,7 @@ document.addEventListener("alpine:init", () => {
         autoScanned = key;
         // Путь — тот, что уже выбран на сервере, а не из поля на странице: поле
         // обновляется позже, и сканирование ушло бы на прежнюю папку, вернув её.
-        this.scan(ws.path);
+        this.scan(ws.path, true);
       });
 
       const fromHash = location.hash.slice(1);
@@ -177,11 +177,13 @@ document.addEventListener("alpine:init", () => {
       this.$store.app.pollSoon();
     },
     // Без аргумента — по кнопке: сканируется то, что в поле пути (его могли только
-    // что вписать). С аргументом — автоматически, ровно эту папку.
-    async scan(path) {
+    // что вписать). С аргументом — автоматически, ровно эту папку; auto — без окна
+    // «Идёт операция»: папку уже сканирует другая открытая страница (обе начали
+    // разом), результат придёт и сюда.
+    async scan(path, auto = false) {
       const ws = this.$store.app.workspace;
       const target = typeof path === "string" ? path : (this.pathInput.trim() || ws.path);
-      await api.post("/api/scan", { path: target, recursive: ws.recursive });
+      await api.post("/api/scan", { path: target, recursive: ws.recursive }, { quietBusy: auto });
     },
 
     // ------------------------------------------------------ операции --
@@ -213,7 +215,7 @@ document.addEventListener("alpine:init", () => {
       const last = this.lastHere;
       if (!last) return "";
       if (last.summary) return esc(last.summary);
-      if (last.status === "failed") return esc(`${last.title}: ${last.error}`);
+      if (last.status === "failed") return esc(`${last.title}: ${shortError(last.error)}`);
       return esc(last.title + (last.status === "cancelled" ? " — отменено" : " — готово"));
     },
     progressWidth() {

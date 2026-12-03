@@ -54,6 +54,16 @@ function nextHint(text, note = "") {
     + (note ? ` <span class="muted">${esc(note)}</span>` : "");
 }
 
+// Ошибка для нижней панели — одной короткой строкой: первая строка текста, вместо
+// адреса запроса — только сайт (в адресе бывает и ключ API). Целиком она — в окне
+// ошибки и в журнале.
+function shortError(text) {
+  const line = String(text ?? "").split("\n")[0].replace(/https?:\/\/[^\s'")]+/g, (u) => {
+    try { return new URL(u).host; } catch (e) { return "…"; }
+  });
+  return line.length > 160 ? line.slice(0, 157).trimEnd() + "…" : line;
+}
+
 // Подсказка, когда вкладке нечего делать. MKV нет потому, что видео другого формата
 // (workspace.summary_warn), — коротко и оранжевым: сама причина уже написана в шапке и
 // на месте таблицы. Иначе — сводка сканирования.
@@ -131,8 +141,10 @@ function rowSelection() {
 // Ответ сервера бывает четырёх видов: данные, ошибка (показать и остановиться),
 // сообщение (показать и продолжить) и вопрос. На вопрос страница показывает
 // диалог и повторяет тот же запрос с ответом в `answers` — см. web/replies.py.
+// quietBusy — не показывать окно «Идёт операция» (ответ 409): так делает то, что страница
+// запускает сама, без нажатия.
 const api = {
-  async call(method, url, body = {}) {
+  async call(method, url, body = {}, { quietBusy = false } = {}) {
     const answers = {};
     for (;;) {
       let res, data;
@@ -155,7 +167,7 @@ const api = {
       }
       if (data.login) { location.href = "/login"; return null; }
       if (data.error) {
-        await Alpine.store("ui").error(data.error.title, data.error.text);
+        if (!(quietBusy && res.status === 409)) await Alpine.store("ui").error(data.error.title, data.error.text);
         return null;
       }
       if (data.ask) {
@@ -170,7 +182,7 @@ const api = {
     }
   },
   get(url) { return this.call("GET", url); },
-  post(url, body = {}) { return this.call("POST", url, body); },
+  post(url, body = {}, opts = {}) { return this.call("POST", url, body, opts); },
 };
 
 document.addEventListener("alpine:init", () => {
