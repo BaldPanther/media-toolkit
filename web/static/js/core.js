@@ -41,6 +41,39 @@ const fmt = {
   },
 };
 
+// Текст → безопасный HTML (для x-html в подписях с выделением).
+function esc(s) {
+  return String(s ?? "").replace(/[&<>"']/g, (c) => ({
+    "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+}
+
+// Подсказка в нижней панели: «Дальше: что сделать» и тихое пояснение за ней.
+// Текст пишется в коде (кавычки-ёлочки и названия кнопок — как на экране).
+function nextHint(text, note = "") {
+  return `<span class="lead">Дальше:</span> ${esc(text)}`
+    + (note ? ` <span class="muted">${esc(note)}</span>` : "");
+}
+
+// «Сейчас → Станет»: в новом имени жёлтым (.chg) — только то, что отличается.
+// Сравнение по кускам пути: папки, части имени через « - », расширение.
+function diffHtml(now, next) {
+  const split = (t) => String(t ?? "").split(/(\/| - |\.(?=[A-Za-z0-9]+$))/);
+  const a = split(now), b = split(next);
+  if (!String(now ?? "").trim() || now === "—") return `<span class="chg">${esc(next)}</span>`;
+  if (a.length === b.length) {
+    return b.map((tok, i) => (tok === a[i] ? esc(tok) : `<span class="chg">${esc(tok)}</span>`)).join("");
+  }
+  // Кусков разное число (файл уходит в другую папку): общее начало и конец — как есть.
+  let head = 0;
+  while (head < a.length && head < b.length && a[head] === b[head]) head++;
+  let tail = 0;
+  while (tail < a.length - head && tail < b.length - head
+         && a[a.length - 1 - tail] === b[b.length - 1 - tail]) tail++;
+  const mid = b.slice(head, b.length - tail).join("");
+  return esc(b.slice(0, head).join("")) + (mid ? `<span class="chg">${esc(mid)}</span>` : "")
+    + esc(b.slice(b.length - tail).join(""));
+}
+
 // ------------------------------------------------- выделение строк --
 // Общее для таблиц с «Применять к»: клик — одна строка, Shift — диапазон,
 // ⌘/Ctrl — добавить или убрать строку, галка в первой колонке — то же для
@@ -133,6 +166,20 @@ const api = {
 };
 
 document.addEventListener("alpine:init", () => {
+  // --------------------------------------------------------------- меню --
+  // Какой подраздел «Торрентов» открыт: выбирается в меню слева (каркас), а
+  // показывает его вкладка — поэтому хранится здесь, а не в ней.
+  Alpine.store("nav", {
+    torrents: "search",
+    init() {
+      try { this.torrents = localStorage.getItem("mt.torrents.view") || "search"; } catch (e) { /* без хранилища */ }
+    },
+    set(view) {
+      this.torrents = view;
+      try { localStorage.setItem("mt.torrents.view", view); } catch (e) { /* без хранилища */ }
+    },
+  });
+
   // ------------------------------------------------------------ диалоги --
   Alpine.store("ui", {
     dialogs: [],        // стек: {kind, title, text, buttons, resolve}

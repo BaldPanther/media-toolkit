@@ -3,7 +3,6 @@
 
 document.addEventListener("alpine:init", () => {
   Alpine.data("torrentsTab", () => ({
-    view: "search",
     q: "",
     linkKind: "tv",       // вставлена ссылка: куда её положить
     showAll: false,
@@ -15,6 +14,8 @@ document.addEventListener("alpine:init", () => {
     get t() { return this.$store.app.tabs.torrents || {}; },
     get s() { return this.t.search || {}; },
     get busy() { return this.$store.app.busy; },
+    // Подраздел («Поиск», «Слежение», «Автоматика») выбирается в меню слева.
+    get view() { return this.$store.nav.torrents; },
     // Следующий шаг: название введено, а по нему ещё не искали (или это ссылка).
     // s.query меняет и выбор папки, поэтому сверяем с тем, что искали на самом деле.
     get findNext() {
@@ -22,9 +23,29 @@ document.addEventListener("alpine:init", () => {
       return !!q && (this.isLink || q !== (this.s.searched || ""));
     },
 
+    // Подсказка в нижней панели.
+    get hint() {
+      if (this.view === "search") {
+        if (!this.q.trim()) return nextHint("введите название фильма или сериала — или вставьте magnet-ссылку.");
+        if (this.isLink) return nextHint("нажмите «В qBittorrent».");
+        if (this.findNext) return nextHint("нажмите «Найти».");
+        if ((this.s.hits || []).length > 1 && (!this.s.title || this.choosing)) {
+          return nextHint("выберите, какой именно тайтл искать.");
+        }
+        if ((this.s.releases || []).length) {
+          return nextHint("выберите раздачу и нажмите «Скачать».",
+            this.s.releases.some((r) => r.recommended) ? "Рекомендованная отмечена ⭐ и синей кнопкой." : "");
+        }
+        return "";
+      }
+      if (this.view === "auto" && this.asking() > 0) {
+        return nextHint("ответьте, куда разложить раздачу, — в таблице «Раздачи в qBittorrent».");
+      }
+      return "";
+    },
+
     init() {
       try {
-        this.view = localStorage.getItem("mt.torrents.view") || "search";
         const [by, dir] = (localStorage.getItem("mt.torrents.sort") || "").split(":");
         if (this.sorts.some((o) => o[0] === by)) { this.sortBy = by; this.sortDesc = dir !== "asc"; }
       } catch (e) { /* без хранилища */ }
@@ -36,10 +57,7 @@ document.addEventListener("alpine:init", () => {
       });
       this.$watch("q", () => { if (this.isLink) this.linkKind = this.guessKind(); });
     },
-    setView(v) {
-      this.view = v;
-      try { localStorage.setItem("mt.torrents.view", v); } catch (e) { /* без хранилища */ }
-    },
+    setView(v) { this.$store.nav.set(v); },
     asking() { return (this.t.items || []).filter((i) => i.status === "ask").length; },
 
     // ------------------------------------------------------------ поиск --
@@ -244,7 +262,7 @@ document.addEventListener("alpine:init", () => {
       return `Последняя проверка — ${fmt.clock(this.t.last_check)}, дальше раз в полминуты.`;
     },
     badge(status) {
-      return { done: "ok", ask: "warn", error: "danger", new: "accent" }[status] || "";
+      return { done: "ok", ask: "warn", error: "danger", new: "change" }[status] || "";
     },
     pct(p) { return `${Math.round((p || 0) * 100)}%`; },
 

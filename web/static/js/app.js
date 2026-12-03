@@ -1,4 +1,4 @@
-// Каркас страницы: вкладки, строка папки, нижняя панель, настройки.
+// Каркас страницы: меню, шапка тайтла, нижняя панель, настройки.
 "use strict";
 
 document.addEventListener("alpine:init", () => {
@@ -10,13 +10,34 @@ document.addEventListener("alpine:init", () => {
     stopped: false,
 
     tabsList: [
-      { id: "library", label: "Медиатека" },
-      { id: "tracks", label: "Дорожки и субтитры" },
-      { id: "edl", label: "Пропуск заставок (EDL)" },
-      { id: "torrents", label: "Торренты" },
+      { id: "library", label: "Медиатека", icon: "i-library" },
+      { id: "tracks", label: "Дорожки и субтитры", icon: "i-subtitles" },
+      { id: "edl", label: "Пропуск заставок (EDL)", icon: "i-play" },
+      { id: "torrents", label: "Торренты", icon: "i-download" },
+    ],
+    // Подразделы «Торрентов» — подпунктами меню (какой открыт — $store.nav).
+    torrentViews: [
+      { id: "search", label: "Поиск" },
+      { id: "watch", label: "Слежение" },
+      { id: "auto", label: "Автоматика" },
     ],
 
     init() {
+      // Папку сканируем сами, как только она нужна: на «Дорожках» и «EDL» без этого
+      // делать нечего. Один раз на папку — не вышло или отменили, дальше только
+      // вручную («Сканировать» в шапке), без зацикливания.
+      let autoScanned = "";
+      Alpine.effect(() => {
+        const app = this.$store.app, ws = app.workspace;
+        const need = ["tracks", "edl"].includes(this.tab) && app.loaded && !app.busy
+          && !this.pathFocused && !!ws.path && ws.path !== ws.scanned_path;
+        if (!need) return;
+        const key = ws.path + "|" + ws.recursive;
+        if (autoScanned === key) return;
+        autoScanned = key;
+        this.scan();
+      });
+
       const fromHash = location.hash.slice(1);
       const saved = this.load("tab");
       this.tab = this.tabsList.some((t) => t.id === fromHash) ? fromHash
@@ -57,13 +78,56 @@ document.addEventListener("alpine:init", () => {
     get folderNext() {
       return !this.pathInput.trim() && this.tab !== "torrents";
     },
-    get scanNext() {
+    get scanned() {
       const ws = this.$store.app.workspace;
-      return ["tracks", "edl"].includes(this.tab) && !!this.pathInput.trim()
-        && this.pathInput.trim() !== ws.scanned_path;
+      return !!ws.path && ws.path === ws.scanned_path;
+    },
+    get scanNext() {
+      return ["tracks", "edl"].includes(this.tab) && !!this.$store.app.workspace.path && !this.scanned;
     },
 
-    // picked — выбрали в «Обзор…»/«Файл…»: даже ту же папку — это «вот этот тайтл»,
+    // Шапка: название тайтла (выбран на «Медиатеке») или имя папки; у папки сезона —
+    // вместе с папкой сериала.
+    get ctxTitle() {
+      const ws = this.$store.app.workspace;
+      if (!ws.path) return "Папка не выбрана";
+      const hit = (this.$store.app.tabs.library || {}).hit;
+      if (hit && hit.label) return hit.label;
+      const parts = ws.path.replace(/[\\/]+$/, "").split(/[\\/]/);
+      const name = parts.pop() || ws.path;
+      return /^(season|сезон|specials)\b/i.test(name) && parts.length ? `${parts.pop()} / ${name}` : name;
+    },
+    get ctxPoster() {
+      const hit = (this.$store.app.tabs.library || {}).hit;
+      return (hit && hit.poster) || "";
+    },
+    get pendingCount() { return ((this.$store.app.tabs.library || {}).pending || []).length; },
+    // Счётчики у подпунктов «Торрентов»: сколько тайтлов в слежении, сколько раздач
+    // ждут ответа, куда их разложить.
+    torrentCount(view) {
+      const t = this.$store.app.tabs.torrents || {};
+      if (view === "watch") return (t.watch || []).length;
+      if (view === "auto") return (t.items || []).filter((i) => i.status === "ask").length;
+      return 0;
+    },
+
+    // Подсказка «Дальше» до того, как слово берёт вкладка: нет папки или она не
+    // просканирована (сканирование стартует само — сюда доходит, если оно не вышло).
+    get baseHint() {
+      if (this.tab === "torrents") return "";
+      if (!this.$store.app.workspace.path) {
+        return nextHint("выберите папку сериала или фильма — «Выбрать папку…» вверху.",
+          this.tab === "library" ? "Или «Что не обработано…»: программа сама найдёт, что ещё не разложено." : "");
+      }
+      if (this.scanNext) return nextHint("просканируйте папку — «Сканировать» в шапке.");
+      return "";
+    },
+    get lastStatus() {
+      const last = this.$store.app.status.last;
+      return last ? last.status : "";
+    },
+
+    // picked — выбрали в «Выбрать папку…»/«Файл…»: даже ту же папку — это «вот этот тайтл»,
     // и «Торренты» снова подставляют его название (событие folder-picked).
     async commitPath(picked = false) {
       this.pathFocused = false;
@@ -88,8 +152,8 @@ document.addEventListener("alpine:init", () => {
       this.$store.app.pollSoon();
     },
     async scan() {
-      await api.post("/api/scan", { path: this.pathInput.trim(),
-                                    recursive: this.$store.app.workspace.recursive });
+      const ws = this.$store.app.workspace;
+      await api.post("/api/scan", { path: this.pathInput.trim() || ws.path, recursive: ws.recursive });
     },
 
     // ------------------------------------------------------ операции --
@@ -245,8 +309,3 @@ document.addEventListener("alpine:init", () => {
   }));
 });
 
-// Текст → безопасный HTML (для x-html в подписях с выделением).
-function esc(s) {
-  return String(s ?? "").replace(/[&<>"']/g, (c) => ({
-    "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
-}

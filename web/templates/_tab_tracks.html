@@ -1,7 +1,7 @@
 <!-- Вкладка «Дорожки и субтитры». -->
 <div x-data="tracksTab" class="stack">
   <div class="tracks-top">
-    <section class="card">
+    <section class="card" :class="{ cur: chooseNext }">
       <div class="card-head"><h2>Что поставить по умолчанию</h2></div>
       <div class="tracks-choice">
         <div class="field">
@@ -28,13 +28,10 @@
           </select>
         </div>
       </div>
-      <div class="card-foot">
-        <button type="button" class="btn" @click="apply()" :class="{ 'btn-primary btn-next': applyNext }"
-                :disabled="$store.app.busy || !hasFiles() || (!t.audio_choice && !t.sub_choice)">
-          <svg class="icon"><use href="#i-check"/></svg>Применить (дорожки/субтитры)
-        </button>
-        <span class="small muted" x-show="hasFiles()">
-          К изменению: <b class="accent-text" x-text="count('change')"></b>,
+      <!-- «Применить» — в нижней панели. -->
+      <div class="card-foot" x-show="hasFiles()">
+        <span class="small muted">
+          К изменению: <b :class="count('change') > 0 ? 'change-text' : ''" x-text="count('change')"></b>,
           предупреждений: <b :class="count('warn') > 0 ? 'warn-text' : ''" x-text="count('warn')"></b><span
             x-show="scope === 'sel'"> — по выделенным</span>
         </span>
@@ -48,7 +45,7 @@
       <label class="check" :class="{ disabled: $store.app.busy }">
         <input type="checkbox" :checked="t.subs_only_missing" :disabled="$store.app.busy"
                @change="t.subs_only_missing = $event.target.checked">
-        только где русских ещё нет
+        Только где русских ещё нет
       </label>
       <div class="card-foot">
         <button type="button" class="btn" @click="downloadSubs()" :disabled="$store.app.busy || !hasFiles()">
@@ -78,10 +75,10 @@
     <div class="spacer"></div>
     <span class="small muted" x-show="hasFiles() && !stripOn">файл пересобирается без них — видео не перекодируется</span>
     <span class="small muted" x-show="stripOn">
-      Файлов: <b class="accent-text" x-text="stripCount('change')"></b><span x-show="stripSize()">,
+      Файлов: <b class="change-text" x-text="stripCount('change')"></b><span x-show="stripSize()">,
         освободится <b x-text="stripSize()"></b></span><span x-show="stripCount('warn') > 0">,
         предупреждений: <b class="warn-text" x-text="stripCount('warn')"></b></span><span
-        x-show="count('change') > 0">, заодно по умолчанию — в <b class="accent-text"
+        x-show="count('change') > 0">, заодно по умолчанию — в <b class="change-text"
         x-text="count('change')"></b></span><span x-show="scope === 'sel'"> — по выделенным</span>
     </span>
     <button type="button" class="btn" @click="strip()" :class="{ 'btn-primary btn-next': stripNext }"
@@ -106,7 +103,7 @@
     </div>
     <div class="empty" x-show="!hasFiles()">
       <svg class="icon"><use href="#i-film"/></svg>
-      <div>Выберите папку сериала или фильма и нажмите «Сканировать» — здесь появятся его MKV
+      <div>Выберите папку сериала или фильма — она просканируется сама, и здесь появятся её MKV
         и что в них поменяется.</div>
     </div>
     <div class="table-wrap" x-show="hasFiles()">
@@ -124,11 +121,11 @@
                 @click="rowClick($event, r, i)">
               <td class="check-cell" @click.stop><label class="check"><input type="checkbox" :checked="sel[r.path]" @change="toggleRow(r, i)"></label></td>
               <td class="file" x-text="r.file" :title="r.path"></td>
-              <td x-text="r.acur"></td>
-              <td :class="{ 'accent-text': r.kind === 'change' && r.anew !== '(не трогаем)' }" x-text="r.anew"></td>
-              <td x-text="r.scur"></td>
-              <td :class="{ 'accent-text': r.kind === 'change' && r.snew !== '(не трогаем)' }" x-text="r.snew"></td>
-              <td x-show="stripOn" :class="{ 'accent-text': r.strip_kind === 'change', 'warn-text': r.strip_kind === 'warn' }"
+              <td :class="{ quiet: r.acur === '—' }" x-text="r.acur"></td>
+              <td :class="{ 'change-text': r.kind === 'change' && r.anew !== '(не трогаем)', quiet: r.anew === '(не трогаем)' }" x-text="r.anew"></td>
+              <td :class="{ quiet: r.scur === '—' }" x-text="r.scur"></td>
+              <td :class="{ 'change-text': r.kind === 'change' && r.snew !== '(не трогаем)', quiet: r.snew === '(не трогаем)' }" x-text="r.snew"></td>
+              <td x-show="stripOn" :class="{ 'change-text': r.strip_kind === 'change', 'warn-text': r.strip_kind === 'warn' }"
                   :title="r.strip_title" x-text="r.strip"></td>
               <!-- «не трогаем» — про дорожки по умолчанию; у файла, из которого удаляются озвучки, не пишем -->
               <td><span class="badge" :class="badge(r.kind)" x-text="r.status"
@@ -139,4 +136,18 @@
       </table>
     </div>
   </section>
+
+  <!-- В нижнюю панель: что дальше и главная кнопка вкладки. -->
+  <template x-teleport="#dock-hint">
+    <span x-show="tab === 'tracks'" x-html="hint"></span>
+  </template>
+  <template x-teleport="#dock-action">
+    <button type="button" class="btn btn-lg" x-show="tab === 'tracks'" @click="apply()"
+            :class="{ 'btn-primary btn-next': applyNext }"
+            :disabled="$store.app.busy || !hasFiles() || (!t.audio_choice && !t.sub_choice)"
+            title="Поставить выбранные аудио и субтитры по умолчанию">
+      <svg class="icon"><use href="#i-check"/></svg>Применить
+      <span class="count" x-show="count('change') > 0" x-text="count('change')" title="Столько файлов изменится"></span>
+    </button>
+  </template>
 </div>

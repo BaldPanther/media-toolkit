@@ -52,11 +52,13 @@ class AppState:
 
         self.path = start_path
         self.recursive = True
-        self.summary = "Папка не выбрана."
+        # Программа открылась с прежней папкой — она выбрана, но ещё не сканировалась.
+        self.summary = "Дорожки и серии ещё не прочитаны." if start_path else "Папка не выбрана."
         # Результат последнего сканирования (core.MkvFile) — общий для вкладок
         # «Дорожки» и «EDL».
         self.files: list = []
-        # Какую папку сканировали: страница по нему решает, не пора ли «Сканировать».
+        # Какую папку сканировали: страница по нему решает, не пора ли сканировать
+        # (на «Дорожках» и «EDL» она запускает сканирование сама).
         self.scanned_path = ""
         # Вкладки: у каждой своё состояние и свои реакции на смену папки и скан.
         self.tabs: dict[str, object] = {}
@@ -83,7 +85,7 @@ class AppState:
             self.recursive = bool(recursive)
         if changed:
             # Прежняя сводка сканирования к новой папке не относится.
-            self.summary = ("Нажмите «Сканировать», чтобы увидеть дорожки и серии." if path
+            self.summary = ("Дорожки и серии ещё не прочитаны." if path
                             else "Папка не выбрана.")
             for tab in self.tabs.values():
                 hook = getattr(tab, "on_path_changed", None)

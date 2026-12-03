@@ -29,6 +29,17 @@ document.addEventListener("alpine:init", () => {
       return !!this.t.have_eps && !(this.t.tools_missing || []).length && !this.rows.some((r) => this.timed(r));
     },
     get writeNext() { return this.rows.some((r) => this.timed(r) && !r.edl); },
+    // Подсказка в нижней панели (папку и сканирование до этого просит каркас).
+    get hint() {
+      if ((this.t.tools_missing || []).length) return "";       // чего не хватает — жёлтая плашка наверху
+      if (!this.t.have_eps) return '<span class="muted">В этой папке нет серий.</span>';
+      if (this.detectNext) {
+        return nextHint("нажмите «Определить автоматически».", "Программа сама найдёт заставки и титры — только чтение.");
+      }
+      if (this.writeNext) return nextHint("проверьте тайминги в таблице и нажмите «Записать .edl».");
+      return '<span class="ok-text">У всех серий с таймингами .edl уже записан.</span>'
+        + ' <span class="muted">Поправите тайминги — снова «Записать .edl».</span>';
+    },
 
     init() {
       this.$watch("t.rows", (rows) => this.pruneSelection(rows));

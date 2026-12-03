@@ -15,12 +15,35 @@ document.addEventListener("alpine:init", () => {
     pendingSel: "",
     episode: null,        // {index, name, season, episode}
 
+    editing: false,       // «Что это» развёрнуто, хотя тайтл уже выбран («Изменить…»)
+    showSame: false,      // показывать в плане и строки «уже верно»
+
     get t() { return this.$store.app.tabs.library || {}; },
     get busy() { return this.$store.app.busy; },
     // Следующий шаг (синяя кнопка): папка выбрана — «Найти», тайтл выбран и в плане
     // есть изменения — «Применить».
     get findNext() { return !!this.$store.app.workspace.path && !this.t.hit; },
     get applyNext() { return !!this.t.can_apply && this.t.changes > 0; },
+    // Тайтл выбран — «Что это» одной строкой, пока не нажали «Изменить…».
+    get collapsed() { return !!this.t.hit && !this.editing; },
+    // План: в таблице по умолчанию только то, что изменится; «уже верно» свёрнуто.
+    get rows() { return this.t.rows || []; },
+    get changed() { return this.rows.filter((r) => r.kind !== "nochange"); },
+    get same() { return this.rows.filter((r) => r.kind === "nochange"); },
+    get shown() { return this.showSame ? this.rows : this.changed; },
+    // Номер шага в кружке: пройден (зелёный), текущий (синий), ещё впереди (серый).
+    step(n) {
+      if (!this.t.hit) return n === 1 && this.$store.app.workspace.path ? "cur" : "";
+      return n === 3 && this.changed.length > 0 ? "cur" : "done";
+    },
+    // Подсказка в нижней панели (папку до этого просит каркас — app.baseHint).
+    get hint() {
+      if (!this.t.hit) return nextHint("проверьте название и нажмите «Найти».");
+      if (this.changed.length > 0) {
+        return nextHint("проверьте план и нажмите «Применить».", "На диске пока ничего не менялось.");
+      }
+      return this.rows.length ? '<span class="ok-text">Всё уже в порядке — менять нечего.</span>' : "";
+    },
 
     init() {
       // Название и год подставляет сервер (из имени папки) — показываем их,
@@ -49,11 +72,14 @@ document.addEventListener("alpine:init", () => {
           "TMDb ничего не вернул.\nПоправьте название или вставьте IMDb-ID вида tt6263850.");
       } else if (this.t.hits.length > 1) {
         this.openHits();
+      } else {
+        this.editing = false;
       }
     },
     openHits() { this.hitIndex = 0; this.hitsOpen = true; },
     async pickHit(i) {
       this.hitsOpen = false;
+      this.editing = false;
       await api.post("/api/library/select", { index: i });
     },
     async guess() {
@@ -100,7 +126,16 @@ document.addEventListener("alpine:init", () => {
     // ------------------------------------------------------------- план --
     rowBadge(kind) {
       // «уже верно» — зелёным, как «есть» на EDL и «разложено» в «Торрентах».
-      return { change: "accent", warn: "warn", error: "danger", nochange: "ok" }[kind] || "";
+      return { change: "change", warn: "warn", error: "danger", nochange: "ok" }[kind] || "";
+    },
+    // Колонка «Станет»: у изменяемой строки жёлтым — то, что отличается от «Сейчас»
+    // (совпало целиком, а строка всё равно меняется — запись поверх — жёлтым вся);
+    // удаление — красным.
+    nextHtml(r) {
+      if (r.kind !== "change") return esc(r.next);
+      if (r.next === "удалить") return `<span class="danger-text">${esc(r.next)}</span>`;
+      const html = diffHtml(r.now, r.next);
+      return html.includes('class="chg"') ? html : `<span class="chg">${esc(r.next)}</span>`;
     },
     async rebuild() {
       await api.post("/api/library/plan");

@@ -1,6 +1,8 @@
 <!-- Вкладка «Торренты»: поиск раздач и автоматика qBittorrent. -->
 <div x-data="torrentsTab" class="stack">
-  <div class="row">
+  <!-- Подразделы выбираются в меню слева; на узком окне меню — строка сверху, и
+       переключатель показывается здесь. -->
+  <div class="row only-narrow">
     <div class="seg">
       <button type="button" :class="{ on: view === 'search' }" @click="setView('search')">Поиск</button>
       <button type="button" :class="{ on: view === 'watch' }" @click="setView('watch')"
@@ -77,7 +79,7 @@
       <h2>Раздачи</h2><span class="sub" x-text="s.status"></span>
       <span class="sub" x-show="s.free" x-text="'· свободно на диске: ' + size(s.free)"></span>
     </div>
-    <div class="stack">
+    <div class="stack filters">
       <div class="row" x-show="s.seasons && s.seasons.length">
         <span class="small muted">Сезоны:</span>
         <template x-for="se in s.seasons" :key="se.number">
@@ -176,10 +178,10 @@
                 <div class="small muted" x-show="r.recommended" x-text="'Рекомендую: ' + r.why"></div>
                 <div class="row small" style="margin-top: 4px; gap: 6px">
                   <span class="badge ok plain" x-show="r.in_qbit">уже в qBittorrent</span>
-                  <span class="badge accent plain" x-show="r.update"
+                  <span class="badge change plain" x-show="r.update"
                         title="Та же страница трекера, что у раздачи в qBittorrent: докачаются только новые серии">новая версия вашей раздачи</span>
                   <span class="badge ok plain" x-show="r.in_library">уже в медиатеке</span>
-                  <template x-for="v in r.versions || []" :key="v"><span class="badge accent plain" x-text="v"></span></template>
+                  <template x-for="v in r.versions || []" :key="v"><span class="badge strong plain" x-text="v"></span></template>
                   <span class="badge warn plain" x-show="r.voice_unknown"
                         title="В названии раздачи студий нет (rutracker пишет их в описании темы) — может быть и выбранная. Откройте страницу раздачи по ссылке трекера">озвучки не указаны — см. страницу</span>
                   <span class="badge plain" x-show="r.links > 1"
@@ -194,7 +196,7 @@
                 <div class="small faint" x-show="r.voices.length" x-text="r.voices.join(', ')"></div>
               </td>
               <td class="nowrap">
-                <span class="badge plain" :class="{ accent: r.quality >= 2160 }" x-text="qualityLabel(r.quality)"></span>
+                <span class="badge plain" :class="{ strong: r.quality >= 2160 }" x-text="qualityLabel(r.quality)"></span>
                 <span class="badge plain" x-show="r.source" x-text="r.source"
                       title="Источник: Remux и BDRip — с Blu-ray, WEB-DL — поток сервиса как есть, WEBRip — пережатый"></span>
                 <span class="badge plain" x-show="r.codec === 'HEVC' || r.codec === 'AV1'" x-text="r.codec"
@@ -403,4 +405,9 @@
       </table>
     </div>
   </section>
+
+  <!-- В нижнюю панель: что дальше. Главной кнопки у вкладки нет — «Скачать» у каждой раздачи своя. -->
+  <template x-teleport="#dock-hint">
+    <span x-show="tab === 'torrents'" x-html="hint"></span>
+  </template>
 </div>

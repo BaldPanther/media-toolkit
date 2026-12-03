@@ -19,69 +19,109 @@
 {% include "_icons.html" %}
 <div class="app" x-cloak>
 
-  <header class="topbar">
+  <!-- Меню: разделы, подразделы «Торрентов», внизу журнал и настройки. -->
+  <aside class="side">
     <div class="brand">
       <img src="/static/icons/icon-64.png" alt="">
       <span>Media Toolkit</span>
     </div>
-    <nav class="tabs">
+    <nav class="nav">
       <template x-for="t in tabsList" :key="t.id">
-        <button type="button" :class="{ on: tab === t.id }" @click="setTab(t.id)" x-text="t.label"></button>
+        <button type="button" class="nav-item" :class="{ on: tab === t.id }" @click="setTab(t.id)">
+          <svg class="icon"><use :href="'#' + t.icon"/></svg><span x-text="t.label"></span>
+        </button>
       </template>
+      <div class="nav-sub">
+        <template x-for="v in torrentViews" :key="v.id">
+          <button type="button" class="nav-item" :class="{ on: tab === 'torrents' && $store.nav.torrents === v.id }"
+                  @click="$store.nav.set(v.id); setTab('torrents')">
+            <span x-text="v.label"></span>
+            <span class="count" :class="{ warn: v.id === 'auto' }" x-show="torrentCount(v.id) > 0"
+                  x-text="torrentCount(v.id)" :title="v.id === 'auto' ? 'Раздачи ждут ответа, куда их разложить' : 'Тайтлов в слежении'"></span>
+          </button>
+        </template>
+      </div>
     </nav>
-    <div class="actions">
-      <button type="button" class="btn btn-ghost btn-icon" title="Настройки"
-              @click="$dispatch('open-settings', {})">
-        <svg class="icon icon-lg"><use href="#i-gear"/></svg>
+    <div class="nav-foot">
+      <button type="button" class="nav-item" :class="{ on: logOpen }" title="Журнал" @click="toggleLog()">
+        <svg class="icon"><use href="#i-list"/></svg><span>Журнал</span>
       </button>
-      <button type="button" class="btn btn-ghost btn-icon" title="Выйти" x-show="$store.app.info.auth"
-              @click="logout()">
-        <svg class="icon icon-lg"><use href="#i-logout"/></svg>
+      <button type="button" class="nav-item" title="Настройки" @click="$dispatch('open-settings', {})">
+        <svg class="icon"><use href="#i-gear"/></svg><span>Настройки</span>
       </button>
-      <button type="button" class="btn btn-ghost btn-icon" title="Выключить программу"
+      <button type="button" class="nav-item" title="Выйти" x-show="$store.app.info.auth" @click="logout()">
+        <svg class="icon"><use href="#i-logout"/></svg><span>Выйти</span>
+      </button>
+      <button type="button" class="nav-item" title="Выключить программу"
               x-show="$store.app.info.mode === 'desktop'" @click="shutdown()">
-        <svg class="icon icon-lg"><use href="#i-power"/></svg>
+        <svg class="icon"><use href="#i-power"/></svg><span>Выключить программу</span>
       </button>
     </div>
-  </header>
+  </aside>
 
-  <div class="notice danger" style="margin: 12px 20px 0" x-show="!$store.app.connected">
+  <div class="notice danger" style="margin: 12px var(--side) 0" x-show="!$store.app.connected">
     <svg class="icon"><use href="#i-offline"/></svg>
     <div>Нет связи с программой. Если её выключили — запустите снова; страница подхватит её сама.</div>
   </div>
 
-  <div class="notice danger" style="margin: 12px 20px 0" x-show="$store.app.info.mkvtoolnix_error">
+  <div class="notice danger" style="margin: 12px var(--side) 0" x-show="$store.app.info.mkvtoolnix_error">
     <svg class="icon"><use href="#i-alert"/></svg>
     <div><b>MKVToolNix не найден.</b> <span x-text="$store.app.info.mkvtoolnix_error"></span></div>
   </div>
 
-  <!-- Папка — общая для всех вкладок. -->
-  <section class="folderbar">
-    <div class="card">
-      <div class="row folder-row">
-        <input class="input grow mono" type="text" placeholder="Папка сериала или фильма — вставьте путь или нажмите «Обзор…»"
+  <!-- Шапка тайтла: с какой папкой работаем — общая для всех вкладок, кроме «Торрентов». -->
+  <section class="folderbar" x-show="tab !== 'torrents'">
+    <div class="card ctx">
+      <img class="ctx-poster" :src="ctxPoster" x-show="ctxPoster" alt="">
+      <div class="ctx-poster" x-show="!ctxPoster"><svg class="icon"><use href="#i-folder"/></svg></div>
+      <div class="ctx-main">
+        <div class="ctx-title" :class="{ 'empty-title': !$store.app.workspace.path }" x-text="ctxTitle"></div>
+        <input class="ctx-path" type="text"
+               placeholder="Вставьте сюда путь к папке сериала или фильма или нажмите «Выбрать папку…»"
                x-model="pathInput" @focus="pathFocused = true" @blur="commitPath()"
                @keydown.enter.prevent="$event.target.blur()" :disabled="$store.app.busy"
-               spellcheck="false" aria-label="Папка">
+               spellcheck="false" aria-label="Папка" title="Путь к папке — можно вставить свой">
+        <div class="ctx-sum" x-show="$store.app.workspace.path">
+          <span x-text="$store.app.workspace.summary"></span>
+          <label class="check" :class="{ disabled: $store.app.busy }">
+            <input type="checkbox" :checked="$store.app.workspace.recursive" :disabled="$store.app.busy"
+                   @change="setRecursive($event.target.checked)">
+            Включая вложенные папки
+          </label>
+          <button type="button" class="link" @click="scan()" :disabled="$store.app.busy"
+                  title="Прочитать дорожки и серии папки заново — только чтение"
+                  x-text="scanned ? 'Пересканировать' : 'Сканировать'"></button>
+        </div>
+      </div>
+      <div class="ctx-actions">
         <button type="button" class="btn" @click="browseFolder()" :disabled="$store.app.busy"
                 :class="{ 'btn-primary btn-next': folderNext }">
-          <svg class="icon"><use href="#i-folder"/></svg>Обзор…
+          <svg class="icon"><use href="#i-folder"/></svg>Выбрать папку…
         </button>
         <button type="button" class="btn" @click="browseFile()" :disabled="$store.app.busy"
                 title="Фильм, лежащий одним файлом без своей папки">
           <svg class="icon"><use href="#i-film"/></svg>Файл…
         </button>
-        <label class="check" :class="{ disabled: $store.app.busy }" style="margin: 0 6px 0 4px">
-          <input type="checkbox" :checked="$store.app.workspace.recursive" :disabled="$store.app.busy"
-                 @change="setRecursive($event.target.checked)">
-          Включая вложенные папки
-        </label>
-        <button type="button" class="btn" @click="scan()" :class="{ 'btn-primary btn-next': scanNext }"
-                :disabled="$store.app.busy || !pathInput.trim()">
-          <svg class="icon"><use href="#i-scan"/></svg>Сканировать
+        <button type="button" class="btn" x-show="tab === 'library'" @click="$dispatch('library-pending')"
+                :disabled="$store.app.busy" title="Найти в библиотеке папки, которые ещё не разложены">
+          <svg class="icon"><use href="#i-list"/></svg>Что не обработано…
         </button>
+        <button type="button" class="btn btn-ghost" x-show="tab === 'library' && pendingCount > 0"
+                @click="$dispatch('library-pending-open')" x-text="'список (' + pendingCount + ')'"></button>
+        <div class="menu" x-show="tab === 'library'" x-data="{ open: false }" @click.outside="open = false"
+             @keydown.escape="open = false">
+          <button type="button" class="btn btn-ghost btn-icon" title="Ещё" @click="open = !open"
+                  :aria-expanded="open">⋯</button>
+          <div class="menu-pop" x-show="open" x-transition.opacity.duration.100ms>
+            <button type="button" @click="open = false; $dispatch('library-junk')" :disabled="$store.app.busy">
+              <svg class="icon"><use href="#i-trash"/></svg>Убрать служебные файлы…
+            </button>
+            <button type="button" @click="open = false; $dispatch('open-settings', { section: 'keys' })">
+              <svg class="icon"><use href="#i-gear"/></svg>Настройки скрапера…
+            </button>
+          </div>
+        </div>
       </div>
-      <div class="summary" x-text="$store.app.workspace.summary"></div>
     </div>
   </section>
 
@@ -92,25 +132,32 @@
     <div x-show="tab === 'torrents'">{% include "_tab_torrents.html" %}</div>
   </main>
 
-  <!-- Нижняя панель: ход операции, «Отмена», журнал. -->
+  <!-- Нижняя панель: что делать дальше (или ход операции), чем кончилась последняя,
+       справа — главная кнопка вкладки. Подсказку и кнопку сюда кладёт сама вкладка
+       (x-teleport в #dock-hint и #dock-action). -->
   <footer class="dock">
     <div class="dock-bar">
-      <div class="dock-status">
-        <div class="spinner" x-show="$store.app.busy"></div>
-        <svg class="icon" x-show="!$store.app.busy && $store.app.status.last && $store.app.status.last.status === 'failed'"
-             style="color: var(--danger)"><use href="#i-alert"/></svg>
-        <div class="progress" x-show="$store.app.busy"
-             :class="{ indeterminate: $store.app.status.job && !$store.app.status.job.maximum }">
-          <div :style="{ width: progressWidth() }"></div>
+      <div class="dock-status" :class="{ 'dock-busy': $store.app.busy }">
+        <div class="dock-line" x-show="$store.app.busy">
+          <div class="spinner"></div>
+          <div class="progress" :class="{ indeterminate: $store.app.status.job && !$store.app.status.job.maximum }">
+            <div :style="{ width: progressWidth() }"></div>
+          </div>
+          <div class="dock-text" x-html="dockText()"></div>
         </div>
-        <div class="dock-text" x-html="dockText()"></div>
+        <div class="dock-next" x-show="!$store.app.busy">
+          <span x-show="baseHint" x-html="baseHint"></span>
+          <span x-show="!baseHint" id="dock-hint"></span>
+        </div>
+        <div class="dock-line" x-show="!$store.app.busy">
+          <svg class="icon" x-show="lastStatus === 'failed'" style="color: var(--danger)"><use href="#i-alert"/></svg>
+          <svg class="icon" x-show="lastStatus === 'done'" style="color: var(--ok)"><use href="#i-check"/></svg>
+          <div class="dock-text" x-html="dockText()"></div>
+        </div>
       </div>
-      <button type="button" class="btn btn-sm" x-show="$store.app.busy" @click="cancel()"
+      <button type="button" class="btn" x-show="$store.app.busy" @click="cancel()"
               :disabled="$store.app.status.job && $store.app.status.job.cancelling">Отмена</button>
-      <button type="button" class="btn btn-sm btn-ghost" @click="toggleLog()">
-        <svg class="icon"><use href="#i-list"/></svg>Журнал
-        <svg class="icon"><use :href="logOpen ? '#i-down' : '#i-up'"/></svg>
-      </button>
+      <div class="dock-action" id="dock-action"></div>
     </div>
     <div class="log" x-ref="log" x-show="logOpen" x-effect="$store.app.log.length; $nextTick(() => scrollLog())">
       <template x-for="line in $store.app.log" :key="line.seq">

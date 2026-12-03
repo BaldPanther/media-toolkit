@@ -11,13 +11,7 @@
               :disabled="busy || !t.have_eps || (t.tools_missing || []).length > 0">
         <svg class="icon"><use href="#i-search"/></svg>Определить автоматически
       </button>
-      <button type="button" class="btn" @click="write()" :disabled="busy || !t.have_eps"
-              :class="{ 'btn-primary btn-next': writeNext }">
-        <svg class="icon"><use href="#i-check"/></svg>Записать .edl
-      </button>
-      <button type="button" class="btn" @click="del()" :disabled="busy || !t.have_files">
-        <svg class="icon"><use href="#i-trash"/></svg>Удалить .edl
-      </button>
+      <!-- «Записать .edl» — в нижней панели; «Удалить .edl» — отдельно и красным. -->
       <div class="spacer"></div>
       <div class="row nowrap">
         <span class="small muted">Применять к:</span>
@@ -27,6 +21,9 @@
                   x-text="'к выделенным (' + selected().length + ')'"></button>
         </div>
       </div>
+      <button type="button" class="btn btn-ghost btn-danger" @click="del()" :disabled="busy || !t.have_files">
+        <svg class="icon"><use href="#i-trash"/></svg>Удалить .edl
+      </button>
     </div>
 
     <nav class="subtabs">
@@ -50,7 +47,7 @@
             <option :value="tr" x-text="tr" :selected="tr === t.track"></option>
           </template>
         </select>
-        <span class="small accent-text" x-text="t.track_info"></span>
+        <span class="small muted" x-text="t.track_info"></span>
       </div>
 
       <span class="form-label">Окно поиска, сек</span>
@@ -141,7 +138,7 @@
               <input class="input input-time" x-model="manual.outro_from_start" :disabled="busy" placeholder="56:10">
               <button type="button" class="btn" @click="calc()" :disabled="busy">Посчитать</button>
             </div>
-            <span class="hint" :class="{ 'accent-text': calcText }"
+            <span class="hint" :class="{ 'ok-text': calcText }"
                   x-text="calcText || 'Продолжительность посчитается по выделенной серии и подставится в «Или последние».'"></span>
           </div>
         </div>
@@ -180,11 +177,11 @@
           Пишутся в заголовок MKV, без перекодирования.</p>
         <label class="check" :class="{ disabled: busy }">
           <input type="checkbox" :checked="t.chapters_with_edl" :disabled="busy" @change="settings({ chapters_with_edl: $event.target.checked })">
-          писать вместе с .edl
+          Писать вместе с .edl
         </label>
         <label class="check" :class="{ disabled: busy }">
           <input type="checkbox" :checked="t.chapters_force" :disabled="busy" @change="settings({ chapters_force: $event.target.checked })">
-          перезаписывать чужие главы (их деление на сцены пропадёт)
+          Перезаписывать чужие главы (их деление на сцены пропадёт)
         </label>
         <div class="row">
           <button type="button" class="btn btn-sm" @click="writeChapters()" :disabled="busy || !t.have_eps">Записать главы</button>
@@ -200,7 +197,7 @@
           <button type="button" class="btn btn-sm" @click="manualOp('take_online')" :disabled="busy || !t.have_online">Взять онлайн</button>
           <button type="button" class="btn btn-sm" @click="manualOp('take_local')" :disabled="busy || !t.have_eps">Вернуть локальные</button>
         </div>
-        <p class="small accent-text" x-show="t.online_status" x-text="t.online_status"></p>
+        <p class="small muted" x-show="t.online_status" x-text="t.online_status"></p>
       </div>
     </div>
   </section>
@@ -209,12 +206,11 @@
     <div class="card-head">
       <h2>Серии</h2>
       <span class="sub" x-text="t.status"></span>
-      <div class="spacer"></div>
-      <span class="hint" x-show="t.have_eps">двойной клик по строке — правка вручную; Shift/⌘ — выделить несколько</span>
+      <span class="small muted" x-show="t.have_eps">· двойной клик по строке — правка вручную; Shift или Ctrl/⌘ — выделить несколько</span>
     </div>
     <div class="empty" x-show="!t.have_eps">
       <svg class="icon"><use href="#i-film"/></svg>
-      <div>Просканируйте папку сериала, затем «Определить автоматически».</div>
+      <div>Выберите папку сериала — она просканируется сама, затем «Определить автоматически».</div>
     </div>
     <div class="table-wrap edl-table" x-show="t.have_eps">
       <table class="table">
@@ -234,7 +230,7 @@
               <td class="file" x-text="r.file" :title="r.path"></td>
               <td class="time" x-text="r.se"></td>
               <td class="time" x-text="r.recap"></td>
-              <td class="time" :class="{ 'accent-text': r.first }" x-text="r.intro"></td>
+              <td class="time" :class="{ muted: r.first }" x-text="r.intro"></td>
               <td class="time faint" x-text="r.intro_on"></td>
               <td class="time" x-text="r.outro"></td>
               <td class="time faint" x-text="r.outro_on"></td>
@@ -366,7 +362,7 @@
                 <span class="spinner" x-show="online.suggesting"></span>Авто-подобрать
               </button>
             </div>
-            <p class="small accent-text" x-show="online.summary" x-text="online.summary"></p>
+            <p class="small muted" x-show="online.summary" x-text="online.summary"></p>
             <div class="notice info" x-show="online.candidates.length">
               <svg class="icon"><use href="#i-info"/></svg>
               <div>Проверьте авто-разбивку по сезонам/cours — кандидаты MAL:
@@ -382,4 +378,15 @@
       </template>
     </div>
   </div>
+
+  <!-- В нижнюю панель: что дальше и главная кнопка вкладки. -->
+  <template x-teleport="#dock-hint">
+    <span x-show="tab === 'edl'" x-html="hint"></span>
+  </template>
+  <template x-teleport="#dock-action">
+    <button type="button" class="btn btn-lg" x-show="tab === 'edl'" @click="write()" :disabled="busy || !t.have_eps"
+            :class="{ 'btn-primary btn-next': writeNext }">
+      <svg class="icon"><use href="#i-check"/></svg>Записать .edl
+    </button>
+  </template>
 </div>

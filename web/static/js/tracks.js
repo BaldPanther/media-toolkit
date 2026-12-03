@@ -20,6 +20,22 @@ document.addEventListener("alpine:init", () => {
       return (!!this.t.audio_choice || !!this.t.sub_choice) && this.count("change") > 0 && !this.stripNext;
     },
 
+    // Подсказка в нижней панели (папку и сканирование до этого просит каркас).
+    get hint() {
+      if (!this.hasFiles()) return '<span class="muted">В этой папке нет файлов MKV.</span>';
+      if (this.stripNext) {
+        return nextHint("нажмите «Удалить отмеченные озвучки».", "Файлы пересоберутся без них, видео не перекодируется.");
+      }
+      if (this.chooseNext) {
+        return nextHint("выберите аудио или субтитры по умолчанию.", "В таблице сразу будет видно, что поменяется.");
+      }
+      if (this.applyNext) return nextHint("проверьте таблицу и нажмите «Применить».");
+      if (this.t.audio_choice || this.t.sub_choice) {
+        return '<span class="ok-text">Всё уже так и стоит — менять нечего.</span>';
+      }
+      return "";
+    },
+
     init() {
       this.$watch("t.rows", (rows) => this.pruneSelection(rows));
     },
@@ -44,7 +60,7 @@ document.addEventListener("alpine:init", () => {
     },
 
     badge(kind) {
-      return { change: "accent", ok: "ok", warn: "warn", error: "danger", nochange: "plain" }[kind] || "";
+      return { change: "change", ok: "ok", warn: "warn", error: "danger", nochange: "plain" }[kind] || "";
     },
     async choose(audio, sub) {
       await api.post("/api/tracks/choice", { audio, sub });

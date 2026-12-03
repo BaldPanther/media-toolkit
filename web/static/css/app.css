@@ -5,11 +5,19 @@
  * высота (--h), чтобы в любом ряду они стояли ровно; кнопки отличаются только
  * цветом: основная, обычная, опасная, прозрачная.
  *
- * Синяя (btn-primary) — только то, что нажимать дальше: следующий шаг вкладки
- * (btn-next — ещё и вспыхивает, когда шаг сменился) или главное действие окна.
- * Фильтр — btn-chip: невыбранный серый, выбранный (btn-on) — синяя подложка, рамка и
- * галочка; так же выбранное в переключателе (.seg). Прозрачная с текстом — ссылка:
- * синий текст; с btn-danger — красный (убрать, отвязать).
+ * Раскладка: меню слева (.side), шапка тайтла (.ctx), содержимое не шире --maxw,
+ * внизу панель «Дальше» с главной кнопкой вкладки (.dock). На узком окне меню
+ * становится строкой сверху.
+ *
+ * Синий — только то, что нажимается или выбрано. Залитая синяя (btn-primary) — то,
+ * что нажимать дальше: следующий шаг вкладки (btn-next — ещё и вспыхивает, когда шаг
+ * сменился) или главное действие окна. Обычная кнопка — серая выпуклая, выключенная —
+ * плоская. Фильтр — btn-chip: невыбранный в серой рамке, выбранный (btn-on) — синяя
+ * подложка, рамка и галочка; так же выбранное в переключателе (.seg). Прозрачная с
+ * текстом — ссылка: синий текст; с btn-danger — красный (убрать, отвязать).
+ *
+ * Цвета смысла: жёлтый (--change) — изменится; оранжевый с «!» (--warn) — обратить
+ * внимание; красный — ошибка или удаление; зелёный — уже в порядке; серый — справка.
  */
 
 :root {
@@ -24,22 +32,25 @@
   --border-strong: #343b4b;
 
   --text: #e6e8ee;
-  --text-2: #a2a9b7;
-  --text-3: #6c7385;
+  --text-2: #b7bdca;
+  --text-3: #8f97a9;                        /* самый тихий текст: контраст с карточкой около 6:1 */
 
   --accent: #3b82f6;
   --accent-hover: #2f73e0;
   --accent-soft: rgba(59, 130, 246, 0.14);
   --accent-text: #7fb0ff;
-  --btn-border: rgba(59, 130, 246, 0.55);   /* обводка обычной кнопки: синее = нажимается */
-  --btn-bg: rgba(59, 130, 246, 0.06);
+  --btn-border: #444d62;                    /* обычная кнопка — серая выпуклая */
+  --btn-bg: #232939;
+  --btn-hover: #2c3346;
   --selected-bg: rgba(59, 130, 246, 0.22);  /* выбранный вариант или фильтр */
   --selected-line: var(--accent);
   --selected-text: #d6e5ff;
   --ok: #34d399;
   --ok-soft: rgba(52, 211, 153, 0.12);
-  --warn: #fbbf24;
-  --warn-soft: rgba(251, 191, 36, 0.12);
+  --change: #fbbf24;                        /* изменится */
+  --change-soft: rgba(251, 191, 36, 0.12);
+  --warn: #fb923c;                          /* обратить внимание */
+  --warn-soft: rgba(251, 146, 60, 0.14);
   --danger: #f87171;
   --danger-bg: #b3261e;
   --danger-hover: #c8342b;
@@ -50,6 +61,9 @@
   --radius: 8px;
   --radius-lg: 12px;
   --gap: 12px;
+  --nav: 236px;       /* ширина меню слева */
+  --maxw: 1500px;     /* шире содержимое не растягивается */
+  --side: max(24px, calc((100vw - var(--nav) - var(--maxw)) / 2));
   --shadow: 0 12px 40px rgba(0, 0, 0, 0.45);
 
   --font: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
@@ -62,7 +76,7 @@ body {
   margin: 0;
   background: var(--bg);
   color: var(--text);
-  font: 14px/1.45 var(--font);
+  font: 14.5px/1.45 var(--font);
   -webkit-font-smoothing: antialiased;
 }
 [x-cloak] { display: none !important; }
@@ -74,6 +88,7 @@ code, .mono { font-family: var(--mono); font-size: 12.5px; }
 .muted { color: var(--text-2); }
 .faint { color: var(--text-3); }
 .ok-text { color: var(--ok); }
+.change-text { color: var(--change); }
 .warn-text { color: var(--warn); }
 .danger-text { color: var(--danger); }
 .accent-text { color: var(--accent-text); }
@@ -83,7 +98,9 @@ code, .mono { font-family: var(--mono); font-size: 12.5px; }
 .row.nowrap { flex-wrap: nowrap; }
 .stack { display: flex; flex-direction: column; gap: var(--gap); }
 .spacer { flex: 1 1 auto; }
-.small { font-size: 12.5px; }
+.small { font-size: 13px; }
+/* Только на узком окне, где меню — строка сверху и подпунктам в нём нет места. */
+.only-narrow { display: none; }
 
 /* ---------------------------------------------------------------- иконки -- */
 .icon { width: 16px; height: 16px; flex: none; stroke: currentColor; fill: none;
@@ -95,17 +112,21 @@ code, .mono { font-family: var(--mono); font-size: 12.5px; }
   display: inline-flex; align-items: center; justify-content: center; gap: 6px;
   height: var(--h); padding: 0 14px; border-radius: var(--radius);
   border: 1px solid var(--btn-border); background: var(--btn-bg); color: var(--text);
-  font: 500 13.5px/1 var(--font); white-space: nowrap; cursor: pointer; user-select: none;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.05);
+  font: 500 14px/1 var(--font); white-space: nowrap; cursor: pointer; user-select: none;
+  text-decoration: none;
   transition: background .15s, border-color .15s, color .15s, opacity .15s;
 }
-.btn:hover:not(:disabled) { background: var(--accent-soft); border-color: var(--accent); }
+.btn:hover:not(:disabled) { background: var(--btn-hover); border-color: #5b6680; text-decoration: none; }
 .btn:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
-/* Выключенная — без синего: серая рамка и текст, нажать нельзя. */
-.btn:disabled { cursor: not-allowed; color: var(--text-3); background: transparent; border-color: var(--border); }
+/* Выключенная — плоская: без заливки и объёма, нажать нельзя. */
+.btn:disabled { cursor: not-allowed; color: #596072; background: transparent; border-color: #222734;
+                box-shadow: none; }
 .btn-primary { background: var(--accent); border-color: var(--accent); color: #fff; }
 .btn-primary:hover:not(:disabled) { background: var(--accent-hover); border-color: var(--accent-hover); }
 .btn-danger { background: var(--danger-bg); border-color: var(--danger-bg); color: #fff; }
 .btn-danger:hover:not(:disabled) { background: var(--danger-hover); border-color: var(--danger-hover); }
+.btn-primary, .btn-danger, .btn-ghost, .btn-ok, .btn-chip { box-shadow: none; }
 .btn-ghost { background: transparent; border-color: transparent; color: var(--text-2); }
 /* Второе действие рядом с основным («Всю раздачу» рядом со «Скачать»): видно, что кнопка, но спокойнее синей. */
 .btn-ok { background: var(--ok-soft); border-color: rgba(52, 211, 153, 0.45); color: var(--ok); }
@@ -117,14 +138,12 @@ code, .mono { font-family: var(--mono); font-size: 12.5px; }
 .btn-ghost:not(.btn-icon):hover:not(:disabled) { background: var(--accent-soft); color: #a9c8ff; }
 .btn-ghost.btn-danger { background: transparent; border-color: transparent; color: var(--danger); }
 .btn-ghost.btn-danger:hover:not(:disabled) { background: var(--danger-soft); color: var(--danger); }
-.dock .btn-ghost:not(.btn-icon) { color: var(--text-2); }
-.dock .btn-ghost:not(.btn-icon):hover { background: var(--surface-3); color: var(--text); }
-/* Выключенная основная — серая: синий цвет значит «нажимать сейчас». */
-.btn-primary:disabled { background: var(--surface-2); border-color: var(--border); color: var(--text-3); opacity: 1; }
+/* Выключенная основная — как любая выключенная: синий цвет значит «нажимать сейчас». */
+.btn-primary:disabled { background: transparent; border-color: #222734; color: #596072; opacity: 1; }
 /* Выбранный фильтр или вариант (сезон, кодек, озвучка) — включённый переключатель. */
-/* Фильтр: невыбранный — тихий серый, чтобы выбранный был виден без крика. */
-.btn-chip { border-color: var(--border-strong); background: transparent; color: var(--text-2); }
-.btn-chip:hover:not(:disabled) { border-color: #4a5266; background: var(--surface-2); color: var(--text); }
+/* Фильтр: невыбранный — в серой рамке без заливки, чтобы не путался с кнопкой. */
+.btn-chip { border-color: #3a4254; background: transparent; color: var(--text); }
+.btn-chip:hover:not(:disabled) { border-color: #55607a; background: var(--surface-2); color: var(--text); }
 .btn-on, .btn-on:hover:not(:disabled) { background: var(--selected-bg); border-color: var(--selected-line);
                                         color: var(--selected-text); font-weight: 600; }
 .btn-on::before { content: "✓"; font-weight: 700; color: var(--accent-text); }
@@ -138,24 +157,33 @@ code, .mono { font-family: var(--mono); font-size: 12.5px; }
 .input.is-next { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft);
                  animation: next-step 1.3s ease-out 2; }
 @media (prefers-reduced-motion: reduce) { .btn-next, .input.is-next { animation: none; } }
-.btn-sm { height: var(--h-sm); padding: 0 10px; font-size: 12.5px; }
+.btn-sm { height: var(--h-sm); padding: 0 10px; font-size: 13px; }
+.btn-lg { height: 42px; padding: 0 22px; font-size: 15px; }      /* главная кнопка в нижней панели */
+.btn .count { padding: 1px 8px; border-radius: 10px; background: rgba(255, 255, 255, 0.18);
+              font-variant-numeric: tabular-nums; }
+.btn:disabled .count { background: var(--surface-3); }
 .btn-icon { width: var(--h); padding: 0; }
 .btn-icon.btn-sm { width: var(--h-sm); }
+/* Ссылка внутри строки текста («Пересканировать», «Показать»). */
+.link { border: 0; padding: 0; background: none; color: var(--accent-text); font: inherit; cursor: pointer; }
+.link:hover:not(:disabled) { text-decoration: underline; }
+.link:disabled { color: var(--text-3); cursor: not-allowed; }
+.link:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 3px; }
 .btn .spinner { width: 14px; height: 14px; }
 
 /* ------------------------------------------------------------------ поля -- */
 .input, select.input, textarea.input {
   height: var(--h); padding: 0 10px; border-radius: var(--radius);
   border: 1px solid var(--border-strong); background: var(--surface-2); color: var(--text);
-  font: 13.5px var(--font); min-width: 0;
+  font: 14px var(--font); min-width: 0;
   transition: border-color .15s, box-shadow .15s;
 }
 textarea.input { height: auto; padding: 8px 10px; resize: vertical; }
 .input::placeholder { color: var(--text-3); }
 .input:focus { outline: none; border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
 .input:disabled { opacity: .5; }
-.input.mono { font-family: var(--mono); font-size: 12.5px; }
-.input.mono::placeholder { font-family: var(--font); font-size: 13.5px; }
+.input.mono { font-family: var(--mono); font-size: 13px; }
+.input.mono::placeholder { font-family: var(--font); font-size: 14px; }
 .input-time { width: 84px; text-align: center; font-variant-numeric: tabular-nums; }
 .input-num { width: 76px; text-align: center; font-variant-numeric: tabular-nums; }
 select.input {
@@ -165,8 +193,8 @@ select.input {
 }
 select.input option { background: var(--surface-2); color: var(--text); }
 .field { display: flex; flex-direction: column; gap: 6px; }
-.field > label, .label { font-size: 12.5px; color: var(--text-2); }
-.hint { font-size: 12.5px; color: var(--text-3); }
+.field > label, .label { font-size: 13px; color: var(--text-2); }
+.hint { font-size: 13px; color: var(--text-3); }
 .input-group { display: flex; gap: 8px; align-items: center; }
 .input-group .input { flex: 1 1 auto; }
 
@@ -190,55 +218,102 @@ select.input option { background: var(--surface-2); color: var(--text); }
 .seg { display: inline-flex; height: var(--h); padding: 3px; gap: 2px; border-radius: var(--radius);
        background: var(--surface-2); border: 1px solid var(--border-strong); }
 .seg button { height: 100%; padding: 0 12px; border: 0; border-radius: 6px; background: transparent;
-              color: var(--text-2); font: 500 13px var(--font); cursor: pointer; white-space: nowrap; }
-.seg button:hover:not(:disabled) { color: var(--text); }
+              color: var(--text); font: 500 13.5px var(--font); cursor: pointer; white-space: nowrap; }
+.seg button:hover:not(:disabled) { background: var(--surface-3); }
 .seg button.on { background: var(--selected-bg); color: var(--selected-text); font-weight: 600;
                  box-shadow: inset 0 0 0 1px var(--selected-line); }
-.seg button.on:hover:not(:disabled) { color: var(--selected-text); }
+.seg button.on:hover:not(:disabled) { color: var(--selected-text); background: var(--selected-bg); }
 .seg button:disabled { opacity: .45; cursor: not-allowed; }
 .seg button .icon { width: 14px; height: 14px; margin-left: 3px; vertical-align: -2px; }
 .seg button .count { margin-left: 6px; color: var(--text-3); font-weight: 400; }
 
 /* -------------------------------------------------------------- раскладка -- */
-.app { display: flex; flex-direction: column; min-height: 100%; }
+.app { display: flex; flex-direction: column; min-height: 100%; padding-left: var(--nav); }
 
-.topbar {
-  position: sticky; top: 0; z-index: 20;
-  display: flex; align-items: center; gap: 16px; height: 56px; padding: 0 20px;
-  background: rgba(11, 13, 18, 0.88); backdrop-filter: blur(12px);
-  border-bottom: 1px solid var(--border);
+/* Меню слева: разделы, под «Торрентами» — их подразделы, внизу журнал и настройки. */
+.side {
+  position: fixed; left: 0; top: 0; bottom: 0; width: var(--nav); z-index: 30;
+  display: flex; flex-direction: column; gap: 4px; padding: 16px 12px 14px;
+  background: #0e1016; border-right: 1px solid var(--border);
 }
-.brand { display: flex; align-items: center; gap: 10px; font-weight: 600; font-size: 15px;
-         white-space: nowrap; }
+.brand { display: flex; align-items: center; gap: 10px; font-weight: 600; font-size: 16px;
+         white-space: nowrap; padding: 2px 8px 18px; }
 .brand img { width: 28px; height: 28px; border-radius: 7px; }
-/* На узком экране вкладки прокручиваются вбок, но без полосы прокрутки: подчёркивание
-   активной вкладки не должно давать ни лишней высоты, ни ползунка. */
-.tabs { display: flex; gap: 4px; height: 100%; align-items: stretch; margin-left: 12px;
-        overflow-x: auto; overflow-y: hidden; scrollbar-width: none; }
-.tabs::-webkit-scrollbar, .subtabs::-webkit-scrollbar { display: none; }
-.tabs button {
-  position: relative; border: 0; background: transparent; color: var(--text-2);
-  font: 500 14px var(--font); padding: 0 12px; cursor: pointer; white-space: nowrap;
+.nav, .nav-sub, .nav-foot { display: flex; flex-direction: column; gap: 2px; }
+.nav-foot { margin-top: auto; }
+.nav-item {
+  display: flex; align-items: center; gap: 10px; height: 40px; padding: 0 10px; border: 0;
+  border-radius: var(--radius); background: transparent; color: var(--text-2);
+  font: 500 14.5px var(--font); text-align: left; cursor: pointer; white-space: nowrap;
 }
-.tabs button:hover { color: var(--text); }
-.tabs button.on { color: var(--text); }
-.tabs button.on::after { content: ""; position: absolute; left: 10px; right: 10px; bottom: 0;
-                         height: 2px; border-radius: 2px; background: var(--accent); }
-.topbar .actions { margin-left: auto; display: flex; gap: 4px; }
+.nav-item .icon { width: 18px; height: 18px; color: var(--text-3); }
+.nav-item:hover { background: var(--surface-2); color: var(--text); }
+.nav-item:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.nav-item.on { background: var(--selected-bg); color: #fff; box-shadow: inset 3px 0 0 var(--accent); }
+.nav-item.on .icon { color: var(--accent-text); }
+.nav-sub { margin: 0 0 6px 28px; }
+.nav-sub .nav-item { height: 34px; font-size: 14px; }
+.nav-sub .nav-item.on, .nav-foot .nav-item.on { background: var(--surface-3); box-shadow: none; color: var(--text); }
+.nav-item .count { margin-left: auto; min-width: 22px; padding: 1px 7px; border-radius: 10px; text-align: center;
+                   background: var(--surface-3); color: var(--text-2); font-size: 12.5px;
+                   font-variant-numeric: tabular-nums; }
+.nav-item .count.warn { background: var(--warn-soft); color: var(--warn); }
+.subtabs::-webkit-scrollbar, .nav::-webkit-scrollbar { display: none; }
 
-.folderbar { padding: 16px 20px 0; }
-.folderbar .card { padding: 12px 14px; }
-.folder-row .input.grow { flex: 1 1 320px; }
-.folderbar .summary { margin-top: 8px; font-size: 13px; color: var(--text-2); }
+/* Шапка тайтла: с чем сейчас работаем — постер, название, путь, итог сканирования. */
+.folderbar { padding: 20px var(--side) 0; }
+.ctx { display: flex; align-items: center; gap: 16px; padding: 16px 18px; flex-wrap: wrap; }
+.ctx-poster { width: 54px; height: 81px; flex: none; border-radius: 6px; object-fit: cover;
+              background: var(--surface-3); display: grid; place-items: center; color: var(--text-3); }
+.ctx-poster .icon { width: 24px; height: 24px; stroke-width: 1.5; }
+.ctx-main { flex: 1 1 380px; min-width: 0; display: flex; flex-direction: column; gap: 3px; }
+.ctx-title { font-size: 21px; font-weight: 650; line-height: 1.25; overflow: hidden; text-overflow: ellipsis;
+             white-space: nowrap; }
+.ctx-title.empty-title { color: var(--text-2); font-weight: 500; }
+/* Путь выглядит текстом, но это поле: в него можно вставить свой путь. */
+.ctx-path { width: 100%; height: 26px; margin-left: -7px; padding: 0 6px; border-radius: 6px;
+            border: 1px solid transparent; background: transparent; color: var(--text-2);
+            font: 13px var(--mono); text-overflow: ellipsis; }
+.ctx-path::placeholder { font-family: var(--font); color: var(--text-3); }
+.ctx-path:hover:not(:disabled) { border-color: var(--border-strong); }
+.ctx-path:focus { outline: none; border-color: var(--accent); background: var(--surface-2); color: var(--text);
+                  box-shadow: 0 0 0 3px var(--accent-soft); }
+.ctx-sum { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 14px; font-size: 13.5px;
+           color: var(--text-2); }
+.ctx-sum .check { min-height: 0; color: var(--text-2); }
+.ctx-actions { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; flex: none; }
 
-.main { flex: 1 1 auto; padding: 16px 20px 20px; display: flex; flex-direction: column; gap: var(--gap); }
+/* Выпадающее меню «⋯». */
+.menu { position: relative; }
+.menu > .btn { font-size: 18px; }
+.menu-pop { position: absolute; right: 0; top: calc(100% + 6px); z-index: 25; min-width: 250px; padding: 6px;
+            display: flex; flex-direction: column; gap: 2px; border-radius: 10px; background: var(--surface-3);
+            border: 1px solid var(--border-strong); box-shadow: var(--shadow); }
+.menu-pop button { display: flex; align-items: center; gap: 10px; height: var(--h); padding: 0 10px; border: 0;
+                   border-radius: 6px; background: transparent; color: var(--text); font: 14px var(--font);
+                   text-align: left; cursor: pointer; white-space: nowrap; }
+.menu-pop button:hover:not(:disabled) { background: var(--surface-hover); }
+.menu-pop button:disabled { color: var(--text-3); cursor: not-allowed; }
+.menu-pop .icon { color: var(--text-3); }
+
+.main { flex: 1 1 auto; padding: 16px var(--side) 20px; display: flex; flex-direction: column; gap: var(--gap); }
 
 /* ----------------------------------------------------------------- карточки -- */
 .card { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius-lg);
         padding: 16px; min-width: 0; }
-.card-head { display: flex; align-items: center; gap: 10px; margin-bottom: 12px; flex-wrap: wrap; }
-.card-head h2 { font-size: 14.5px; }
-.card-head .sub { font-size: 12.5px; color: var(--text-3); }
+.card-head { display: flex; align-items: center; gap: 10px; margin-bottom: 14px; flex-wrap: wrap; }
+.card-head h2 { font-size: 16px; }
+.card-head .sub { font-size: 13px; color: var(--text-3); }
+/* Шаг вкладки: номер в кружке. Пройденный — зелёный, текущий — синий, будущий — серый. */
+.stepn { display: inline-grid; place-items: center; width: 24px; height: 24px; border-radius: 50%; flex: none;
+         font: 600 13px var(--font); background: var(--surface-3); color: var(--text-3); }
+.stepn.done { background: var(--ok-soft); color: var(--ok); }
+.stepn.cur { background: var(--accent); color: #fff; }
+/* Блок текущего шага — в синей рамке. */
+.card.cur { border-color: rgba(59, 130, 246, 0.6); box-shadow: 0 0 0 1px rgba(59, 130, 246, 0.25); }
+/* Пройденный шаг одной строкой. */
+.card.compact { padding: 12px 16px; }
+.card.compact .card-head { margin-bottom: 0; flex-wrap: nowrap; }
 .card-foot { display: flex; align-items: center; gap: 8px; margin-top: 12px; flex-wrap: wrap; }
 .cards-2 { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--gap); }
 @media (max-width: 1000px) { .cards-2 { grid-template-columns: 1fr; } }
@@ -248,20 +323,31 @@ select.input option { background: var(--surface-2); color: var(--text); }
           font-size: 13px; border: 1px solid rgba(251, 191, 36, 0.25); }
 .notice.info { background: var(--accent-soft); color: var(--accent-text); border-color: rgba(59,130,246,.3); }
 .notice.danger { background: var(--danger-soft); color: var(--danger); border-color: rgba(248,113,113,.3); }
+.notice.ok { background: var(--ok-soft); color: var(--ok); border-color: rgba(52, 211, 153, 0.3);
+             font-size: 14.5px; align-items: center; padding: 12px 14px; }
+.notice.ok .link { margin-left: auto; font-size: 13.5px; }
 .notice .icon { margin-top: 2px; }
+.notice.ok .icon { margin-top: 0; }
 
 .empty { padding: 36px 16px; text-align: center; color: var(--text-3); }
 .empty > .icon { width: 32px; height: 32px; margin-bottom: 8px; stroke-width: 1.4; }
 
 /* ---------------------------------------------------------------- таблицы -- */
-.table-wrap { overflow: auto; border: 1px solid var(--border); border-radius: var(--radius);
-              background: var(--surface-2); max-height: 62vh; }
-.table { width: 100%; border-collapse: separate; border-spacing: 0; font-size: 13px; }
+/* Таблица растёт вместе со страницей: своей прокрутки у неё нет (иначе колесо над
+   таблицей крутит её, а не страницу), шапка прилипает к верху окна. В окнах и на
+   узком экране — прокрутка внутри, как раньше. */
+.table-wrap { border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface-2); }
+.modal .table-wrap { overflow: auto; max-height: 62vh; }
+.table { width: 100%; border-collapse: separate; border-spacing: 0; font-size: 13.5px; }
 .table th {
   position: sticky; top: 0; z-index: 1; background: var(--surface-3); color: var(--text-2);
-  font-weight: 500; font-size: 12.5px; text-align: left; padding: 0 10px; height: 34px;
+  font-weight: 500; font-size: 13px; text-align: left; padding: 0 10px; height: 34px;
   border-bottom: 1px solid var(--border); white-space: nowrap; user-select: none;
 }
+.table th:first-child { border-top-left-radius: 7px; }
+.table th:last-child { border-top-right-radius: 7px; }
+.table tr:last-child td:first-child { border-bottom-left-radius: 7px; }
+.table tr:last-child td:last-child { border-bottom-right-radius: 7px; }
 .table th.sortable { cursor: pointer; }
 .table th.sortable:hover { color: var(--text); }
 .table td { padding: 7px 10px; border-bottom: 1px solid var(--border); vertical-align: middle; }
@@ -270,37 +356,54 @@ select.input option { background: var(--surface-2); color: var(--text); }
 .table td.num, .table th.num { text-align: right; font-variant-numeric: tabular-nums; }
 .table td.time { font-variant-numeric: tabular-nums; white-space: nowrap; }
 .table td.file { word-break: break-word; min-width: 180px; }
-.table .dim td { color: var(--text-3); }
+/* Строка, которую действие не тронет: чуть тише, но имя файла читается. */
+.table .dim td { color: var(--text-2); }
+.table td.quiet, .table .dim td.quiet { color: var(--text-3); }
+/* Что именно изменится — жёлтым. */
+.table td .chg { color: var(--change); }
 .table tr.selected td { background: var(--accent-soft) !important; }
 .table tr.clickable { cursor: pointer; }
 .table td.check-cell, .table th.check-cell { width: 36px; padding: 0 0 0 12px; }
 
-.badge { display: inline-flex; align-items: center; gap: 5px; height: 22px; padding: 0 8px;
-         border-radius: 11px; font-size: 12px; font-weight: 500; white-space: nowrap;
+.badge { display: inline-flex; align-items: center; gap: 5px; height: 23px; padding: 0 8px;
+         border-radius: 12px; font-size: 12.5px; font-weight: 500; white-space: nowrap;
          background: var(--surface-3); color: var(--text-2); }
 .badge::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: currentColor; }
 .badge.plain::before { display: none; }
 .badge.ok { background: var(--ok-soft); color: var(--ok); }
+.badge.change { background: var(--change-soft); color: var(--change); }
+/* Предупреждение — оранжевое и с «!», чтобы не путалось с жёлтым «изменится». */
 .badge.warn { background: var(--warn-soft); color: var(--warn); }
+.badge.warn::before, .badge.warn.plain::before { content: "!"; display: inline; width: auto; height: auto;
+                                                  border-radius: 0; background: none; font-weight: 700; }
 .badge.danger { background: var(--danger-soft); color: var(--danger); }
-.badge.accent { background: var(--accent-soft); color: var(--accent-text); }
+.badge.strong { color: var(--text); font-weight: 600; }
 
 /* ------------------------------------------------------ нижняя панель ----- */
+/* Слева — что делать дальше (или ход операции) и чем кончилась последняя; справа —
+   главная кнопка вкладки: она всегда здесь. */
 .dock { position: sticky; bottom: 0; z-index: 15; background: rgba(18, 21, 28, 0.94);
         backdrop-filter: blur(12px); border-top: 1px solid var(--border); }
-.dock-bar { display: flex; align-items: center; gap: 12px; height: 52px; padding: 0 20px; }
-.dock-status { flex: 1 1 auto; min-width: 0; display: flex; align-items: center; gap: 12px; }
+.dock-bar { display: flex; align-items: center; gap: 16px; min-height: 66px; padding: 10px var(--side); }
+.dock-status { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; gap: 3px; }
+.dock-line { display: flex; align-items: center; gap: 12px; min-width: 0; }
+.dock-next { min-width: 0; font-size: 14.5px; color: var(--text); }
+.dock-next .lead { color: var(--accent-text); font-weight: 600; }
+.dock-next .muted { color: var(--text-2); }
+.dock-next .ok-text { font-weight: 500; }
 .dock-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
              font-size: 13px; color: var(--text-2); }
 .dock-text b { color: var(--text); font-weight: 500; }
+.dock-busy .dock-text { font-size: 14.5px; color: var(--text); }
+.dock-action { display: flex; gap: 8px; flex: none; }
 .progress { position: relative; flex: 0 0 min(34%, 420px); height: 6px; border-radius: 3px;
             background: var(--surface-3); overflow: hidden; }
 .progress > div { position: absolute; inset: 0 auto 0 0; background: var(--accent); border-radius: 3px;
                   transition: width .3s; }
 .progress.indeterminate > div { width: 30% !important; animation: slide 1.2s ease-in-out infinite; }
 @keyframes slide { 0% { left: -30%; } 100% { left: 100%; } }
-.log { height: 220px; overflow: auto; padding: 8px 20px 12px; border-top: 1px solid var(--border);
-       font: 12.5px/1.6 var(--mono); color: var(--text-2); background: var(--bg); }
+.log { height: 220px; overflow: auto; padding: 8px var(--side) 12px; border-top: 1px solid var(--border);
+       font: 13px/1.6 var(--mono); color: var(--text-2); background: var(--bg); }
 .log div { white-space: pre-wrap; word-break: break-word; }
 .log .t { color: var(--text-3); margin-right: 8px; }
 
@@ -382,7 +485,7 @@ select.input option { background: var(--surface-2); color: var(--text); }
 .chip .icon { width: 12px; height: 12px; }
 
 /* Сообщения в углу. */
-.toasts { position: fixed; right: 20px; bottom: 72px; z-index: 60; display: flex; flex-direction: column;
+.toasts { position: fixed; right: 20px; bottom: 86px; z-index: 60; display: flex; flex-direction: column;
           gap: 8px; max-width: min(420px, calc(100vw - 40px)); }
 .toast { background: var(--surface-3); border: 1px solid var(--border-strong); border-radius: 10px;
          padding: 10px 14px; box-shadow: var(--shadow); font-size: 13px; }
@@ -391,11 +494,30 @@ select.input option { background: var(--surface-2); color: var(--text); }
 .login { min-height: 100%; display: grid; place-items: center; padding: 24px; }
 .login .card { width: min(360px, 100%); padding: 24px; }
 
-@media (max-width: 760px) {
-  .topbar { padding: 0 12px; gap: 8px; }
+/* Окно уже 1440: широкой таблице нужна прокрутка вбок (шапка тогда не прилипает). */
+@media (max-width: 1440px) {
+  .table-wrap { overflow-x: auto; }
+}
+/* Узкое окно: меню — строкой сверху, подразделы «Торрентов» — переключателем на вкладке. */
+@media (max-width: 980px) {
+  :root { --side: 16px; }
+  .app { padding-left: 0; }
+  .side { position: sticky; top: 0; bottom: auto; width: auto; height: 56px; flex-direction: row;
+          align-items: center; gap: 8px; padding: 0 12px; border-right: 0;
+          border-bottom: 1px solid var(--border); background: rgba(11, 13, 18, 0.92);
+          backdrop-filter: blur(12px); }
+  .brand { padding: 0; }
   .brand span { display: none; }
-  .folderbar, .main { padding-left: 12px; padding-right: 12px; }
-  .dock-bar { padding: 0 12px; }
+  .nav { flex-direction: row; flex: 1 1 auto; min-width: 0; overflow-x: auto; scrollbar-width: none; }
+  .nav-sub { display: none; }
+  .nav-foot { flex-direction: row; margin: 0; }
+  .nav-foot .nav-item span { display: none; }
+  .nav-item { height: 36px; }
+  .nav-item.on { box-shadow: inset 0 -2px 0 var(--accent); }
+  .nav > .nav-item .icon { display: none; }
+  .only-narrow { display: flex; }
+  .ctx-actions { flex: 1 1 100%; }
+  .dock-bar { flex-wrap: wrap; }
   .progress { flex-basis: 30%; }
 }
 
@@ -404,7 +526,7 @@ select.input option { background: var(--surface-2); color: var(--text); }
 .tracks-choice { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--gap); }
 .tracks-choice select { width: 100%; }
 .strip-bar { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
-.strip-bar h2 { font-size: 14.5px; margin-right: 6px; }
+.strip-bar h2 { font-size: 16px; margin-right: 6px; }
 .chip-note { color: var(--text-3); font-weight: 400; }
 @media (max-width: 1100px) { .tracks-top { grid-template-columns: 1fr; } }
 @media (max-width: 640px) { .tracks-choice { grid-template-columns: 1fr; } }
@@ -418,23 +540,39 @@ select.input option { background: var(--surface-2); color: var(--text); }
        border-top: 1px solid var(--border); flex-wrap: wrap; }
 .hit-poster { width: 46px; height: 69px; object-fit: cover; border-radius: 6px; background: var(--surface-3); }
 
-.art-cells { display: flex; gap: 18px; flex-wrap: wrap; align-items: flex-start; }
-.art-cell { display: flex; flex-direction: column; gap: 8px; align-items: flex-start; }
-.art-cell-head { height: var(--h-sm); color: var(--text-2); font-size: 13px; gap: 8px; }
+/* Свёрнутое «Что это»: выбранный тайтл одной строкой в шапке блока. */
+.hit-line { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; gap: 1px; margin-left: 8px; }
+.hit-line > div { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.field.inline { flex-direction: row; align-items: center; gap: 8px; flex: none; }
+
+/* Картинки узкой полосой: слева сама картинка, справа — что это и «Выбрать…». */
+.art-cells { display: flex; gap: 14px 32px; flex-wrap: wrap; align-items: flex-start; }
+.art-cell { display: grid; grid-template-columns: auto auto; grid-template-rows: auto auto 1fr;
+            column-gap: 12px; row-gap: 2px; }
+.art-cell .art-box { grid-column: 1; grid-row: 1 / span 3; }
+.art-cell-head { grid-column: 2; grid-row: 1; height: var(--h-sm); color: var(--text); font-size: 13.5px; gap: 8px; }
 .art-cell-head .input-num { width: 70px; }
+.art-cell > .btn { grid-column: 2; grid-row: 3; justify-self: start; align-self: start; margin-top: 4px; }
 .art-box { display: grid; place-items: center; overflow: hidden; border-radius: 8px;
            background: var(--surface-2); border: 1px solid var(--border); }
 .art-box img { width: 100%; height: 100%; object-fit: contain; display: block; }
-.art-poster { width: 120px; height: 180px; }
+.art-poster { width: 72px; height: 108px; }
 .art-poster img { object-fit: cover; }
-.art-fanart { width: 320px; height: 180px; }
+.art-fanart { width: 192px; height: 108px; }
 .art-fanart img { object-fit: cover; }
-.art-logo { width: 240px; height: 180px; padding: 12px;
+.art-logo { width: 150px; height: 108px; padding: 8px;
             background-color: #1d2230;
             background-image: linear-gradient(45deg, #232838 25%, transparent 25%, transparent 75%, #232838 75%),
                               linear-gradient(45deg, #232838 25%, transparent 25%, transparent 75%, #232838 75%);
             background-size: 16px 16px; background-position: 0 0, 8px 8px; }
-.art-label { max-width: 320px; min-height: 18px; }
+.art-label { grid-column: 2; grid-row: 2; max-width: 220px; min-height: 18px; }
+
+/* План: сколько изменений, а под таблицей — сколько файлов уже верно и скрыто. */
+.plan-sum { font-size: 14.5px; color: var(--text); }
+.plan-sum b { color: var(--change); }
+.plan-more { margin-top: 10px; font-size: 13.5px; color: var(--text-2); }
+.table-wrap.after-notice { margin-top: 12px; }
+.table td.now-cell { color: var(--text-2); }
 
 .art-grid { display: grid; gap: 14px; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); }
 .art-grid.art-fanart, .art-grid.art-logo { grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); width: auto; height: auto; padding: 0; background: none; }
@@ -462,13 +600,15 @@ select.input option { background: var(--surface-2); color: var(--text); }
 .clickable-hit .hit-poster { flex: none; }
 .clickable-hit:hover { background: var(--surface-2); }
 .clamp2 { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; margin-top: 2px; }
+/* Подписи фильтров («Сезоны:», «Качество:»…) — в одну колонку. */
+.filters > .row > .small.muted:first-child { width: 84px; font-size: 13.5px; }
 
 /* ---------------------------------------------------- вкладка «EDL» ----- */
 .edl-actions { gap: 8px; }
 .subtabs { display: flex; gap: 4px; margin: 16px 0 16px; box-shadow: inset 0 -1px 0 var(--border);
             overflow-x: auto; overflow-y: hidden; scrollbar-width: none; }
 .subtabs button { position: relative; border: 0; background: transparent; color: var(--text-2); cursor: pointer;
-                  font: 500 13.5px var(--font); padding: 8px 12px 10px; white-space: nowrap; }
+                  font: 500 14px var(--font); padding: 8px 12px 10px; white-space: nowrap; }
 .subtabs button:hover { color: var(--text); }
 .subtabs button.on { color: var(--text); }
 .subtabs button.on::after { content: ""; position: absolute; left: 8px; right: 8px; bottom: 0; height: 2px;
@@ -481,8 +621,7 @@ select.input option { background: var(--surface-2); color: var(--text); }
 @media (max-width: 760px) { .manual-cards { grid-template-columns: 1fr; } }
 .subcard { border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface-2);
            padding: 14px; display: flex; flex-direction: column; gap: 10px; }
-.subcard h3 { font-size: 13.5px; }
-.edl-table { max-height: 70vh; }
+.subcard h3 { font-size: 14.5px; }
 .edl-table table { min-width: 1080px; }
 .edl-table td.file { min-width: 220px; }
 .edl-table td { padding-top: 6px; padding-bottom: 6px; }
