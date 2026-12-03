@@ -8,6 +8,8 @@ import paths
 from web import server
 from web.state import AppState
 
+REAL_DOWNLOAD = artwork.download      # в env скачивание подменено — здесь настоящее
+
 
 def _info(name_language=metaconf.NAME_EN):
     info = metadata.MediaInfo(kind=library.TV, tmdb_id=10283, title="Арчер", title_en="Archer",
@@ -299,6 +301,11 @@ def test_manual_pick_replaces_existing_art(env, monkeypatch):
     assert poster["fate"] == "replace" and poster["picked"]
     row = next(r for r in _tab(c)["rows"] if r.get("write") and r["next"].endswith("poster.jpg"))
     assert row["status"] == "перезапишется" and row["kind"] == "change"
+    # Прежний постер не пропадёт: в плане видно, что он переедет в Extras.
+    assert poster["backup"] == "Extras/poster — прежний.jpg"
+    kept = next(r for r in _tab(c)["rows"] if r["status"] == "прежняя — в Extras")
+    assert kept["now"].replace("\\", "/").endswith("/poster.jpg")
+    assert kept["next"].replace("\\", "/") == "Archer (2009)/Extras/poster — прежний.jpg"
     # Передумали — остаётся прежняя.
     c.post("/api/library/art/keep", json={"kind": metadata.ART_POSTER})
     poster = _poster(c)
@@ -310,7 +317,37 @@ def test_manual_pick_replaces_existing_art(env, monkeypatch):
     assert st.jobs.last.status == "done", st.jobs.last.error
     assert (raw.parent / "Archer (2009)" / "poster.jpg").read_bytes() == b"img"
     poster = _poster(c)
-    assert poster["fate"] == "keep" and not poster["picked"]
+    assert poster["fate"] == "keep" and not poster["picked"] and poster["backup"] is None
+
+
+def test_apply_moves_replaced_picture_to_extras(env, monkeypatch):
+    # То же, но со скачиванием по-настоящему (подменена только сеть): прежний постер
+    # после «Применить» лежит в Extras, и следующий план его мусором не считает.
+    st, c, raw, _ = env
+    import core
+    monkeypatch.setattr(core, "scan_folder", lambda folder, recursive, **kw: [])
+    monkeypatch.setattr(artwork, "download", REAL_DOWNLOAD)
+    monkeypatch.setattr(artwork.net, "download_file",
+                        lambda url, dest, **kw: dest.write_bytes(b"new:" + url.encode()) or 1)
+    (raw / "poster.jpg").write_bytes(b"old")
+    c.post("/api/path", json={"path": str(raw)})
+    c.post("/api/library/find", json={})
+    st.jobs.wait()
+    junk = next(r for r in _tab(c)["rows"] if r["junk"])
+    c.post("/api/library/junk", json={"index": junk["i"]})      # мусор раздачи не трогаем
+    opts = c.post("/api/library/art/options", json={"kind": metadata.ART_POSTER}).get_json()
+    en = next(i for i in opts["items"] if i["lang"] == "en")
+    c.post("/api/library/art/choose", json={"kind": metadata.ART_POSTER, "index": en["i"]})
+    c.post("/api/library/apply", json={"answers": {"apply": True}})
+    assert st.jobs.wait()
+    assert st.jobs.last.status == "done", st.jobs.last.error
+    root = raw.parent / "Archer (2009)"
+    assert (root / "poster.jpg").read_bytes() == b"new:https://x/p-en.jpg"
+    assert (root / "Extras" / "poster — прежний.jpg").read_bytes() == b"old"
+    assert "прежних картинок в Extras 1" in st.jobs.last.summary
+    rows = _tab(c)["rows"]
+    assert not any(r["junk"] and "прежний" in r["now"] for r in rows)
+    assert "В плане изменений: 0" in _tab(c)["plan_status"]
 
 
 def test_local_art_route_serves_only_known_kinds(env):

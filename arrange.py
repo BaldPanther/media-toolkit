@@ -126,6 +126,7 @@ class Outcome:
     nfo: int = 0
     art_done: int = 0
     art_skipped: int = 0
+    art_kept: list = field(default_factory=list)     # прежние картинки, убранные в Extras
     errors: list[str] = field(default_factory=list)  # для журнала: картинки, папки
     via_qbit: int = 0                                # переименовано через qBittorrent
 
@@ -135,13 +136,15 @@ class Outcome:
 
 
 def apply(plan, info, chosen: dict, policy: str, delete_junk: bool = False,
-          torrents=None, stop=None, progress=None, status=None, force_art=()) -> Outcome:
+          torrents=None, stop=None, progress=None, status=None, force_art=(),
+          art_backup=None) -> Outcome:
     """Файлы по местам, затем .nfo серий, картинки и .nfo тайтла.
 
     `.nfo` тайтла пишется после картинок: в него идут URL именно тех, что легли
     на диск. `torrents` — раздачи qBittorrent в папке тайтла (`qbit.TorrentFiles`).
     `progress(i, total, item)` — ход по файлам, `status(text)` — смена этапа.
-    `force_art` — картинки, выбранные вручную: заменяют лежащие при любой политике.
+    `force_art` — картинки, выбранные вручную: заменяют лежащие при любой политике,
+    а прежние переезжают в `art_backup` (папка Extras тайтла).
     """
     stop = stop or (lambda: False)
     status = status or (lambda text: None)
@@ -171,8 +174,17 @@ def apply(plan, info, chosen: dict, policy: str, delete_junk: bool = False,
         status("запись .nfo…")
         out.nfo = write_episode_nfo(plan, info, policy)
     if not stop():
-        tasks = artwork.plan_art(plan.root, chosen, policy, force=force_art)
+        tasks = artwork.plan_art(plan.root, chosen, policy, force=force_art,
+                                 backup_dir=art_backup)
+        for d in sorted({t.backup.parent for t in tasks if t.backup is not None}):
+            # Extras под прежние картинки — с правами родителя, как и прочие папки:
+            # qBittorrent складывает туда же мусор своих раздач.
+            try:
+                qbit.make_dirs(d)
+            except OSError as e:
+                out.errors.append(f"{d}: {e}")
         art_results = artwork.download(tasks, stop=stop, progress=progress)
+        out.art_kept = [r.kept for r in art_results if r.kept is not None]
         out.art_done = sum(1 for r in art_results if r.ok and not r.skipped)
         out.art_skipped = sum(1 for r in art_results if r.skipped)
         out.errors += [f"{r.task.dest.name}: {r.error}" for r in art_results if not r.ok]

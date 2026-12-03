@@ -536,3 +536,52 @@ def test_plan_art_force_replaces_existing_whatever_the_policy(tmp_path):
                                                  force={("poster", None)})}
     assert tasks["poster"].action == artwork.DO_REPLACE
     assert tasks["fanart"].action == artwork.DO_SKIP
+
+
+def test_manual_replace_keeps_previous_picture_in_extras(tmp_path, monkeypatch):
+    # Выбрали другой постер руками: прежний не пропадает, а переезжает в Extras.
+    new = {"body": b"new"}
+    monkeypatch.setattr(artwork.net, "download_file",
+                        lambda url, dest, **kw: dest.write_bytes(new["body"]) or 3)
+    (tmp_path / "poster.jpg").write_bytes(b"old")
+    chosen = {("poster", None): cand("poster", "ru")}
+    plan = lambda: artwork.plan_art(tmp_path, chosen, POLICY_MISSING,
+                                    force={("poster", None)}, backup_dir=tmp_path / "Extras")
+    task = plan()[0]
+    assert task.backup == tmp_path / "Extras" / "poster — прежний.jpg"
+    result = artwork.download([task])[0]
+    assert result.ok and result.kept == task.backup
+    assert (tmp_path / "poster.jpg").read_bytes() == b"new"
+    assert task.backup.read_bytes() == b"old"
+    assert not list((tmp_path / "Extras").glob("*.tmp"))
+    # Заменили ещё раз — в Extras одна прежняя копия: последняя.
+    new["body"] = b"newer"
+    artwork.download(plan())
+    assert task.backup.read_bytes() == b"new"
+    assert sorted(p.name for p in (tmp_path / "Extras").iterdir()) == ["poster — прежний.jpg"]
+    # Выбрали ту же самую картинку — копия не нужна, прежняя «прежняя» цела.
+    result = artwork.download(plan())[0]
+    assert result.ok and result.kept is None
+    assert task.backup.read_bytes() == b"new"
+
+
+def test_manual_replace_failure_leaves_everything_as_it_was(tmp_path, monkeypatch):
+    def boom(url, dest, **kw):
+        raise artwork.net.NetError("сеть упала")
+
+    monkeypatch.setattr(artwork.net, "download_file", boom)
+    (tmp_path / "poster.jpg").write_bytes(b"old")
+    tasks = artwork.plan_art(tmp_path, {("poster", None): cand("poster", "ru")}, POLICY_MISSING,
+                             force={("poster", None)}, backup_dir=tmp_path / "Extras")
+    result = artwork.download(tasks)[0]
+    assert not result.ok and "сеть упала" in result.error
+    assert (tmp_path / "poster.jpg").read_bytes() == b"old"
+    assert not (tmp_path / "Extras").exists()        # пустую папку за собой не оставляем
+
+
+def test_overwrite_policy_keeps_no_copies(tmp_path):
+    # «Перезаписывать всё» — именно перезаписать: копий в Extras не оставляет.
+    (tmp_path / "poster.jpg").write_bytes(b"old")
+    tasks = artwork.plan_art(tmp_path, {("poster", None): cand("poster", "ru")}, POLICY_OVERWRITE,
+                             backup_dir=tmp_path / "Extras")
+    assert tasks[0].action == artwork.DO_REPLACE and tasks[0].backup is None

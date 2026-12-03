@@ -304,10 +304,13 @@ class LibraryTab:
         else:
             fate = "keep"
         available = bool(self.info is not None and metadata.art_of(self.info.art, kind, season))
+        # Куда уедет лежащая картинка, если её заменяют выбранной вручную.
+        backup = (f"{self.settings.extras_folder}/{artwork.previous_name(local.name)}"
+                  if fate == "replace" and key in self.picked else None)
         return {"kind": kind, "label": label, "season": season,
                 "candidate": _candidate(candidate), "available": available,
                 "local": _local_url(kind, season, local), "picked": key in self.picked,
-                "fate": fate}
+                "fate": fate, "backup": backup}
 
     # ------------------------------------------------------- qBittorrent --
     def find_torrents(self, folder: Path, quiet: bool = False) -> None:
@@ -422,9 +425,15 @@ class LibraryTab:
             if episodes:
                 rows.append(self._episodes_row(episodes, policy))
         for task in artwork.plan_art(self.plan.root, self.chosen, policy,
-                                     exists=self._will_exist, force=self.picked):
-            # Выбранная вручную заменит лежащую при любой политике.
+                                     exists=self._will_exist, force=self.picked,
+                                     backup_dir=self.plan.root / self.settings.extras_folder):
+            # Выбранная вручную заменит лежащую при любой политике, а прежняя
+            # переедет в Extras — отдельной строкой, чтобы это было видно заранее.
             forced = task.action == artwork.DO_REPLACE
+            if task.backup is not None:
+                current = self.local_art_file(task.kind, task.season) or task.dest
+                rows.append((_rel(current, base), _rel(task.backup, base),
+                             "прежняя — в Extras", "change"))
             rows.append(self._write_row(task.dest, base,
                                         metaconf.POLICY_OVERWRITE if forced else policy,
                                         exists=task.action != artwork.DO_DOWNLOAD))
@@ -867,7 +876,8 @@ def apply():
         torrents = t.torrents
         out = arrange.apply(plan, t.info, t.chosen, policy, delete_junk=delete,
                             torrents=torrents, stop=stop, progress=progress,
-                            status=lambda text: job.progress(0, 0, text), force_art=picked)
+                            status=lambda text: job.progress(0, 0, text), force_art=picked,
+                            art_backup=plan.root / t.settings.extras_folder)
         if not stop():
             # Выбранные вручную картинки записаны — дальше это просто «лежит в папке».
             t.picked.difference_update(picked)
@@ -895,6 +905,10 @@ def apply():
             parts.append(f"ошибок {len(failed)}")
         parts.append(f".nfo {written}")
         parts.append(f"картинок {art_done}")
+        for kept in out.art_kept:
+            st.log.add(f"Прежняя картинка сохранена: {kept}")
+        if out.art_kept:
+            parts.append(f"прежних картинок в {t.settings.extras_folder} {len(out.art_kept)}")
         if art_skipped:
             parts.append(f"пропущено картинок {art_skipped}")
         if stop():

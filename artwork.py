@@ -10,6 +10,9 @@ Kodi не подхватит: `poster.jpg`, `fanart.jpg`, `clearlogo.png`,
 """
 from __future__ import annotations
 
+import filecmp
+import os
+import shutil
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -37,6 +40,13 @@ DO_SKIP = "skip"
 DO_ASK = "ask"
 
 
+def previous_name(name: str) -> str:
+    """Имя, под которым заменённая вручную картинка остаётся в Extras:
+    `poster.jpg` → `poster — прежний.jpg`."""
+    p = Path(name)
+    return f"{p.stem} — прежний{p.suffix}"
+
+
 def target_name(kind: str, season: int | None = None) -> str:
     """Имя файла картинки в папке тайтла."""
     if kind == metadata.ART_SEASON:
@@ -53,6 +63,8 @@ class ArtTask:
     dest: Path
     action: str
     season: int | None = None
+    # Куда убрать лежащую картинку перед заменой (выбранной вручную) — или None.
+    backup: Path | None = None
 
     @property
     def exists(self) -> bool:
@@ -65,10 +77,11 @@ class ArtResult:
     ok: bool
     error: str = ""
     skipped: bool = False
+    kept: Path | None = None      # где осталась прежняя картинка
 
 
 def plan_art(root, chosen: dict, policy: str = POLICY_MISSING,
-             exists=None, force=()) -> list[ArtTask]:
+             exists=None, force=(), backup_dir=None) -> list[ArtTask]:
     """Выбранные кандидаты → список задач на скачивание.
 
     `chosen` — {(вид, сезон): ArtCandidate}; сезон у постера тайтла None.
@@ -76,7 +89,10 @@ def plan_art(root, chosen: dict, policy: str = POLICY_MISSING,
     спросить (тогда решение проставит UI, заменив DO_ASK).
 
     `force` — ключи (вид, сезон), которые человек выбрал сам: такая картинка
-    заменяет лежащую при любой политике — иначе выбор молча пропал бы.
+    заменяет лежащую при любой политике — иначе выбор молча пропал бы. Прежняя
+    при этом не пропадает: с `backup_dir` (папка Extras тайтла) она переезжает
+    туда под именем `previous_name`. Замена по политике «перезаписывать всё»
+    копий не оставляет — там просят именно перезаписать.
 
     `exists` подменяет проверку «файл уже на месте». Нужно предпросмотру: там
     картинки ещё лежат в папке под старым именем и переедут только при
@@ -101,9 +117,41 @@ def plan_art(root, chosen: dict, policy: str = POLICY_MISSING,
             action = DO_ASK
         else:
             action = DO_SKIP
+        backup = None
+        if action == DO_REPLACE and (kind, season) in force and backup_dir is not None:
+            backup = Path(backup_dir) / previous_name(dest.name)
         tasks.append(ArtTask(kind=kind, candidate=candidate, dest=dest,
-                             action=action, season=season))
+                             action=action, season=season, backup=backup))
     return tasks
+
+
+def _replace_keeping_old(task: ArtTask) -> Path | None:
+    """Скачать картинку поверх лежащей, а лежащую оставить в `task.backup`.
+
+    Сначала копия прежней — рядом с её будущим местом, под временным именем:
+    не скачалось — в папке тайтла всё как было. Скачалась та же самая картинка —
+    копия не нужна, и прежняя «прежняя» остаётся нетронутой. → где лежит прежняя.
+    """
+    backup = task.backup
+    made_dir = not backup.parent.exists()
+    backup.parent.mkdir(parents=True, exist_ok=True)
+    tmp = backup.with_name(backup.name + ".tmp")
+    shutil.copy2(task.dest, tmp)
+    kept = None
+    try:
+        net.download_file(task.candidate.url, task.dest)
+        if not filecmp.cmp(tmp, task.dest, shallow=False):
+            os.replace(tmp, backup)
+            kept = backup
+    finally:
+        if kept is None:
+            tmp.unlink(missing_ok=True)
+            if made_dir:
+                try:
+                    backup.parent.rmdir()       # создали зря — не оставляем пустую папку
+                except OSError:
+                    pass
+    return kept
 
 
 def download(tasks, stop=None, progress=None) -> list[ArtResult]:
@@ -124,10 +172,16 @@ def download(tasks, stop=None, progress=None) -> list[ArtResult]:
             results.append(ArtResult(task, True, skipped=True))
             continue
         try:
-            net.download_file(task.candidate.url, task.dest)
-            results.append(ArtResult(task, True))
+            if task.backup is not None and task.dest.is_file():
+                results.append(ArtResult(task, True, kept=_replace_keeping_old(task)))
+            else:
+                net.download_file(task.candidate.url, task.dest)
+                results.append(ArtResult(task, True))
         except net.NetError as e:
             results.append(ArtResult(task, False, str(e)))
+        except OSError as e:
+            # Не удалось отложить прежнюю картинку — без копии её не заменяем.
+            results.append(ArtResult(task, False, f"прежняя картинка не сохранена, замена отменена: {e}"))
     return results
 
 
