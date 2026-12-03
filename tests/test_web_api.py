@@ -172,6 +172,39 @@ def test_fs_lists_dirs_and_videos(client, tmp_path):
     assert missing.get_json()["error"]["title"] == "Нет такой папки"
 
 
+def test_fs_around_opens_the_list_the_title_lies_in(client, tmp_path, monkeypatch):
+    """«Выбрать папку…» открывается на списке тайтлов, текущий — в `focus`."""
+    media = tmp_path / "media"
+    season = media / "tv" / "Show (2020)" / "Season 01"
+    season.mkdir(parents=True)
+    (media / "movies").mkdir()
+    (media / "movies" / "Film (2021).mkv").write_bytes(b"")
+    monkeypatch.setenv("MEDIA_ROOT", str(media))
+
+    def around(path):
+        data = client.get("/api/fs", query_string={"path": str(path), "around": "1"}).get_json()
+        return data["path"], data["focus"]
+
+    show = season.parent
+    assert around(show) == (str(media / "tv"), str(show))
+    assert around(season) == (str(media / "tv"), str(show))      # папка сезона — тайтл выше
+    assert around(media / "tv") == (str(media), str(media / "tv"))
+    assert around(media) == (str(media), "")                     # выше медиатеки не подняться
+    # Фильм одним файлом: открывается папка, где он лежит.
+    assert around(media / "movies" / "Film (2021).mkv") == (str(media / "movies"), "")
+    # Без `around` — сама папка, как раньше.
+    plain = client.get("/api/fs", query_string={"path": str(show)}).get_json()
+    assert plain["path"] == str(show) and plain["focus"] == ""
+
+
+def test_fs_around_stops_at_library_root(client, cfg, tmp_path):
+    root = tmp_path / "lib" / "tv"
+    (root / "Show (2020)").mkdir(parents=True)
+    metaconf.save_settings(metaconf.Settings(tv_roots=[str(root) + os.sep]))
+    data = client.get("/api/fs", query_string={"path": str(root), "around": "1"}).get_json()
+    assert (data["path"], data["focus"]) == (str(root), "")
+
+
 def test_fs_roots_in_container_are_only_media(client, tmp_path, monkeypatch):
     media = tmp_path / "media"
     (media / "tv").mkdir(parents=True)

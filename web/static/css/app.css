@@ -456,21 +456,34 @@ select.input option { background: var(--surface-2); color: var(--text); }
                     border-radius: var(--radius); cursor: pointer; font: 13px var(--font); }
 .fs-places button:hover { background: var(--surface-2); color: var(--text); }
 .fs-places button span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.fs-list { border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface-2);
-           overflow: auto; height: 380px; }
+.fs-main { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+/* Поиск по названию в открытой папке: лупа внутри поля, справа — «3 из 240». */
+.fs-filter { position: relative; display: flex; align-items: center; gap: 10px; }
+.fs-filter > .icon { position: absolute; left: 10px; color: var(--text-3); pointer-events: none; }
+.fs-filter .input { flex: 1 1 auto; padding-left: 32px; }
+.fs-list { position: relative; border: 1px solid var(--border); border-radius: var(--radius);
+           background: var(--surface-2); overflow: auto; height: 380px; }
 .fs-item { display: flex; align-items: center; gap: 10px; height: 34px; padding: 0 12px; cursor: pointer;
            border-bottom: 1px solid rgba(255,255,255,.03); user-select: none; }
 .fs-item:hover { background: var(--surface-3); }
 .fs-item.on { background: var(--accent-soft); }
+/* Папка, с которой пришли (текущий тайтл): подложка выбранного и черта слева. */
+.fs-item.mark, .fs-item.mark:hover { background: var(--selected-bg); box-shadow: inset 3px 0 0 var(--accent);
+                                     color: var(--selected-text); }
 .fs-item .grow { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .fs-item .icon { color: var(--text-3); }
+.fs-here { white-space: nowrap; }
 .fs-item.dir .icon { color: var(--accent-text); }
 .crumbs { display: flex; flex-wrap: wrap; gap: 2px; align-items: center; font-size: 13px; }
 .crumbs button { border: 0; background: transparent; color: var(--text-2); padding: 2px 6px;
                  border-radius: 6px; cursor: pointer; font: 13px var(--font); }
 .crumbs button:hover { background: var(--surface-3); color: var(--text); }
 .crumbs .sep { color: var(--text-3); }
-@media (max-width: 720px) { .fs { grid-template-columns: 1fr; } .fs-places { flex-direction: row; overflow-x: auto; } }
+@media (max-width: 720px) {
+  .fs { grid-template-columns: 1fr; }
+  .fs-places { flex-direction: row; overflow-x: auto; }
+  .fs-here { display: none; }                /* на телефоне хватает подсветки */
+}
 
 /* Список языков картинок: порядок = приоритет. */
 .chips { display: flex; flex-wrap: wrap; gap: 6px; }
@@ -533,7 +546,8 @@ select.input option { background: var(--surface-2); color: var(--text); }
 
 /* ---------------------------------------------- вкладка «Медиатека» ----- */
 .identify { display: flex; gap: var(--gap); align-items: flex-end; flex-wrap: wrap; }
-.identify .field.grow { flex: 1 1 280px; }
+/* «Название» не растягивается на всю карточку: «Год» и «Найти» — сразу за ним. */
+.identify .field.grow { flex: 1 1 280px; max-width: 560px; }
 .identify .input { width: 100%; }
 .identify .input-num { width: 84px; }
 .hit { display: flex; gap: 14px; align-items: center; margin-top: 14px; padding-top: 14px;
@@ -582,6 +596,8 @@ select.input option { background: var(--surface-2); color: var(--text); }
               border: 2px solid transparent; background: transparent; cursor: pointer; color: inherit; font: inherit; text-align: center; }
 .art-option:hover { background: var(--surface-2); }
 .art-option.on { border-color: var(--accent); background: var(--accent-soft); }
+/* Картинка, которая сейчас лежит в папке, — первая в сетке, отделена пунктиром. */
+.art-option.art-current:not(.on) { border: 2px dashed var(--border-strong); }
 .art-option .art-box { width: 100%; height: auto; }
 .art-option .art-box.art-poster { aspect-ratio: 2 / 3; }
 .art-option .art-box.art-fanart { aspect-ratio: 16 / 9; }
@@ -603,6 +619,18 @@ select.input option { background: var(--surface-2); color: var(--text); }
 .clamp2 { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; margin-top: 2px; }
 /* Подписи фильтров («Сезоны:», «Качество:»…) — в одну колонку. */
 .filters > .row > .small.muted:first-child { width: 84px; font-size: 13.5px; }
+/* Поле поиска — не шире, чем нужно названию: «Найти» остаётся рядом с ним. */
+.search-q { max-width: 640px; }
+/* «Слежение», условия: подпись слева, список сразу за ней. Список не уже самого длинного
+   варианта («любая русская (дубляж — первым)») — текст не обрезается, а колонки стоят
+   ровно во всех строках таблицы. */
+.watch-form { display: grid; grid-template-columns: 64px max-content; justify-content: start;
+              gap: 6px 10px; align-items: center; }
+.watch-form select { min-width: 280px; }
+/* Узкое окно: списки уже (длинный вариант обрежется), иначе не остаётся места «Что сейчас». */
+@media (max-width: 1100px) { .watch-form select { min-width: 0; width: 190px; } }
+.watch-more { display: contents; }      /* условия (нет у «своей раздачи») — в той же сетке */
+.watch-form label { font-size: 13px; color: var(--text-2); }
 
 /* ---------------------------------------------------- вкладка «EDL» ----- */
 .edl-actions { gap: 8px; }

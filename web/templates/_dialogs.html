@@ -11,7 +11,7 @@
     <div class="modal-body stack">
       <div class="row nowrap">
         <button type="button" class="btn btn-icon" title="На уровень выше" :disabled="!$store.browser.parent"
-                @click="$store.browser.go($store.browser.parent)">
+                @click="$store.browser.up()">
           <svg class="icon"><use href="#i-parent"/></svg>
         </button>
         <input class="input grow mono" type="text" x-model="$store.browser.typed" spellcheck="false"
@@ -37,19 +37,40 @@
           </template>
           <div class="list-empty" x-show="!$store.browser.roots.length">Нет доступных мест.</div>
         </div>
-        <div class="fs-list">
-          <template x-for="e in $store.browser.entries" :key="e.path">
-            <div class="fs-item" :class="{ dir: e.dir, on: $store.browser.selected === e.path }"
-                 @click="$store.browser.click(e)" @dblclick="$store.browser.pick(e)">
-              <svg class="icon"><use :href="e.dir ? '#i-folder' : '#i-film'"/></svg>
-              <span class="grow" x-text="e.name"></span>
-              <svg class="icon" x-show="e.dir" style="opacity:.5"><use href="#i-right"/></svg>
-            </div>
-          </template>
-          <div class="empty" x-show="$store.browser.path && !$store.browser.entries.length && !$store.browser.loading">
-            <span x-text="$store.browser.files ? 'Здесь нет ни папок, ни видеофайлов.' : 'Вложенных папок нет.'"></span>
+        <div class="fs-main">
+          <!-- Поиск по названию в открытой папке: в списке тайтлов их сотни. Курсор
+               встаёт сюда сам — можно сразу печатать; Enter открывает первое найденное. -->
+          <div class="fs-filter">
+            <svg class="icon"><use href="#i-search"/></svg>
+            <input class="input" type="text" x-model="$store.browser.filter" spellcheck="false"
+                   :disabled="!$store.browser.path"
+                   placeholder="Найти по названию в этой папке" aria-label="Найти по названию в этой папке"
+                   x-effect="$store.browser.focusFilter($el)"
+                   @keydown.enter.prevent.stop="$store.browser.enterFirst()"
+                   @keydown.escape="$store.browser.clearFilter($event)">
+            <span class="small faint nowrap" x-show="$store.browser.filter.trim()"
+                  x-text="$store.browser.shown.length + ' из ' + $store.browser.entries.length"></span>
           </div>
-          <div class="empty" x-show="!$store.browser.path && !$store.browser.loading">Выберите место слева или вставьте путь.</div>
+          <!-- Папка, с которой пришли (текущий тайтл), подсвечена и прокручена на середину. -->
+          <div class="fs-list" x-effect="$store.browser.showMark($el)">
+            <template x-for="e in $store.browser.shown" :key="e.path">
+              <div class="fs-item" :class="{ dir: e.dir, on: $store.browser.selected === e.path, mark: $store.browser.mark === e.path }"
+                   @click="$store.browser.click(e)" @dblclick="$store.browser.pick(e)">
+                <svg class="icon"><use :href="e.dir ? '#i-folder' : '#i-film'"/></svg>
+                <span class="grow" x-text="e.name"></span>
+                <span class="small faint fs-here" x-show="$store.browser.current === e.path">сейчас открыта</span>
+                <svg class="icon" x-show="e.dir" style="opacity:.5"><use href="#i-right"/></svg>
+              </div>
+            </template>
+            <div class="empty" x-show="$store.browser.path && !$store.browser.entries.length && !$store.browser.loading">
+              <span x-text="$store.browser.files ? 'Здесь нет ни папок, ни видеофайлов.' : 'Вложенных папок нет.'"></span>
+            </div>
+            <div class="empty" x-show="$store.browser.entries.length > 0 && !$store.browser.shown.length">
+              С таким названием здесь ничего нет.
+              <button type="button" class="link" @click="$store.browser.filter = ''">Показать все</button>
+            </div>
+            <div class="empty" x-show="!$store.browser.path && !$store.browser.loading">Выберите место слева или вставьте путь.</div>
+          </div>
         </div>
       </div>
     </div>

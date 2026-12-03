@@ -13,7 +13,8 @@
       </button>
       <!-- «Записать .edl» — в нижней панели; «Удалить .edl» — отдельно и красным. -->
       <div class="spacer"></div>
-      <div class="row nowrap">
+      <!-- Одна серия (фильм) — выбирать не из чего. -->
+      <div class="row nowrap" x-show="rows.length > 1">
         <span class="small muted">Применять к:</span>
         <div class="seg">
           <button type="button" :class="{ on: scope === 'all' }" @click="scope = 'all'">ко всем сериям</button>
@@ -89,7 +90,8 @@
 
     <!-- Задать вручную -->
     <div class="stack" x-show="sub === 'manual'">
-      <p class="hint">Время: MM:SS, H:MM:SS или секунды. Действует на серии по «Применять к» вверху.</p>
+      <p class="hint">Время: MM:SS, H:MM:SS или секунды.<span x-show="rows.length > 1"> Действует на серии по
+        «Применять к» вверху.</span></p>
       <div class="manual-cards">
         <div class="subcard">
           <h3>Интро</h3>
@@ -191,7 +193,7 @@
       <div class="subcard">
         <h3>Онлайн-тайминги (AniSkip / TheIntroDB)</h3>
         <p class="hint">Готовые интро и титры из открытых баз — рядом с найденными локально, в отдельных колонках.
-          В активные переносятся кнопкой, по «Применять к».</p>
+          В активные переносятся кнопкой<span x-show="rows.length > 1">, по «Применять к»</span>.</p>
         <div class="row">
           <button type="button" class="btn btn-sm" @click="openOnline()" :disabled="busy || !t.have_eps">Загрузить онлайн…</button>
           <button type="button" class="btn btn-sm" @click="manualOp('take_online')" :disabled="busy || !t.have_online">Взять онлайн</button>

@@ -385,27 +385,48 @@ def _parent(path: Path) -> str:
     return "" if parent == path else str(parent)
 
 
+def _title_list(path: Path, roots: list[dict], fence: Path | None) -> tuple[Path, str]:
+    """Где лежит тайтл: папка со списком тайтлов и он сам в ней.
+
+    «Выбрать папку…» открывается здесь, а не внутри текущей папки: обычно выбирают
+    соседний тайтл, а не подпапку этого. У папки сезона тайтл — её родитель. Корень
+    библиотеки (и граница медиатеки в контейнере) — сам себе список.
+    """
+    title = path.parent if library.season_of_dir(path.name) is not None else path
+    tops = {library.norm(Path(r["path"])) for r in roots}
+    if fence is not None:
+        tops.add(library.norm(fence))
+    parent = title.parent
+    if library.norm(title) in tops or parent == title:
+        return title, ""
+    return parent, str(title)
+
+
 @bp.get("/api/fs")
 def browse():
     """Содержимое папки для окна выбора: подпапки и (по просьбе) видеофайлы.
 
     Системного диалога у браузера нет — он не видит диски сервера, — поэтому
-    папку выбирают в своём окне, которое ходит сюда.
+    папку выбирают в своём окне, которое ходит сюда. `around=1` — открыть не саму
+    папку, а список, в котором она лежит (`_title_list`); в `focus` — она сама.
     """
     st = state()
     raw = request.args.get("path", "").strip()
     want_files = request.args.get("files") == "1"
     roots = _browse_roots(st)
     if not raw:
-        return jsonify({"path": "", "parent": "", "entries": [], "roots": roots})
+        return jsonify({"path": "", "parent": "", "entries": [], "roots": roots, "focus": ""})
     path = Path(raw).expanduser()
-    if path.is_file():
-        path = path.parent
-    if not path.is_dir():
-        raise UserError("Нет такой папки", str(path))
     # В контейнере за пределами медиатеки смотреть нечего: там системные папки.
     media = os.environ.get("MEDIA_ROOT", "").strip()
     fence = Path(media).resolve() if media else None
+    focus = ""
+    if path.is_file():
+        path = path.parent
+    elif request.args.get("around") == "1" and path.is_dir():
+        path, focus = _title_list(path, roots, fence)
+    if not path.is_dir():
+        raise UserError("Нет такой папки", str(path))
     if fence is not None and not path.resolve().is_relative_to(fence):
         raise UserError("Вне медиатеки", f"Выбирать можно только внутри {fence}.")
     entries = []
@@ -428,7 +449,7 @@ def browse():
     entries.sort(key=lambda e: (not e["dir"], e["name"].casefold()))
     parent = "" if fence is not None and path.resolve() == fence else _parent(path)
     return jsonify({"path": str(path), "parent": parent, "entries": entries,
-                    "roots": roots})
+                    "roots": roots, "focus": focus})
 
 
 def remember_path(path: str) -> None:
@@ -508,7 +529,8 @@ def start_scan(st, folder: str, recursive: bool, rescan: bool = False, title="С
         st.scanned_path = folder
         st.apply_scan(files, rescan)
 
-    return st.jobs.start(title, work, on_done=done)
+    # Скан читают «Дорожки» и «EDL» — на них и виден его итог.
+    return st.jobs.start(title, work, on_done=done, tabs=("tracks", "edl"))
 
 
 @bp.post("/api/scan")

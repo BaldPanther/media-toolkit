@@ -46,7 +46,11 @@ document.addEventListener("alpine:init", () => {
     },
 
     init() {
-      this.$watch("t.rows", (rows) => this.pruneSelection(rows));
+      this.$watch("t.rows", (rows) => {
+        this.pruneSelection(rows);
+        // Одна серия — «Применять к» спрятан: «к выделенным» не должно остаться включённым.
+        if ((rows || []).length < 2) this.scope = "all";
+      });
     },
 
     // ----------------------------------------------------- настройки --

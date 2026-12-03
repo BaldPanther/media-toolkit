@@ -81,7 +81,8 @@
                x-model="pathInput" @focus="pathFocused = true" @blur="commitPath()"
                @keydown.enter.prevent="$event.target.blur()" :disabled="$store.app.busy"
                spellcheck="false" aria-label="Папка" title="Путь к папке — можно вставить свой">
-        <div class="ctx-sum" x-show="$store.app.workspace.path">
+        <!-- Итог сканирования — там, где папку сканируют: «Медиатеке» он не нужен. -->
+        <div class="ctx-sum" x-show="$store.app.workspace.path && tab !== 'library'">
           <span :class="{ 'warn-text': $store.app.workspace.summary_warn }"
                 x-text="$store.app.workspace.summary"></span>
           <label class="check" :class="{ disabled: $store.app.busy }">
@@ -133,8 +134,8 @@
     <div x-show="tab === 'torrents'">{% include "_tab_torrents.html" %}</div>
   </main>
 
-  <!-- Нижняя панель: что делать дальше (или ход операции), чем кончилась последняя,
-       справа — главная кнопка вкладки. Подсказку и кнопку сюда кладёт сама вкладка
+  <!-- Нижняя панель: что делать дальше (или ход операции), чем кончилась последняя
+       операция этой вкладки, справа — главная кнопка вкладки. Подсказку и кнопку сюда кладёт сама вкладка
        (x-teleport в #dock-hint и #dock-action). -->
   <footer class="dock">
     <div class="dock-bar">
@@ -150,7 +151,7 @@
           <span x-show="baseHint" x-html="baseHint"></span>
           <span x-show="!baseHint" id="dock-hint"></span>
         </div>
-        <div class="dock-line" x-show="!$store.app.busy">
+        <div class="dock-line" x-show="!$store.app.busy && lastHere">
           <svg class="icon" x-show="lastStatus === 'failed'" style="color: var(--danger)"><use href="#i-alert"/></svg>
           <svg class="icon" x-show="lastStatus === 'done' && lastWarn" style="color: var(--warn)"><use href="#i-alert"/></svg>
           <svg class="icon" x-show="lastStatus === 'done' && !lastWarn" style="color: var(--ok)"><use href="#i-check"/></svg>

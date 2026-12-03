@@ -60,6 +60,37 @@ def test_choice_changes_preview(env):
     assert t["n_change"] == 1
 
 
+def test_current_default_names_every_flagged_track(env):
+    """Помечены по умолчанию две дорожки — в «Аудио сейчас» обе: иначе смена выглядит
+    как «LostFilm → LostFilm, будет изменён»."""
+    st, c = env
+    f = _file("S01E01.mkv", "LostFilm")
+    for t in f.audio:
+        t.default = True
+    for t in f.subtitles:
+        t.default = False
+    st.apply_scan([f])
+    c.post("/api/tracks/choice", json={"audio": _tab(c)["audio_options"][0]["id"], "sub": ""})
+    [row] = _tab(c)["rows"]
+    assert (row["acur"], row["anew"], row["status"]) == ("LostFilm + Original", "LostFilm", "будет изменён")
+    assert row["scur"] == "—"
+
+
+def test_strip_option_has_short_name_and_keeps_language(env):
+    from web import tab_tracks
+    assert tab_tracks.short_label("LostFilm [rus]") == "LostFilm [rus]"
+    long = "Профессиональный (многоголосый закадровый) - HDRezka Studio [rus]"
+    assert tab_tracks.short_label(long) == "Профессиональный (много… [rus]"
+    # Ради пары знаков название не режется.
+    assert tab_tracks.short_label("Дубляж - Blu-ray CEE, 5.1 [ukr]") == "Дубляж - Blu-ray CEE, 5.1 [ukr]"
+    st, c = env
+    f = _file("S01E01.mkv")
+    f.audio[0].name = long[:-6]
+    st.apply_scan([f])
+    opt = next(o for o in _tab(c)["strip_options"] if o["name"] == long)
+    assert opt["short"] == "Профессиональный (много… [rus]" and opt["label"].startswith(long)
+
+
 def test_apply_asks_then_runs_and_rescans(env, monkeypatch):
     st, c = env
     files = [_file("S01E01.mkv"), _file("S01E02.mkv", "LostFilm")]

@@ -20,6 +20,8 @@ from web import replies
 from web.replies import Info, UserError
 
 bp = Blueprint("tracks", __name__)
+# Вкладка, на которой страница показывает итог здешних операций (Job.tabs).
+TABS = ("tracks",)
 
 SUB_OFF = "off"                 # «— выключить субтитры —»
 
@@ -30,6 +32,22 @@ def _option_id(key: tuple) -> str:
 
 def fmt_size(n: int) -> str:
     return f"{n / 1024 ** 3:.1f} ГБ" if n >= 1024 ** 3 else f"{n / 1024 ** 2:.0f} МБ"
+
+
+# Название озвучки длиннее — в переключателе «Удалить озвучки» обрезается (полное —
+# во всплывающей подсказке).
+CHIP_NAME = 24
+
+
+def short_label(label: str) -> str:
+    """Подпись озвучки для переключателя: длинное название обрезано, язык в конце
+    («[rus]») остаётся — по нему различают одноимённые дорожки."""
+    name, sep, lang = label.rpartition(" [")
+    if not sep:
+        name, lang = label, ""
+    if len(name) <= CHIP_NAME + 2:          # ради пары знаков не режем
+        return label
+    return name[:CHIP_NAME - 1].rstrip(" -–—.,:;(/|") + "…" + sep + lang
 
 
 def _quoted(names) -> str:
@@ -139,8 +157,11 @@ class TracksTab:
 
     @staticmethod
     def _cur_default(tracks) -> str:
-        d = [t for t in tracks if t.default]
-        return d[0].label() if d else "—"
+        """Что стоит по умолчанию сейчас. Помеченных бывает несколько (плеер берёт
+        первую) — называем все: иначе «Дубляж → Дубляж, будет изменён» не понять.
+        Через « + »: запятые есть в самих названиях («русские, форсированные»)."""
+        d = [t.label() for t in tracks if t.default]
+        return " + ".join(d) if d else "—"
 
     @staticmethod
     def _strip_cell(sp: strip.StripPlan) -> dict:
@@ -225,9 +246,11 @@ class TracksTab:
                 size = ("≈ " if any(t.size_estimated for t in tracks) else "") + fmt_size(known)
             elif known:
                 size = "≥ " + fmt_size(known)
-            # В переключателе — название, «5/10» (только если озвучка не во всех
-            # файлах) и размер; полная подпись — во всплывающей подсказке.
+            # В переключателе — название (длинное — обрезанное, `short`), «5/10» (только
+            # если озвучка не во всех файлах) и размер; полная подпись — во всплывающей
+            # подсказке.
             out.append({"id": _option_id(o.key), "label": self._opt_text(o), "name": o.label,
+                        "short": short_label(o.label),
                         "files": f"{o.count}/{self.total}" if o.count < self.total else "",
                         "size": size, "size_unknown": bool(tracks) and not known,
                         "default": o.key == self.audio_key})
@@ -342,7 +365,7 @@ def apply():
     def done(job, files):
         st.apply_scan(files, rescan=True)
 
-    job = st.jobs.start("Применение дорожек", work, on_done=done)
+    job = st.jobs.start("Применение дорожек", work, on_done=done, tabs=TABS)
     return jsonify({"job": job.to_dict()})
 
 
@@ -530,7 +553,7 @@ def strip_apply():
     def done(job, files):
         st.apply_scan(files, rescan=True)
 
-    job = st.jobs.start("Удаление озвучек", work, on_done=done)
+    job = st.jobs.start("Удаление озвучек", work, on_done=done, tabs=TABS)
     return jsonify({"job": job.to_dict()})
 
 
@@ -598,5 +621,5 @@ def download_subs():
         t.subs_status = msg
         job.summary = msg
 
-    job = st.jobs.start("Скачивание субтитров", work, on_done=done)
+    job = st.jobs.start("Скачивание субтитров", work, on_done=done, tabs=TABS)
     return jsonify({"job": job.to_dict()})

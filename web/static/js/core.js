@@ -353,21 +353,30 @@ document.addEventListener("alpine:init", () => {
     roots: [],
     selected: "",
     typed: "",
+    filter: "",           // поиск по названию в открытой папке
+    mark: "",             // папка, с которой пришли: подсвечена в списке
+    current: "",          // рабочая папка (тайтл), с которой окно открыли: «сейчас открыта»
     loading: false,
     _resolve: null,
 
-    open({ start = "", files = false, title = "" } = {}) {
+    // around — открыть не саму папку `start`, а список, в котором она лежит
+    // (список тайтлов), и подсветить её в нём.
+    open({ start = "", files = false, title = "", around = false } = {}) {
       this.files = files;
       this.title = title || (files ? "Выбор файла" : "Выбор папки");
       this.selected = "";
+      this.filter = "";
+      this.mark = "";
+      this.current = "";
       this.visible = true;
-      this.go(start);
+      this.go(start, around).then(() => { this.current = this.mark; });
       return new Promise((resolve) => { this._resolve = resolve; });
     },
-    async go(path) {
+    async go(path, around = false) {
       this.loading = true;
       try {
         const q = new URLSearchParams({ path: path || "", files: this.files ? "1" : "0" });
+        if (around) q.set("around", "1");
         const res = await fetch(`/api/fs?${q}`);
         const data = await res.json();
         if (data.error) {
@@ -381,10 +390,52 @@ document.addEventListener("alpine:init", () => {
           this.roots = data.roots;
           this.typed = data.path;
           this.selected = "";
+          this.filter = "";
+          this.mark = data.focus || "";
         }
       } finally {
         this.loading = false;
       }
+    },
+    // На уровень выше — папка, из которой вышли, остаётся подсвеченной.
+    async up() {
+      const from = this.path;
+      await this.go(this.parent);
+      if (this.path !== from) this.mark = from;
+    },
+    // Список с учётом поиска: по части названия, без регистра, «ё» = «е».
+    norm(s) { return String(s ?? "").toLowerCase().replace(/ё/g, "е").trim(); },
+    get shown() {
+      const q = this.norm(this.filter);
+      return q ? this.entries.filter((e) => this.norm(e.name).includes(q)) : this.entries;
+    },
+    // Enter в поиске — открыть первое найденное.
+    enterFirst() {
+      const first = this.shown[0];
+      if (this.filter.trim() && first) this.pick(first);
+    },
+    // Esc в поиске сначала очищает его, и только потом закрывает окно.
+    clearFilter(event) {
+      if (!this.filter) return;
+      this.filter = "";
+      event.stopPropagation();
+    },
+    // Папка открылась — курсор в поиск: можно сразу печатать название. Только с мышью
+    // и клавиатурой: на телефоне всплывшая клавиатура закрыла бы список.
+    // (Эта и следующая зовутся из x-effect: всё, что они читают, — их зависимости.)
+    focusFilter(input) {
+      if (this.visible && this.path && !this.loading && matchMedia("(pointer: fine)").matches) {
+        // После отрисовки: поле включается (:disabled) тем же проходом, что и эта функция.
+        Alpine.nextTick(() => requestAnimationFrame(() => input.focus()));
+      }
+    },
+    // Подсвеченную папку — на середину списка.
+    showMark(list) {
+      if (!this.mark || this.filter) return;
+      Alpine.nextTick(() => {
+        const el = list.querySelector(".fs-item.mark");
+        if (el) list.scrollTop = el.offsetTop - (list.clientHeight - el.offsetHeight) / 2;
+      });
     },
     crumbs() {
       if (!this.path) return [];

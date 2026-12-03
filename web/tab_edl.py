@@ -27,6 +27,8 @@ from web.replies import Info, UserError
 from web.state import load_app_settings, update_app_settings
 
 bp = Blueprint("edl", __name__)
+# Вкладка, на которой страница показывает итог здешних операций (Job.tabs).
+TABS = ("edl",)
 
 EDL_TRACK_AUTO = "Оригинал (авто)"
 # Как называть kind из edl.detect_season в строке прогресса.
@@ -745,7 +747,7 @@ def detect():
         for e in scope:
             e.local_intro, e.local_outro, e.local_recap = e.intro, e.outro, e.recap
 
-    job = st.jobs.start("Определение заставок", work, on_done=done)
+    job = st.jobs.start("Определение заставок", work, on_done=done, tabs=TABS)
     return jsonify({"job": job.to_dict()})
 
 
@@ -813,7 +815,7 @@ def write_chapters():
         st.log.add(f"Главы записаны: {ok}.")
         job.summary = f"Готово: главы записаны у {ok} из {len(plan)}"
 
-    job = st.jobs.start("Запись глав", work)
+    job = st.jobs.start("Запись глав", work, tabs=TABS)
     return jsonify({"job": job.to_dict()})
 
 
@@ -847,7 +849,7 @@ def clear_chapters():
         st.log.add(f"Главы убраны: {gone}.")
         job.summary = f"Главы убраны: {gone}"
 
-    job = st.jobs.start("Удаление глав", work)
+    job = st.jobs.start("Удаление глав", work, tabs=TABS)
     return jsonify({"job": job.to_dict()})
 
 
@@ -1044,7 +1046,7 @@ def _run_edl(t: EdlTab, scope, pad, keep, to_end, tools, to_trim, prepared):
         job.summary = text
         t.save_settings()
 
-    return st.jobs.start("Запись .edl", work)
+    return st.jobs.start("Запись .edl", work, tabs=TABS)
 
 
 # -------------------------------------------------- онлайн-тайминги --
@@ -1223,5 +1225,5 @@ def online_load():
         job.summary = msg
         st.log.add(msg + " Сравните колонки и при нужде «Взять онлайн».")
 
-    job = st.jobs.start("Загрузка онлайн-таймингов", work)
+    job = st.jobs.start("Загрузка онлайн-таймингов", work, tabs=TABS)
     return jsonify({"job": job.to_dict()})

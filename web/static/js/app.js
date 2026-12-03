@@ -126,14 +126,26 @@ document.addEventListener("alpine:init", () => {
       if (this.scanNext) return nextHint("просканируйте папку — «Сканировать» в шапке.");
       return "";
     },
-    get lastStatus() {
+    // Где мы: вкладка, а у «Торрентов» — и подраздел (поиск раздач — не про «Слежение»).
+    get place() {
+      return this.tab === "torrents" ? "torrents." + this.$store.nav.torrents : this.tab;
+    },
+    // Последняя операция — только если она шла здесь (last.tabs — где её запустили;
+    // пусто — общая): итог «Найти» с «Медиатеки» на «Слежении» ни о чём не говорит.
+    get lastHere() {
       const last = this.$store.app.status.last;
+      if (!last) return null;
+      const tabs = last.tabs || [];
+      return !tabs.length || tabs.includes(this.tab) || tabs.includes(this.place) ? last : null;
+    },
+    get lastStatus() {
+      const last = this.lastHere;
       return last ? last.status : "";
     },
     // Итог последней операции — сводка сканирования, на которую надо обратить внимание
     // (видео не MKV): зелёная галочка рядом с ней была бы неправдой.
     get lastWarn() {
-      const ws = this.$store.app.workspace, last = this.$store.app.status.last;
+      const ws = this.$store.app.workspace, last = this.lastHere;
       return !!ws.summary_warn && !!last && last.summary === ws.summary;
     },
 
@@ -149,8 +161,11 @@ document.addEventListener("alpine:init", () => {
       await this.$store.app.loadState();
       window.dispatchEvent(new CustomEvent("folder-picked"));
     },
+    // Окно открывается на списке тайтлов, где лежит текущая папка (она там подсвечена),
+    // а не внутри неё: обычно выбирают соседний тайтл, а не подпапку этого.
     async browseFolder() {
-      const p = await this.$store.browser.open({ start: this.pathInput || this.$store.app.workspace.path });
+      const p = await this.$store.browser.open(
+        { start: this.pathInput || this.$store.app.workspace.path, around: true });
       if (p) { this.pathInput = p; await this.commitPath(true); }
     },
     async browseFile() {
@@ -187,16 +202,19 @@ document.addEventListener("alpine:init", () => {
       location.href = "/login";
     },
 
-    // Подпись в нижней панели: что идёт сейчас или чем кончилось.
+    // Подпись в нижней панели: что идёт сейчас или чем кончилась последняя операция
+    // этой вкладки (lastHere).
     dockText() {
       const st = this.$store.app.status;
       if (st.job) {
         const j = st.job;
         return `<b>${esc(j.title)}</b>${j.text ? " · " + esc(j.text) : ""}${j.cancelling ? " · отменяю…" : ""}`;
       }
-      if (st.last && st.last.summary) return esc(st.last.summary);
-      const log = this.$store.app.log;
-      return log.length ? esc(log[log.length - 1].text) : "Готово к работе.";
+      const last = this.lastHere;
+      if (!last) return "";
+      if (last.summary) return esc(last.summary);
+      if (last.status === "failed") return esc(`${last.title}: ${last.error}`);
+      return esc(last.title + (last.status === "cancelled" ? " — отменено" : " — готово"));
     },
     progressWidth() {
       const j = this.$store.app.status.job;

@@ -17,8 +17,9 @@
     <div class="card-head">
       <h2>Найти и скачать</h2><span class="sub">ищет по всем названиям тайтла из TMDb на трекерах</span>
     </div>
+    <!-- Поле не на всю ширину: «Найти» — сразу за ним, а не у правого края. -->
     <div class="row nowrap">
-      <input class="input grow" type="text" x-model="q" @keydown.enter.prevent="find()"
+      <input class="input grow search-q" type="text" x-model="q" @keydown.enter.prevent="find()"
              placeholder="Фильм или сериал — например, Тёмная материя — или magnet-ссылка"
              spellcheck="false" :disabled="busy">
       <div class="seg" x-show="isLink" title="Куда положить: категория qBittorrent и папка медиатеки">
@@ -258,7 +259,7 @@
       «Следить».</div>
     <div class="table-wrap" x-show="(t.watch || []).length">
       <table class="table">
-        <thead><tr><th>Тайтл</th><th>Режим</th><th>Что сейчас</th><th></th></tr></thead>
+        <thead><tr><th>Тайтл</th><th>Условия</th><th>Что сейчас</th><th></th></tr></thead>
         <tbody>
           <template x-for="w in t.watch || []" :key="w.id">
             <tr>
@@ -269,32 +270,39 @@
                 </div>
               </td>
               <td>
-                <div class="stack" style="gap: 6px">
-                  <select class="input" style="width: 190px" @change="watchMode(w.id, $event.target.value)"
+                <!-- Подпись слева, список справа; ширина списков — по самому длинному
+                     варианту, чтобы текст не обрезался. -->
+                <div class="watch-form">
+                  <label :for="'w-mode-' + w.id" title="Чего ждать">Режим</label>
+                  <select class="input" :id="'w-mode-' + w.id" @change="watchMode(w.id, $event.target.value)"
                           title="Чего ждать">
                     <template x-for="m in w.modes" :key="m[0]">
                       <option :value="m[0]" x-text="m[1]" :selected="m[0] === w.mode"></option>
                     </template>
                   </select>
                   <template x-if="!w.pin_title">
-                    <div class="stack" style="gap: 6px">
-                      <select class="input" style="width: 190px" title="Качество"
+                    <div class="watch-more">
+                      <label :for="'w-quality-' + w.id">Качество</label>
+                      <select class="input" :id="'w-quality-' + w.id"
                               @change="watchFilter(w.id, { quality: +$event.target.value })">
                         <template x-for="q in w.qualities" :key="q[0]">
                           <option :value="q[0]" x-text="q[1]" :selected="q[0] === w.quality"></option>
                         </template>
                       </select>
-                      <select class="input" style="width: 190px" title="Озвучка"
+                      <label :for="'w-voice-' + w.id">Озвучка</label>
+                      <select class="input" :id="'w-voice-' + w.id"
                               @change="watchFilter(w.id, { voice: $event.target.value })">
-                        <option value="" :selected="!w.voice">любая озвучка</option>
+                        <option value="" :selected="!w.voice">любая</option>
                         <template x-for="v in w.voices" :key="v">
                           <option :value="v" x-text="voiceLabel(v)" :selected="v === w.voice"></option>
                         </template>
                       </select>
-                      <select class="input" style="width: 190px"
-                              title="Размер: «крупнее моей» — в полтора раза и больше того, что лежит в медиатеке (у сериала — на серию)"
+                      <label :for="'w-size-' + w.id"
+                             title="«Заметно крупнее моей» — в полтора раза и больше того, что лежит в медиатеке (у сериала — на серию)">Размер</label>
+                      <select class="input" :id="'w-size-' + w.id"
+                              title="«Заметно крупнее моей» — в полтора раза и больше того, что лежит в медиатеке (у сериала — на серию)"
                               @change="watchFilter(w.id, { bigger: $event.target.value === '1' })">
-                        <option value="" :selected="!w.bigger">любой размер</option>
+                        <option value="" :selected="!w.bigger">любой</option>
                         <option value="1" :selected="w.bigger">заметно крупнее моей</option>
                       </select>
                     </div>

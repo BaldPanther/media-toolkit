@@ -11,6 +11,7 @@ document.addEventListener("alpine:init", () => {
     hitIndex: 0,
     art: null,            // {title, kind, items} — сетка выбора картинки
     artFilter: "all",
+    artLocalSize: "",     // размер лежащей в папке картинки («2000×3000») — узнаёт браузер
     pendingOpen: false,
     pendingSel: "",
     episode: null,        // {index, name, season, episode}
@@ -108,7 +109,34 @@ document.addEventListener("alpine:init", () => {
       const res = await api.post("/api/library/art/options", { kind });
       if (!res) return;
       this.artFilter = "all";
+      this.artLocalSize = "";
       this.art = res;
+    },
+    // Ячейка «Картинок», для которой открыто окно выбора: в ней — что лежит в папке
+    // (cell.local) и что с этим будет (cell.fate).
+    get artCell() {
+      return this.art ? (this.t.art || []).find((c) => c.kind === this.art.kind) || null : null;
+    },
+    // Рамкой в окне отмечено то, что окажется в папке: лежащая там (остаётся) или
+    // вариант, который её заменит либо скачается.
+    artOn(item) {
+      const cell = this.artCell;
+      return item.chosen && (!cell || !cell.local || this.artWillChange(cell));
+    },
+    artCurrentHint() {
+      const cell = this.artCell;
+      if (!cell) return "";
+      if (cell.picked) return "Оставить эту: выбранная взамен не запишется";
+      if (cell.fate === "replace") {
+        return "Сейчас лежит в папке. Её заменит отмеченный вариант: в плане выбрано «перезаписывать всё»";
+      }
+      return "Эта картинка лежит в папке и останется, пока не выбран другой вариант";
+    },
+    // Клик по лежащей в папке: передумали менять — она остаётся.
+    async keepCurrent() {
+      const cell = this.artCell;
+      this.art = null;
+      if (cell && cell.picked) await this.keepArt(cell.kind);
     },
     artItems() {
       if (!this.art) return [];

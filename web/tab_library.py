@@ -22,6 +22,8 @@ from web import replies
 from web.replies import Info, UserError
 
 bp = Blueprint("library", __name__)
+# Вкладка, на которой страница показывает итог здешних операций (Job.tabs).
+TABS = ("library",)
 
 KIND_CHOICES = {"auto": None, "movie": library.MOVIE, "tv": library.TV}
 
@@ -596,7 +598,7 @@ def _start_fetch(t: LibraryTab, hit: metadata.SearchHit, job=None):
     if job is not None:
         ready(job, fetch(job))
         return None
-    return t.st.jobs.start("Загрузка метаданных", fetch, on_done=ready)
+    return t.st.jobs.start("Загрузка метаданных", fetch, on_done=ready, tabs=TABS)
 
 
 @bp.post("/api/library/find")
@@ -638,7 +640,7 @@ def find():
             job.summary = f"Найдено вариантов: {len(hits)} — выберите нужный"
         return None
 
-    job = t.st.jobs.start("Поиск в TMDb", work)
+    job = t.st.jobs.start("Поиск в TMDb", work, tabs=TABS)
     return jsonify({"job": job.to_dict()})
 
 
@@ -943,7 +945,7 @@ def apply():
             st.scanned_path = st.path
             st.apply_scan(files)
 
-    job = st.jobs.start("Применение плана", work, on_done=done)
+    job = st.jobs.start("Применение плана", work, on_done=done, tabs=TABS)
     return jsonify({"job": job.to_dict()})
 
 
@@ -984,7 +986,7 @@ def pending():
         job.summary = f"Не обработано: {len(items)}"
         t.st.log.add(f"Обход библиотеки: не обработано {len(items)}")
 
-    job = t.st.jobs.start("Что не обработано", work)
+    job = t.st.jobs.start("Что не обработано", work, tabs=TABS)
     return jsonify({"job": job.to_dict()})
 
 
@@ -1048,7 +1050,7 @@ def system_junk():
             st.log.add("Служебных файлов не найдено.")
             job.summary = "Служебных файлов нет"
 
-    job = st.jobs.start("Поиск служебных файлов", find)
+    job = st.jobs.start("Поиск служебных файлов", find, tabs=TABS)
     return jsonify({"job": job.to_dict()})
 
 
@@ -1108,5 +1110,5 @@ def system_junk_delete():
         st.log.add(summary)
         job.summary = t.status = summary
 
-    job = st.jobs.start("Уборка служебных файлов", delete)
+    job = st.jobs.start("Уборка служебных файлов", delete, tabs=TABS)
     return jsonify({"job": job.to_dict()})

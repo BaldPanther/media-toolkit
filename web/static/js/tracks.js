@@ -48,7 +48,11 @@ document.addEventListener("alpine:init", () => {
     },
 
     init() {
-      this.$watch("t.rows", (rows) => this.pruneSelection(rows));
+      this.$watch("t.rows", (rows) => {
+        this.pruneSelection(rows);
+        // Один файл — «Применять к» спрятан: «к выделенным» не должно остаться включённым.
+        if ((rows || []).length < 2) this.scope = "all";
+      });
     },
 
     // Строка вне «Применять к» — её «Применить» не тронет, показываем приглушённой.

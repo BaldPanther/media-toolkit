@@ -31,6 +31,17 @@ def test_job_runs_and_finishes_done():
     assert len(changes) >= 2          # старт и конец
 
 
+def test_job_remembers_its_tabs():
+    """Итог операции страница показывает только на вкладке, где её запустили."""
+    mgr, _, _ = _manager()
+    mgr.start("Скан", lambda job: None, tabs=("tracks", "edl"))
+    assert mgr.wait()
+    assert mgr.status()["last"]["tabs"] == ["tracks", "edl"]
+    mgr.start("Общая", lambda job: None)
+    assert mgr.wait()
+    assert mgr.status()["last"]["tabs"] == []
+
+
 def test_second_job_while_busy_is_refused():
     mgr, _, _ = _manager()
     gate = threading.Event()

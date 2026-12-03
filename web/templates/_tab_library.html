@@ -259,8 +259,21 @@
       </div>
       <div class="modal-body">
         <div class="art-grid" :class="art && artClass(art.kind)">
+          <!-- Первой — та, что сейчас лежит в папке: есть с чем сравнить. Клик по ней —
+               оставить её (то же, что «Оставить прежнюю»). Языковой фильтр её не прячет. -->
+          <template x-if="artCell && artCell.local">
+            <button type="button" class="art-option art-current" :class="{ on: !artWillChange(artCell) }"
+                    @click="keepCurrent()" :title="artCurrentHint()">
+              <div class="art-box" :class="artClass(art.kind)">
+                <img :src="artCell.local" alt=""
+                     @load="artLocalSize = $event.target.naturalWidth + '×' + $event.target.naturalHeight">
+              </div>
+              <span class="small"><b>в папке</b><span class="muted" x-show="artLocalSize"
+                    x-text="' · ' + artLocalSize"></span></span>
+            </button>
+          </template>
           <template x-for="c in artItems()" :key="c.i">
-            <button type="button" class="art-option" :class="{ on: c.chosen }" @click="chooseArt(c)">
+            <button type="button" class="art-option" :class="{ on: artOn(c) }" @click="chooseArt(c)">
               <div class="art-box" :class="art && artClass(art.kind)"><img :src="c.thumb" alt="" loading="lazy"></div>
               <span class="small muted" x-text="c.label"></span>
             </button>

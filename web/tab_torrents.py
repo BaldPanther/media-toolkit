@@ -28,6 +28,9 @@ from web import replies
 from web.replies import Info, UserError
 
 bp = Blueprint("torrents", __name__)
+# Операции здесь — только поиск раздач: их итог страница показывает в «Поиске»,
+# а не в «Слежении» и «Автоматике» (Job.tabs: вкладка и её подраздел).
+TABS = ("torrents.search",)
 
 
 class TorrentsTab:
@@ -398,7 +401,7 @@ def search_title():
             job.summary = f"Найдено в TMDb: {len(t.hits)} — выберите нужный"
         return None
 
-    job = t.st.jobs.start("Поиск раздач", work)
+    job = t.st.jobs.start("Поиск раздач", work, tabs=TABS)
     return jsonify({"job": job.to_dict()})
 
 
@@ -410,7 +413,7 @@ def search_select():
         hit = t.hits[int(replies.body().get("index"))]
     except (TypeError, ValueError, IndexError):
         raise UserError("Нет такого варианта", "Выполните поиск заново.")
-    job = t.st.jobs.start("Поиск раздач", lambda job: _select(t, hit, job))
+    job = t.st.jobs.start("Поиск раздач", lambda job: _select(t, hit, job), tabs=TABS)
     return jsonify({"job": job.to_dict()})
 
 
@@ -455,7 +458,7 @@ def search_options():
                 t.with_english = True
             job.summary = f"Английских раздач: {len(more)}"
 
-        return jsonify({"job": t.st.jobs.start("Поиск раздач", work).to_dict()})
+        return jsonify({"job": t.st.jobs.start("Поиск раздач", work, tabs=TABS).to_dict()})
     # Другой сезон — участников rutracker у его раздач могли не спросить (их узнают не у
     # всех, а у первых по выбранным сезонам): дозапросить, остальное — из кэша.
     unchecked = [r for r in t.shown(prefs) if r.rutracker_peers is None
@@ -467,7 +470,7 @@ def search_options():
             job.progress(0, 0, "сиды у трекеров…")
             search.check_alive(t.shown(prefs), t.seasons)
 
-        return jsonify({"job": t.st.jobs.start("Поиск раздач", check).to_dict()})
+        return jsonify({"job": t.st.jobs.start("Поиск раздач", check, tabs=TABS).to_dict()})
     return jsonify({"ok": True})
 
 

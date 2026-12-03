@@ -71,6 +71,9 @@ class Job:
     status: str = RUNNING
     error: str = ""
     summary: str = ""              # итог одной строкой — показывается у полосы
+    # На каких вкладках операцию запустили («library», «tracks», «edl»,
+    # «torrents.search»): её итог страница показывает только там. Пусто — везде.
+    tabs: tuple[str, ...] = ()
     finished: float | None = None
     cancel_event: threading.Event = field(default_factory=threading.Event)
 
@@ -90,7 +93,7 @@ class Job:
         return {
             "id": self.id, "title": self.title, "status": self.status,
             "value": self.value, "maximum": self.maximum, "text": self.text,
-            "error": self.error, "summary": self.summary,
+            "error": self.error, "summary": self.summary, "tabs": list(self.tabs),
             "started": self.started, "finished": self.finished,
             "cancelling": self.status == RUNNING and self.cancelled(),
         }
@@ -116,8 +119,9 @@ class JobManager:
         if job is not None:
             raise Busy(job.title)
 
-    def start(self, title: str, work, on_done=None) -> Job:
+    def start(self, title: str, work, on_done=None, tabs: tuple[str, ...] = ()) -> Job:
         """Запускает `work(job)` в потоке; `on_done(job, result)` — там же, после.
+        `tabs` — вкладки, к которым операция относится (см. `Job.tabs`).
 
         Исключение из `work` или `on_done` заканчивает операцию со статусом
         «ошибка», его текст попадает в журнал и в `job.error`. Отмена — это
@@ -126,7 +130,7 @@ class JobManager:
         with self._lock:
             if self.current is not None:
                 raise Busy(self.current.title)
-            job = Job(self._next_id, title)
+            job = Job(self._next_id, title, tabs=tuple(tabs))
             self._next_id += 1
             self.current = job
 
