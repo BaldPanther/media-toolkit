@@ -130,6 +130,12 @@ document.addEventListener("alpine:init", () => {
       const last = this.$store.app.status.last;
       return last ? last.status : "";
     },
+    // Итог последней операции — сводка сканирования, на которую надо обратить внимание
+    // (видео не MKV): зелёная галочка рядом с ней была бы неправдой.
+    get lastWarn() {
+      const ws = this.$store.app.workspace, last = this.$store.app.status.last;
+      return !!ws.summary_warn && !!last && last.summary === ws.summary;
+    },
 
     // picked — выбрали в «Выбрать папку…»/«Файл…»: даже ту же папку — это «вот этот тайтл»,
     // и «Торренты» снова подставляют его название (событие folder-picked).

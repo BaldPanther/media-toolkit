@@ -102,12 +102,17 @@
         </div>
       </div>
     </div>
-    <div class="empty" x-show="!hasFiles()">
+    <div class="empty" x-show="!hasFiles() && !$store.app.workspace.summary_warn">
       <svg class="icon"><use href="#i-film"/></svg>
       <div x-show="!scanned">Выберите папку сериала или фильма — она просканируется сама, и здесь
         появятся её MKV и что в них поменяется.</div>
-      <!-- Просканировали, а MKV нет: сводка сканирования говорит, что лежит вместо них. -->
       <div x-show="scanned" x-text="$store.app.workspace.summary"></div>
+    </div>
+    <!-- Просканировали, а MKV нет, потому что видео другого формата (.mp4…): это не
+         «пусто», а причина, почему вкладке нечего делать, — предупреждением. -->
+    <div class="notice" x-show="!hasFiles() && $store.app.workspace.summary_warn">
+      <svg class="icon"><use href="#i-alert"/></svg>
+      <div x-text="$store.app.workspace.summary"></div>
     </div>
     <div class="table-wrap" x-show="hasFiles()">
       <table class="table">

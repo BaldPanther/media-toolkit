@@ -54,6 +54,14 @@ function nextHint(text, note = "") {
     + (note ? ` <span class="muted">${esc(note)}</span>` : "");
 }
 
+// Подсказка, когда вкладке нечего делать. MKV нет потому, что видео другого формата
+// (workspace.summary_warn), — коротко и оранжевым: сама причина уже написана в шапке и
+// на месте таблицы. Иначе — сводка сканирования.
+function summaryHint(ws) {
+  if (ws.summary_warn) return '<span class="warn-text">В папке нет MKV — этой вкладке здесь делать нечего.</span>';
+  return `<span class="muted">${esc(ws.summary)}</span>`;
+}
+
 // «Сейчас → Станет»: в новом имени жёлтым (.chg) — только то, что отличается.
 // Сравнение по кускам пути: папки, части имени через « - », расширение.
 function diffHtml(now, next) {

@@ -103,7 +103,7 @@ class EdlTab:
         self.window = {"intro": f"{edl.INTRO_WINDOW:.0f}", "outro": f"{edl.OUTRO_WINDOW:.0f}"}
         self.chapters_with_edl = False
         self.chapters_force = False
-        self.status = "Просканируйте папку, затем «Определить автоматически»."
+        self.status = "Серии появятся после сканирования папки."
         self.online_status = ""
         self.frames: dict[str, dict] = {}
         self.load_settings()

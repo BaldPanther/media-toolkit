@@ -33,7 +33,7 @@ document.addEventListener("alpine:init", () => {
     },
     // Подсказка в нижней панели (папку и сканирование до этого просит каркас).
     get hint() {
-      if (!this.hasFiles()) return `<span class="muted">${esc(this.$store.app.workspace.summary)}</span>`;
+      if (!this.hasFiles()) return summaryHint(this.$store.app.workspace);
       if (this.stripNext) {
         return nextHint("нажмите «Удалить отмеченные озвучки».", "Файлы пересоберутся без них, видео не перекодируется.");
       }

@@ -208,10 +208,15 @@
       <span class="sub" x-text="t.status"></span>
       <span class="small muted" x-show="t.have_eps">· двойной клик по строке — правка вручную; Shift или Ctrl/⌘ — выделить несколько</span>
     </div>
-    <div class="empty" x-show="!t.have_eps">
+    <div class="empty" x-show="!t.have_eps && !$store.app.workspace.summary_warn">
       <svg class="icon"><use href="#i-film"/></svg>
       <div x-show="!scanned">Выберите папку сериала — она просканируется сама, затем «Определить автоматически».</div>
       <div x-show="scanned" x-text="$store.app.workspace.summary"></div>
+    </div>
+    <!-- MKV нет, потому что видео другого формата, — предупреждением. -->
+    <div class="notice" x-show="!t.have_eps && $store.app.workspace.summary_warn">
+      <svg class="icon"><use href="#i-alert"/></svg>
+      <div x-text="$store.app.workspace.summary"></div>
     </div>
     <div class="table-wrap edl-table" x-show="t.have_eps">
       <table class="table">

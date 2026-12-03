@@ -448,6 +448,13 @@ def other_videos(folder: Path, recursive: bool) -> list[str]:
 
 
 def scan_summary(files, target: Path, recursive: bool = True) -> str:
+    return scan_report(files, target, recursive)[0]
+
+
+def scan_report(files, target: Path, recursive: bool = True) -> tuple[str, bool]:
+    """Сводка сканирования и признак «обратить внимание»: MKV нет не потому, что
+    папка пуста, а потому, что видео в ней другого формата."""
+    warn = False
     ok = [f for f in files if not f.error]
     groups = core.group_by_audio_signature(ok)
     errs = len(files) - len(ok)
@@ -459,6 +466,7 @@ def scan_summary(files, target: Path, recursive: bool = True) -> str:
         # только с MKV, но вкладка «Медиатека» такой файл всё равно разложит.
         msg = (f"«{target.name}» — не MKV, дорожки в нём менять нечем. "
                "Разложить его по папкам можно на вкладке «Медиатека».")
+        warn = True
     elif not files and target.is_dir():
         # Папка без MKV. Частый случай — фильм лежит файлом .mp4: назвать его прямо,
         # иначе «Найдено MKV: 0» выглядит как поломка.
@@ -467,9 +475,10 @@ def scan_summary(files, target: Path, recursive: bool = True) -> str:
             names = ", ".join(f"«{n}»" for n in other[:2]) + (f" и ещё {len(other) - 2}" if len(other) > 2 else "")
             msg = (f"MKV в папке нет. Есть {names} — не MKV: дорожки и заставки программа "
                    "правит только в MKV.")
+            warn = True
         else:
             msg = "MKV в папке нет."
-    return msg
+    return msg, warn
 
 
 def start_scan(st, folder: str, recursive: bool, rescan: bool = False, title="Сканирование"):
@@ -491,8 +500,9 @@ def start_scan(st, folder: str, recursive: bool, rescan: bool = False, title="С
             st.log.add("Сканирование отменено.")
             job.summary = st.summary
             return
-        msg = scan_summary(files, Path(folder), recursive)
+        msg, warn = scan_report(files, Path(folder), recursive)
         st.summary = msg
+        st.summary_alert = msg if warn else ""
         st.log.add(msg)
         job.summary = msg
         st.scanned_path = folder

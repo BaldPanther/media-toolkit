@@ -82,7 +82,8 @@
                @keydown.enter.prevent="$event.target.blur()" :disabled="$store.app.busy"
                spellcheck="false" aria-label="Папка" title="Путь к папке — можно вставить свой">
         <div class="ctx-sum" x-show="$store.app.workspace.path">
-          <span x-text="$store.app.workspace.summary"></span>
+          <span :class="{ 'warn-text': $store.app.workspace.summary_warn }"
+                x-text="$store.app.workspace.summary"></span>
           <label class="check" :class="{ disabled: $store.app.busy }">
             <input type="checkbox" :checked="$store.app.workspace.recursive" :disabled="$store.app.busy"
                    @change="setRecursive($event.target.checked)">
@@ -151,7 +152,8 @@
         </div>
         <div class="dock-line" x-show="!$store.app.busy">
           <svg class="icon" x-show="lastStatus === 'failed'" style="color: var(--danger)"><use href="#i-alert"/></svg>
-          <svg class="icon" x-show="lastStatus === 'done'" style="color: var(--ok)"><use href="#i-check"/></svg>
+          <svg class="icon" x-show="lastStatus === 'done' && lastWarn" style="color: var(--warn)"><use href="#i-alert"/></svg>
+          <svg class="icon" x-show="lastStatus === 'done' && !lastWarn" style="color: var(--ok)"><use href="#i-check"/></svg>
           <div class="dock-text" x-html="dockText()"></div>
         </div>
       </div>

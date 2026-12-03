@@ -290,8 +290,16 @@ def test_scan_summary_names_videos_that_are_not_mkv(tmp_path):
     movie = tmp_path / "The Nice Guys (2016)"
     movie.mkdir()
     (movie / "The Nice Guys (2016).mp4").write_bytes(b"x")
-    text = api.scan_summary([], movie, recursive=True)
+    text, warn = api.scan_report([], movie, recursive=True)
     assert "MKV в папке нет" in text and "«The Nice Guys (2016).mp4»" in text
+    # Это причина, а не «пусто» — страница показывает её предупреждением.
+    assert warn and api.scan_summary([], movie) == text
     empty = tmp_path / "empty"
     empty.mkdir()
-    assert api.scan_summary([], empty) == "MKV в папке нет."
+    assert api.scan_report([], empty) == ("MKV в папке нет.", False)
+    # Признак живёт, пока на экране эта сводка: сменилась папка — его нет.
+    st = AppState("desktop")
+    st.summary = st.summary_alert = text
+    assert st.to_dict()["summary_warn"] is True
+    st.set_path(str(empty))
+    assert st.to_dict()["summary_warn"] is False

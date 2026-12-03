@@ -54,6 +54,9 @@ class AppState:
         self.recursive = True
         # Программа открылась с прежней папкой — она выбрана, но ещё не сканировалась.
         self.summary = "Дорожки и серии ещё не прочитаны." if start_path else "Папка не выбрана."
+        # Сводка, на которую надо обратить внимание (страница красит её оранжевым):
+        # MKV нет, потому что видео другого формата. Действует, пока `summary` — она.
+        self.summary_alert = ""
         # Результат последнего сканирования (core.MkvFile) — общий для вкладок
         # «Дорожки» и «EDL».
         self.files: list = []
@@ -118,4 +121,5 @@ class AppState:
 
     def to_dict(self) -> dict:
         return {"path": self.path, "recursive": self.recursive, "summary": self.summary,
+                "summary_warn": bool(self.summary) and self.summary == self.summary_alert,
                 "scanned": len(self.files), "scanned_path": self.scanned_path}

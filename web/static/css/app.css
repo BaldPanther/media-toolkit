@@ -320,7 +320,7 @@ select.input option { background: var(--surface-2); color: var(--text); }
 
 .notice { display: flex; gap: 10px; align-items: flex-start; padding: 10px 12px;
           border-radius: var(--radius); background: var(--warn-soft); color: var(--warn);
-          font-size: 13px; border: 1px solid rgba(251, 191, 36, 0.25); }
+          font-size: 14px; border: 1px solid rgba(251, 146, 60, 0.3); }
 .notice.info { background: var(--accent-soft); color: var(--accent-text); border-color: rgba(59,130,246,.3); }
 .notice.danger { background: var(--danger-soft); color: var(--danger); border-color: rgba(248,113,113,.3); }
 .notice.ok { background: var(--ok-soft); color: var(--ok); border-color: rgba(52, 211, 153, 0.3);

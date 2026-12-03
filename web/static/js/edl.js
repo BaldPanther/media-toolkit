@@ -36,7 +36,7 @@ document.addEventListener("alpine:init", () => {
     // Подсказка в нижней панели (папку и сканирование до этого просит каркас).
     get hint() {
       if ((this.t.tools_missing || []).length) return "";       // чего не хватает — плашка наверху
-      if (!this.t.have_eps) return `<span class="muted">${esc(this.$store.app.workspace.summary)}</span>`;
+      if (!this.t.have_eps) return summaryHint(this.$store.app.workspace);
       if (this.detectNext) {
         return nextHint("нажмите «Определить автоматически».", "Программа сама найдёт заставки и титры — только чтение.");
       }
