@@ -63,7 +63,10 @@ document.addEventListener("alpine:init", () => {
       const rows = this.rows.filter((r) => this.inScope(r) && r.strip_kind === "change");
       const known = rows.reduce((sum, r) => sum + (r.strip_bytes || 0), 0);
       if (!known) return "";
-      return (rows.some((r) => r.strip_bytes === null) ? "не меньше " : "") + fmt.size(known);
+      // «≈» — у части файлов размер посчитан по битрейту: статистики дорожек в них нет.
+      const prefix = rows.some((r) => r.strip_bytes === null) ? "не меньше "
+        : rows.some((r) => r.strip_approx) ? "≈ " : "";
+      return prefix + fmt.size(known);
     },
     // Строка, которую ни «Применить», ни «Удалить» не изменят, — приглушённая.
     dim(r) {

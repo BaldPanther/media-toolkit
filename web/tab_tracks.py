@@ -146,16 +146,18 @@ class TracksTab:
     def _strip_cell(sp: strip.StripPlan) -> dict:
         """Колонка «Удалить»: сколько озвучек уйдёт из файла и сколько это места."""
         if sp.file.error or not sp.drop:
-            return {"strip": "", "strip_kind": "", "strip_title": "", "strip_bytes": None}
+            return {"strip": "", "strip_kind": "", "strip_title": "", "strip_bytes": None,
+                    "strip_approx": False}
         names = ", ".join(t.label() for t in sp.drop)
         if sp.warning:
             return {"strip": f"⚠ {sp.warning}", "strip_kind": "warn", "strip_title": names,
-                    "strip_bytes": None}
+                    "strip_bytes": None, "strip_approx": False}
         text = f"−{len(sp.drop)}"
         if sp.saved is not None:
-            text += f" · {fmt_size(sp.saved)}"
+            # «≈» — размер посчитан по битрейту: статистики дорожек в файле нет.
+            text += f" · {'≈ ' if sp.approx else ''}{fmt_size(sp.saved)}"
         return {"strip": text, "strip_kind": "change", "strip_title": names,
-                "strip_bytes": sp.saved}
+                "strip_bytes": sp.saved, "strip_approx": sp.saved is not None and sp.approx}
 
     def _rows(self):
         rows, n_change, n_warn = [], 0, 0
@@ -210,22 +212,25 @@ class TracksTab:
 
     def _strip_options(self) -> list[dict]:
         """Озвучки для «Удалить озвучки» и сколько места они занимают во всех файлах.
-        Размер — из статистики дорожек; у части файлов её нет — «не меньше»."""
+        Размер — из статистики дорожек; нет её — примерный, по битрейту («≈»); не
+        вышло и так у части файлов — «не меньше», у всех — размер неизвестен."""
         out = []
         for o in self.audio_options:
-            sizes = [t.size for f in self.st.files if not f.error
-                     for t in f.audio if core.audio_identity(t) == o.key]
+            tracks = [t for f in self.st.files if not f.error
+                      for t in f.audio if core.audio_identity(t) == o.key]
+            sizes = [t.size for t in tracks]
             known = sum(s for s in sizes if s is not None)
             size = ""
             if known and all(s is not None for s in sizes):
-                size = fmt_size(known)
+                size = ("≈ " if any(t.size_estimated for t in tracks) else "") + fmt_size(known)
             elif known:
                 size = "≥ " + fmt_size(known)
             # В переключателе — название, «5/10» (только если озвучка не во всех
             # файлах) и размер; полная подпись — во всплывающей подсказке.
             out.append({"id": _option_id(o.key), "label": self._opt_text(o), "name": o.label,
                         "files": f"{o.count}/{self.total}" if o.count < self.total else "",
-                        "size": size, "default": o.key == self.audio_key})
+                        "size": size, "size_unknown": bool(tracks) and not known,
+                        "default": o.key == self.audio_key})
         return out
 
     def to_dict(self) -> dict:

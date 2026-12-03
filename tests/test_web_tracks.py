@@ -219,6 +219,22 @@ def _seeding(monkeypatch, *names):
                         lambda folder, settings, roots: qbit.TorrentFiles(None, [torrent]))
 
 
+def test_strip_sizes_estimated_and_unknown(env):
+    # В файлах нет статистики дорожек: размер, посчитанный по битрейту, помечен «≈»;
+    # а где не посчитать и так — прямо сказано, что он неизвестен.
+    st, c = env
+    f = _file("S01E01.mkv")
+    lostfilm, original = f.audio
+    lostfilm.size, lostfilm.size_estimated = 200 * 1024 ** 2, True
+    st.apply_scan([f])
+    opts = {o["name"]: o for o in _tab(c)["strip_options"]}
+    assert (opts["LostFilm [rus]"]["size"], opts["LostFilm [rus]"]["size_unknown"]) == ("≈ 200 МБ", False)
+    assert (opts["Original [eng]"]["size"], opts["Original [eng]"]["size_unknown"]) == ("", True)
+    c.post("/api/tracks/strip_choice", json={"ids": [opts["LostFilm [rus]"]["id"]]})
+    row = _tab(c)["rows"][0]
+    assert (row["strip"], row["strip_bytes"], row["strip_approx"]) == ("−1 · ≈ 200 МБ", 200 * 1024 ** 2, True)
+
+
 def test_strip_asks_then_runs_and_rescans(env, monkeypatch):
     st, c = env
     files = [_sized("S01E01.mkv"), _sized("S01E02.mkv", "LostFilm")]

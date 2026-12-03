@@ -89,8 +89,10 @@ class Track:
     # она есть. По ней видно, что звук длиннее видео — см. trim.py.
     duration: float | None = None
     # Размер дорожки в байтах из той же статистики (NUMBER_OF_BYTES) — сколько
-    # места освободит её удаление (strip.py). Без статистики — None.
+    # места освободит её удаление (strip.py). Статистики нет — примерный, по
+    # битрейту (`estimate_sizes`, тогда size_estimated), а не вышло и так — None.
     size: int | None = None
+    size_estimated: bool = False
 
     def label(self) -> str:
         return self.name.strip() if self.name.strip() else f"[{self.language or 'und'}]"
@@ -179,6 +181,60 @@ def tag_int(value) -> int | None:
         return None
 
 
+# Звук с постоянным битрейтом: размер дорожки = битрейт × длительность. У сжатия
+# без потерь (TrueHD, DTS-HD MA, FLAC) и переменного (AAC, Opus) битрейта в заголовке
+# нет или он не тот (у DTS-HD — битрейт одного ядра), поэтому их не оцениваем.
+_CBR_CODECS = {"ac3", "eac3"}
+_DTS_CORE_PROFILES = {"dts", "dts-es", "dts 96/24"}
+
+
+def _find_ffprobe() -> str | None:
+    exe = "ffprobe.exe" if os.name == "nt" else "ffprobe"
+    found = shutil.which("ffprobe") or shutil.which(exe)
+    if found:
+        return found
+    for d in ([] if os.name == "nt" else ["/opt/homebrew/bin", "/usr/local/bin"]):
+        cand = os.path.join(d, exe)
+        if os.path.isfile(cand):
+            return cand
+    return None
+
+
+def audio_bitrates(path) -> list[int | None]:
+    """Битрейт аудиодорожек по порядку, бит/с, — там, где он постоянный и записан в
+    заголовке; иначе None. Нет ffprobe или файл не прочитался — []. Читается только
+    заголовок, файл не трогается."""
+    ffprobe = _find_ffprobe()
+    if not ffprobe:
+        return []
+    try:
+        cp = _run([ffprobe, "-v", "error", "-select_streams", "a", "-show_entries",
+                   "stream=codec_name,profile,bit_rate", "-of", "json", str(path)])
+        streams = json.loads(_decode(cp.stdout)).get("streams", [])
+    except (OSError, ValueError, AttributeError):
+        return []
+    out: list[int | None] = []
+    for s in streams:
+        codec = str(s.get("codec_name") or "").lower()
+        profile = str(s.get("profile") or "").strip().lower()
+        fixed = codec in _CBR_CODECS or (codec == "dts" and profile in _DTS_CORE_PROFILES)
+        rate = str(s.get("bit_rate") or "")
+        out.append(int(rate) if fixed and rate.isdigit() and int(rate) > 0 else None)
+    return out
+
+
+def estimate_sizes(path, audio: list[Track], duration: float) -> None:
+    """Аудиодорожкам без статистики — примерный размер, чтобы «Удалить озвучки»
+    могла сказать, сколько места освободится."""
+    rates = audio_bitrates(path)
+    if len(rates) != len(audio):
+        return                          # дорожки не сошлись по числу — не гадаем
+    for t, rate in zip(audio, rates):
+        if t.size is None and rate:
+            t.size = int(rate / 8 * (t.duration or duration))
+            t.size_estimated = True
+
+
 def scan_file(mkvmerge: str, path: Path) -> MkvFile:
     cp = _run([mkvmerge, "-J", str(path)])
     if cp.returncode not in (0, 1):  # 1 = предупреждения, тоже валидный JSON
@@ -209,6 +265,9 @@ def scan_file(mkvmerge: str, path: Path) -> MkvFile:
     cprops = (data.get("container", {}) or {}).get("properties", {}) or {}
     dur_ns = cprops.get("duration")
     duration = dur_ns / 1e9 if isinstance(dur_ns, (int, float)) else None
+    audio = [t for t in tracks if t.type == "audio"]
+    if duration and any(t.size is None for t in audio):
+        estimate_sizes(path, audio, duration)
     # Число глав mkvmerge отдаёт тем же вызовом — берём заодно, отдельный запуск
     # mkvextract нужен только там, где важны их названия (см. chapters.py).
     chapters = sum((c or {}).get("num_entries", 0) for c in data.get("chapters", []) or [])

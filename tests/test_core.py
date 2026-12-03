@@ -189,3 +189,61 @@ def test_list_mkv_folder_unchanged(tmp_path):
     (tmp_path / "sub" / "b.mkv").write_bytes(b"")
     assert [p.name for p in core.list_mkv(tmp_path, recursive=False)] == ["a.mkv"]
     assert [p.name for p in core.list_mkv(tmp_path, recursive=True)] == ["a.mkv", "b.mkv"]
+
+
+# ------------------------------------- размер дорожек без статистики --
+
+def _fake_tools(monkeypatch, mkvmerge_json, ffprobe_json):
+    """mkvmerge -J и ffprobe отвечают заготовленным; запуск по имени программы."""
+    import json
+    from types import SimpleNamespace
+
+    def run(args):
+        data = ffprobe_json if "ffprobe" in str(args[0]) else mkvmerge_json
+        return SimpleNamespace(returncode=0, stdout=json.dumps(data).encode(), stderr=b"")
+
+    monkeypatch.setattr(core, "_run", run)
+    monkeypatch.setattr(core, "_find_ffprobe", lambda: "ffprobe")
+
+
+def test_scan_estimates_size_of_constant_bitrate_audio_without_statistics(monkeypatch):
+    # В файле нет статистики дорожек (старый рип): размер — битрейт × длительность.
+    # Без потерь и с переменным битрейтом так не посчитать — у них размера нет.
+    hour = 3600 * 10 ** 9
+    mkv = {"tracks": [
+        {"id": 0, "type": "video", "codec": "AVC", "properties": {}},
+        {"id": 1, "type": "audio", "codec": "DTS", "properties": {"track_name": "AVO"}},
+        {"id": 2, "type": "audio", "codec": "AC-3", "properties": {"track_name": "DUB"}},
+        {"id": 3, "type": "audio", "codec": "DTS-HD Master Audio", "properties": {"track_name": "Original"}},
+        {"id": 4, "type": "audio", "codec": "AAC", "properties": {"track_name": "Комментарии"}}],
+        "container": {"properties": {"duration": hour}}}
+    probe = {"streams": [
+        {"codec_name": "dts", "profile": "DTS", "bit_rate": "1536000"},
+        {"codec_name": "ac3", "bit_rate": "448000"},
+        {"codec_name": "dts", "profile": "DTS-HD MA", "bit_rate": "1536000"},   # это битрейт ядра
+        {"codec_name": "aac", "profile": "LC"}]}
+    _fake_tools(monkeypatch, mkv, probe)
+    f = core.scan_file("mkvmerge", Path("old.mkv"))
+    avo, dub, lossless, vbr = f.audio
+    assert (avo.size, avo.size_estimated) == (1536000 // 8 * 3600, True)
+    assert (dub.size, dub.size_estimated) == (448000 // 8 * 3600, True)
+    assert lossless.size is None and vbr.size is None
+
+
+def test_scan_keeps_exact_size_from_statistics(monkeypatch):
+    # Статистика есть — берётся она, ffprobe даже не спрашиваем.
+    mkv = {"tracks": [{"id": 1, "type": "audio", "codec": "AC-3",
+                       "properties": {"tag_number_of_bytes": "1000"}}],
+           "container": {"properties": {"duration": 60 * 10 ** 9}}}
+    _fake_tools(monkeypatch, mkv, {"streams": [{"codec_name": "ac3", "bit_rate": "448000"}]})
+    monkeypatch.setattr(core, "audio_bitrates", lambda path: 1 / 0)
+    track = core.scan_file("mkvmerge", Path("new.mkv")).audio[0]
+    assert (track.size, track.size_estimated) == (1000, False)
+
+
+def test_scan_without_ffprobe_leaves_size_unknown(monkeypatch):
+    mkv = {"tracks": [{"id": 1, "type": "audio", "codec": "AC-3", "properties": {}}],
+           "container": {"properties": {"duration": 60 * 10 ** 9}}}
+    _fake_tools(monkeypatch, mkv, {})
+    monkeypatch.setattr(core, "_find_ffprobe", lambda: None)
+    assert core.scan_file("mkvmerge", Path("x.mkv")).audio[0].size is None

@@ -88,6 +88,11 @@ class StripPlan:
             return None
         return sum(sizes)
 
+    @property
+    def approx(self) -> bool:
+        """Размер примерный: у части удаляемых дорожек он посчитан по битрейту."""
+        return any(t.size_estimated for t in self.drop)
+
 
 # Почему файл пропускается (StripPlan.warning) — вкладка по ним объясняет, что делать.
 WARN_ALL = "удалились бы все озвучки"
