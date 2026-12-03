@@ -336,6 +336,38 @@ def find_ffprobe() -> str | None:
     return _find_tool("ffprobe")
 
 
+def cpu_limit(root: str = "/sys/fs/cgroup") -> float | None:
+    """Сколько ядер разрешено контейнеру лимитом Docker (cgroup): 1.0 — одно ядро.
+    None — лимита нет (или это не Linux). `os.cpu_count()` лимита не видит: в
+    контейнере он отвечает числом ядер всей машины."""
+    base = Path(root)
+    try:
+        quota, period = (base / "cpu.max").read_text().split()[:2]              # cgroup v2
+    except (OSError, ValueError):
+        try:                                                                     # cgroup v1
+            quota = (base / "cpu" / "cpu.cfs_quota_us").read_text().strip()
+            period = (base / "cpu" / "cpu.cfs_period_us").read_text().strip()
+        except OSError:
+            return None
+    try:
+        q, p = int(quota), int(period)
+    except ValueError:              # «max» — лимита нет
+        return None
+    return q / p if q > 0 and p > 0 else None
+
+
+def cpu_hint() -> str:
+    """Предупреждение, когда контейнеру дано меньше ядер, чем занимает поиск заставок
+    (detect_season гонит до 4 процессов): на одном ядре из четырёх он вчетверо дольше."""
+    cores = os.cpu_count() or 1
+    limit = cpu_limit()
+    if limit is None or limit > min(4, cores) - 0.05:
+        return ""
+    return (f"У контейнера лимит процессора: {limit:g} из {cores} ядер — «Определить автоматически» "
+            "идёт медленнее, чем могло бы. Лимит снимается в настройках контейнера "
+            "(в ZimaOS: «⋯» → Manage → Advanced → Resources → CPU → Unlimited).")
+
+
 def missing_tools() -> list[str]:
     """Каких инструментов автодетекта не хватает: ['fpcalc', 'ffmpeg'] или []."""
     return [n for n, f in (("fpcalc", find_fpcalc()), ("ffmpeg", find_ffmpeg())) if not f]

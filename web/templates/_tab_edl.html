@@ -5,6 +5,11 @@
     <svg class="icon"><use href="#i-alert"/></svg><div x-text="t.tools_hint"></div>
   </div>
 
+  <!-- Контейнеру дано меньше ядер, чем нужно поиску заставок (лимит CPU в Docker). -->
+  <div class="notice" x-show="t.cpu_hint && t.have_eps">
+    <svg class="icon"><use href="#i-alert"/></svg><div x-text="t.cpu_hint"></div>
+  </div>
+
   <section class="card">
     <div class="row edl-actions">
       <button type="button" class="btn" @click="detect()" :class="{ 'btn-primary btn-next': detectNext }"

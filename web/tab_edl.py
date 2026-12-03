@@ -306,6 +306,7 @@ class EdlTab:
             "have_chapters": sum(1 for e in self.eps if e.chapters),
             "tools_missing": missing,
             "tools_hint": edl.install_hint(missing) if missing else "",
+            "cpu_hint": edl.cpu_hint(),
             "keep_first": self.keep_first,
             "outro_to_end": self.outro_to_end,
             "trim_tail": self.trim_tail,

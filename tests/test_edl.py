@@ -392,3 +392,39 @@ def test_open_in_player_builds_command(monkeypatch):
                         lambda args, **kw: seen.setdefault("args", args))
     assert edl.open_in_player("/tmp/Show.mkv", -5.0) == "mpv"
     assert seen["args"] == ["/usr/bin/mpv", "--start=0.000", "/tmp/Show.mkv"]  # отрицательное → 0
+
+
+def test_cpu_limit_reads_cgroup(tmp_path):
+    assert edl.cpu_limit(str(tmp_path)) is None                 # не Linux или нет cgroup
+    (tmp_path / "cpu.max").write_text("100000 100000\n")        # cgroup v2: одно ядро
+    assert edl.cpu_limit(str(tmp_path)) == 1.0
+    (tmp_path / "cpu.max").write_text("150000 100000\n")
+    assert edl.cpu_limit(str(tmp_path)) == 1.5
+    (tmp_path / "cpu.max").write_text("max 100000\n")           # лимита нет
+    assert edl.cpu_limit(str(tmp_path)) is None
+
+
+def test_cpu_limit_reads_cgroup_v1(tmp_path):
+    (tmp_path / "cpu").mkdir()
+    (tmp_path / "cpu" / "cpu.cfs_period_us").write_text("100000\n")
+    (tmp_path / "cpu" / "cpu.cfs_quota_us").write_text("-1\n")  # лимита нет
+    assert edl.cpu_limit(str(tmp_path)) is None
+    (tmp_path / "cpu" / "cpu.cfs_quota_us").write_text("200000\n")
+    assert edl.cpu_limit(str(tmp_path)) == 2.0
+
+
+@pytest.mark.parametrize("limit, cores, warns", [
+    (1.0, 4, True),       # одно ядро из четырёх — поиск заставок вчетверо дольше
+    (2.0, 4, True),
+    (4.0, 4, False),      # все ядра
+    (4.0, 16, False),     # поиску больше четырёх и не нужно
+    (1.0, 1, False),      # ядро и так одно
+    (None, 4, False),     # лимита нет
+])
+def test_cpu_hint_only_when_limit_slows_detect(monkeypatch, limit, cores, warns):
+    monkeypatch.setattr(edl, "cpu_limit", lambda: limit)
+    monkeypatch.setattr(edl.os, "cpu_count", lambda: cores)
+    hint = edl.cpu_hint()
+    assert bool(hint) == warns
+    if warns:
+        assert f"{limit:g} из {cores} ядер" in hint and "Unlimited" in hint
