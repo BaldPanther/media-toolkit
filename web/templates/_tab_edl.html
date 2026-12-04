@@ -64,7 +64,7 @@
         <span class="small muted" style="margin-left: 8px">с конца</span>
         <input class="input input-num" type="number" min="30" max="900" step="30" :disabled="busy"
                :value="t.window && t.window.outro" @change="settings({ window: { outro: $event.target.value } })">
-        <span class="hint" x-text="'по умолчанию ' + (t.window_default || 240) + '; заставка должна уложиться в окно целиком'"></span>
+        <span class="hint" x-text="'по умолчанию ' + (t.window_default || 240) + '; заставку позже окна программа доищет сама'"></span>
       </div>
 
       <span class="form-label">Отступы, сек<br><span class="hint">+ позже, − раньше</span></span>

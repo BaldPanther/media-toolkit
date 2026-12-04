@@ -703,8 +703,11 @@ def grab_gray(ffmpeg: str, path, t0: float, t1: float):
     t0 = max(0.0, t0)
     if t1 - t0 < 0.1:
         return None
-    cp = _run([ffmpeg, "-hide_banner", "-nostats", "-loglevel", "info", "-ss", f"{t0:.3f}",
-               "-copyts", "-i", str(path), "-to", f"{t1:.3f}", "-map", "0:v:0", "-an", "-sn", "-dn",
+    # Кадр ужимается до 32×18 — сглаживание блоков декодеру ни к чему, а без него
+    # (-skip_loop_filter) он заметно быстрее.
+    cp = _run([ffmpeg, "-hide_banner", "-nostats", "-loglevel", "info", "-skip_loop_filter", "all",
+               "-ss", f"{t0:.3f}", "-copyts", "-i", str(path), "-to", f"{t1:.3f}",
+               "-map", "0:v:0", "-an", "-sn", "-dn",
                "-vf", f"scale={w}:{h}:flags=area,format=gray,showinfo=checksum=0",
                "-fps_mode", "passthrough", "-f", "rawvideo", "-"])
     if cp.returncode != 0 or not cp.stdout:
