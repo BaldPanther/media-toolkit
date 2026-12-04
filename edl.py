@@ -947,7 +947,7 @@ def detect_season(episodes, fpcalc: str, ffmpeg: str, kinds=("intro", "outro"),
             elif key in rs.rejected:
                 if key not in rs.dark:
                     return None, [f"музыка {what} идёт поверх сцены — пропуск не поставлен"]
-                out.append("титры списком на чёрном — границы по звуку")
+                out.append("вместо картинки список на чёрном — границы по звуку")
         if re_ is not None and key in re_.times:
             end, exact_e = re_.times[key], True
         if exact_s and exact_e and key not in rs.joined and key not in re_.joined:
