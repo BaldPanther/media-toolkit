@@ -23,7 +23,9 @@ import os
 import re
 import shutil
 import subprocess
+import sys
 import tempfile
+import threading
 import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import dataclass, field
@@ -691,23 +693,83 @@ def open_in_player(path, at: float) -> str | None:
 _PTS_TIME = re.compile(rb"pts_time:\s*(-?[0-9.]+)")
 
 
-def grab_gray(ffmpeg: str, path, t0: float, t1: float):
+# Аппаратное декодирование. Сверка по кадрам упирается в процессор: на 4 ядрах
+# Intel N150 он декодирует 1080p HEVC 10 бит со скоростью ~135 кадров/с, и один ffmpeg
+# уже занимает все ядра — больше процессов не помогают. Встроенная графика (VAAPI)
+# делает то же в 2–2,6 раза быстрее, а процессор остаётся свободным. В Docker ей нужно
+# устройство /dev/dri и драйвер (в образе — intel-media-va-driver).
+#
+# Не всякий файл графика осилит: AV1 на N150 не декодируется вовсе. Такой файл после
+# первой неудачи идёт через процессор — у него не бывает, что часть кадров с графики,
+# часть с процессора, а кадры других файлов на это не смотрят.
+DRI_NODE = "/dev/dri/renderD128"
+_hw_lock = threading.Lock()
+_hw_failed: set[str] = set()        # файлы, которые графика не декодировала
+
+
+def hw_device() -> str | None:
+    """Устройство графики для декодирования кадров или None — декодирует процессор.
+
+    Только Linux (Docker, сервер). MT_HWDEC=0 выключает, если графика вдруг даёт
+    неверную картинку.
+    """
+    if os.environ.get("MT_HWDEC", "").strip().lower() in ("0", "off", "no", "false"):
+        return None
+    if not sys.platform.startswith("linux"):
+        return None
+    return DRI_NODE if os.path.exists(DRI_NODE) and os.access(DRI_NODE, os.R_OK | os.W_OK) else None
+
+
+def grab_gray(ffmpeg: str, path, t0: float, t1: float, stats=None):
     """Все кадры куска видео маленькими серыми картинками → (времена, кадры) или None.
 
     Время кадра — его метка в файле (showinfo), а не «номер ÷ частота»: у видео с
-    переменной частотой кадров счёт по номеру уплывает.
+    переменной частотой кадров счёт по номеру уплывает. Декодирует графика, если она
+    есть и справляется с этим файлом, иначе процессор. stats — словарь, в который
+    дописываются «hw_files» и «sw_files»: какие файлы чем декодировались.
     """
-    import numpy as np
-    w, h = detect.FRAME_W, detect.FRAME_H
     t0 = max(0.0, t0)
     if t1 - t0 < 0.1:
         return None
-    # Кадр ужимается до 32×18 — сглаживание блоков декодеру ни к чему, а без него
-    # (-skip_loop_filter) он заметно быстрее.
-    cp = _run([ffmpeg, "-hide_banner", "-nostats", "-loglevel", "info", "-skip_loop_filter", "all",
+    key = os.fspath(path)
+    device = hw_device()
+    if device and key not in _hw_failed:
+        got = _grab_gray(ffmpeg, path, t0, t1, device)
+        if got is not None:
+            _count(stats, "hw_files", key)
+            return got
+        with _hw_lock:
+            _hw_failed.add(key)
+    got = _grab_gray(ffmpeg, path, t0, t1, None)
+    if got is not None:
+        _count(stats, "sw_files", key)
+    return got
+
+
+def _count(stats, name: str, key: str) -> None:
+    if stats is not None:
+        with _hw_lock:
+            stats.setdefault(name, set()).add(key)
+
+
+def _grab_gray(ffmpeg: str, path, t0: float, t1: float, device: str | None):
+    import numpy as np
+    w, h = detect.FRAME_W, detect.FRAME_H
+    if device:
+        # Графика сама ужимает кадр до 320×180 и отдаёт его в 8 битах (у HEVC 10 бит
+        # тоже); дальше — тот же переход к 32×18, что и у процессора, чтобы картинка
+        # не отличалась от декодированной программно.
+        head = ["-hwaccel", "vaapi", "-hwaccel_device", device, "-hwaccel_output_format", "vaapi"]
+        chain = "scale_vaapi=w=320:h=180:format=nv12,hwdownload,format=nv12,"
+    else:
+        # Кадр ужимается до 32×18 — сглаживание блоков декодеру ни к чему, а без него
+        # (-skip_loop_filter) он заметно быстрее.
+        head = ["-skip_loop_filter", "all"]
+        chain = ""
+    cp = _run([ffmpeg, "-hide_banner", "-nostats", "-loglevel", "info", *head,
                "-ss", f"{t0:.3f}", "-copyts", "-i", str(path), "-to", f"{t1:.3f}",
                "-map", "0:v:0", "-an", "-sn", "-dn",
-               "-vf", f"scale={w}:{h}:flags=area,format=gray,showinfo=checksum=0",
+               "-vf", f"{chain}scale={w}:{h}:flags=area,format=gray,showinfo=checksum=0",
                "-fps_mode", "passthrough", "-f", "rawvideo", "-"])
     if cp.returncode != 0 or not cp.stdout:
         return None
@@ -773,7 +835,8 @@ def detect_season(episodes, fpcalc: str, ffmpeg: str, kinds=("intro", "outro"),
     cache_dir — куда складывать отпечатки (None = считать всё заново). stats —
     словарь, в который дописываются «cached» и «total» (сколько окон звука взято из
     кэша и сколько всего), «bounds» и «exact» (сколько границ поставлено и сколько
-    из них сверено по кадрам).
+    из них сверено по кадрам), «hw_files» и «sw_files» (какие файлы декодировала
+    графика, а какие процессор).
 
     fingerprint(ep, start, length) и frames(ep, t0, t1) — подмена извлечения звука
     и кадров (для тестов): отпечаток или None, (времена, кадры) или None.
@@ -895,7 +958,7 @@ def detect_season(episodes, fpcalc: str, ffmpeg: str, kinds=("intro", "outro"),
                     t1 = min(t1, e.duration)
                 if stopped():
                     return None
-                return frames(e, t0, t1) if frames else grab_gray(ffmpeg, e.path, t0, t1)
+                return frames(e, t0, t1) if frames else grab_gray(ffmpeg, e.path, t0, t1, stats)
             with ThreadPoolExecutor(max_workers=workers) as ex:
                 return list(ex.map(one, reqs))
 

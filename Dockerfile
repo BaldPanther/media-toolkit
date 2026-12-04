@@ -5,8 +5,13 @@ FROM python:3.13-slim-trixie
 # Внешние инструменты — из репозитория Debian: mkvmerge/mkvpropedit (MKVToolNix),
 # ffmpeg/ffprobe, fpcalc (Chromaprint). Без рекомендуемых пакетов: у ffmpeg они
 # тянут за собой сотни мегабайт, которые программе не нужны.
+# Драйвер графики Intel (VAAPI): поиск заставок декодирует кадры на ней, если контейнеру
+# передано устройство /dev/dri, — в 2–2,6 раза быстрее, чем процессором. Пакет есть
+# только для amd64; на arm64 кадры декодирует процессор.
 RUN apt-get update \
     && apt-get install -y --no-install-recommends mkvtoolnix ffmpeg libchromaprint-tools \
+    && if [ "$(dpkg --print-architecture)" = amd64 ]; then \
+           apt-get install -y --no-install-recommends intel-media-va-driver; fi \
     && rm -rf /var/lib/apt/lists/*
 
 COPY requirements.txt /tmp/requirements.txt

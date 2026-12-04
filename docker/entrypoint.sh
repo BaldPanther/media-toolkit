@@ -9,6 +9,13 @@ if [ "$(id -u)" = "0" ] && [ "${USER_ID:-0}" != "0" ]; then
     # Настройки должны принадлежать тому, кто их пишет. Папка маленькая
     # (ключи, кэш отпечатков), поэтому забираем её целиком.
     chown -R "${USER_ID}:${GROUP_ID:-$USER_ID}" /config
-    exec setpriv --reuid="${USER_ID}" --regid="${GROUP_ID:-$USER_ID}" --clear-groups "$@"
+    # Графика (/dev/dri) доступна группе, которой принадлежит устройство: без неё
+    # кадры для поиска заставок декодирует процессор. Группу root не даём.
+    groups="--clear-groups"
+    if [ -e /dev/dri/renderD128 ]; then
+        gid=$(stat -c %g /dev/dri/renderD128)
+        [ "$gid" != "0" ] && groups="--groups=$gid"
+    fi
+    exec setpriv --reuid="${USER_ID}" --regid="${GROUP_ID:-$USER_ID}" $groups "$@"
 fi
 exec "$@"

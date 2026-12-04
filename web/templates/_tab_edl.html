@@ -60,6 +60,7 @@
       <label class="check" :class="{ disabled: busy }">
         <input type="checkbox" :checked="t.video" :disabled="busy" @change="settings({ video: $event.target.checked })">
         Сверять границы по кадрам - точнее, но дольше
+        <span class="muted" x-show="t.hwdec">(на графике)</span>
       </label>
 
       <span class="form-label">Окно поиска, сек</span>

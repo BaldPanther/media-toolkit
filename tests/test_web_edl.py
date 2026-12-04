@@ -302,3 +302,11 @@ def test_fmt_exact_keeps_fractions():
     assert fmt_exact(3725.04) == "1:02:05.04"
     assert fmt_exact(59.999) == "1:00"
     assert fmt_exact(None) == ""
+
+
+def test_decoded_by_tells_who_decoded_frames():
+    from web.tab_edl import decoded_by
+    assert decoded_by({}) == ""
+    assert decoded_by({"hw_files": {"a", "b"}}) == " Кадры - на графике."
+    assert decoded_by({"sw_files": {"a"}}) == " Кадры - на процессоре."
+    assert decoded_by({"hw_files": {"a"}, "sw_files": {"b", "c", "d"}}) ==         " Кадры - на графике, у 3 файлов - на процессоре (формат графике не по силам)."

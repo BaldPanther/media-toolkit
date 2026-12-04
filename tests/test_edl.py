@@ -428,3 +428,62 @@ def test_cpu_hint_only_when_limit_slows_detect(monkeypatch, limit, cores, warns)
     assert bool(hint) == warns
     if warns:
         assert f"{limit:g} из {cores} ядер" in hint and "Unlimited" in hint
+
+
+# --------------------------------------- кадры: графика или процессор --
+
+def _fake_ffmpeg(monkeypatch, hw_ok):
+    """Подменяет ffmpeg: два кадра 32×18; на графике — удаётся, только если hw_ok(путь)."""
+    calls = []
+
+    class Done:
+        def __init__(self, ok):
+            self.returncode = 0 if ok else 1
+            self.stdout = bytes(32 * 18 * 2) if ok else b""
+            self.stderr = b"pts_time:1.0 x pts_time:1.04" if ok else b"error"
+
+    def run(args):
+        hw = "-hwaccel" in args
+        path = args[args.index("-i") + 1]
+        calls.append(("hw" if hw else "sw", Path(path).name))
+        return Done(hw_ok(path) if hw else True)
+
+    monkeypatch.setattr(edl, "_run", run)
+    monkeypatch.setattr(edl, "_hw_failed", set())
+    return calls
+
+
+def test_grab_gray_uses_graphics_and_falls_back_per_file(monkeypatch):
+    """Файл, который графика не декодирует (AV1 на N150), идёт через процессор, и
+    графику для него больше не пробуют; другие файлы декодирует графика."""
+    pytest.importorskip("numpy")
+    monkeypatch.setattr(edl, "hw_device", lambda: "/dev/dri/renderD128")
+    calls = _fake_ffmpeg(monkeypatch, lambda path: not path.endswith("av1.mkv"))
+    stats = {}
+    times, frames = edl.grab_gray("ffmpeg", "hevc.mkv", 10.0, 12.0, stats)
+    assert list(times) == [1.0, 1.04] and frames.shape == (2, 18, 32)
+    assert edl.grab_gray("ffmpeg", "av1.mkv", 10.0, 12.0, stats) is not None
+    assert edl.grab_gray("ffmpeg", "av1.mkv", 20.0, 22.0, stats) is not None
+    assert calls == [("hw", "hevc.mkv"), ("hw", "av1.mkv"), ("sw", "av1.mkv"), ("sw", "av1.mkv")]
+    assert stats == {"hw_files": {"hevc.mkv"}, "sw_files": {"av1.mkv"}}
+
+
+def test_grab_gray_without_graphics_uses_processor(monkeypatch):
+    pytest.importorskip("numpy")
+    monkeypatch.setattr(edl, "hw_device", lambda: None)
+    calls = _fake_ffmpeg(monkeypatch, lambda path: True)
+    assert edl.grab_gray("ffmpeg", "a.mkv", 10.0, 12.0) is not None
+    assert calls == [("sw", "a.mkv")]
+
+
+def test_hw_device_only_on_linux_and_can_be_switched_off(monkeypatch):
+    monkeypatch.setattr(edl.os.path, "exists", lambda p: True)
+    monkeypatch.setattr(edl.os, "access", lambda p, mode: True)
+    monkeypatch.setattr(edl.sys, "platform", "linux")
+    monkeypatch.delenv("MT_HWDEC", raising=False)
+    assert edl.hw_device() == "/dev/dri/renderD128"
+    monkeypatch.setenv("MT_HWDEC", "0")
+    assert edl.hw_device() is None
+    monkeypatch.delenv("MT_HWDEC")
+    monkeypatch.setattr(edl.sys, "platform", "win32")
+    assert edl.hw_device() is None

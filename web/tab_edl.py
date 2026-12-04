@@ -94,6 +94,19 @@ def typical_lengths(lengths) -> list[dict]:
              "count": f"{n} {_plural(n, 'серия', 'серии', 'серий')}"} for sec, n in top]
 
 
+def decoded_by(stats: dict) -> str:
+    """Кто декодировал кадры: « Кадры - на графике.» / «… у 3 файлов - на процессоре.»"""
+    hw, sw = len(stats.get("hw_files", ())), len(stats.get("sw_files", ()))
+    if not hw and not sw:
+        return ""
+    if not sw:
+        return " Кадры - на графике."
+    if not hw:
+        return " Кадры - на процессоре."
+    return (f" Кадры - на графике, у {sw} {_plural(sw, 'файла', 'файлов', 'файлов')} - на "
+            "процессоре (формат графике не по силам).")
+
+
 def parse_time(txt):
     txt = str(txt or "").strip().replace(",", ".")
     if not txt:
@@ -391,6 +404,7 @@ class EdlTab:
             "outro_to_end": self.outro_to_end,
             "trim_tail": self.trim_tail,
             "video": self.video,
+            "hwdec": bool(edl.hw_device()),
             "trim_min": trim.TAIL_MIN_S,
             "track": self.track,
             "tracks": [EDL_TRACK_AUTO] + self.langs,
@@ -809,9 +823,10 @@ def detect():
     prefer = t.prefer_lang()
     win_in, win_out = t.window_val("intro"), t.window_val("outro")
     video = t.video
+    where = ("на графике" if edl.hw_device() else "на процессоре") if video else ""
     st.log.add(f"АВТОДЕТЕКТ по {t.scope_word(data, len(scope))}: сезонов {len(seasons)}, "
                f"дорожка: {t.track}, окно {win_in:.0f}/{win_out:.0f} с, "
-               f"сверка по кадрам: {'да' if video else 'нет'}…")
+               f"сверка по кадрам: {'да, ' + where if video else 'нет'}…")
     # Отпечатки переживают прогон: повторный детект идёт из кэша, не вычитывая
     # гигабайты с диска или сетевой шары заново.
     cache = paths.cache_dir() / "fingerprints"
@@ -843,7 +858,7 @@ def detect():
         cached = (f" Отпечатков из кэша: {stats.get('cached', 0)} из {stats['total']}."
                   if stats.get("total") else "")
         exact = (f" По кадрам сверено границ: {stats.get('exact', 0)} из {stats['bounds']}."
-                 if video and stats.get("bounds") else "")
+                 if video and stats.get("bounds") else "") + decoded_by(stats)
         if job.cancelled():
             msg = f"Детект отменён. Найдено до отмены: интро {fi}/{n}, титры {fo}/{n}.{cached}"
         else:

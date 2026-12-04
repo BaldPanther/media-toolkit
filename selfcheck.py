@@ -97,6 +97,19 @@ def _ffmpeg():
     return found
 
 
+def _hwdec():
+    """Графика для сверки кадров: в образе Docker на amd64 должен быть драйвер Intel."""
+    import edl
+    if not sys.platform.startswith("linux"):
+        return "не Linux - кадры декодирует процессор"
+    driver = Path("/usr/lib/x86_64-linux-gnu/dri/iHD_drv_video.so")
+    have = driver.is_file()
+    device = edl.hw_device()
+    if not have and not device:
+        raise RuntimeError("нет драйвера Intel и /dev/dri - кадры декодирует процессор")
+    return f"драйвер: {'есть' if have else 'нет'}, устройство: {device or 'нет'}"
+
+
 def default_checks() -> list[tuple[str, object, bool]]:
     """(название, проверка, обязательна ли). Внешние CLI в сборку не входят —
     их ставит пользователь, поэтому они только в отчёте. fpcalc на Windows
@@ -111,6 +124,7 @@ def default_checks() -> list[tuple[str, object, bool]]:
         ("fpcalc", _fpcalc, sys.platform == "win32"),
         ("mkvmerge", _mkvmerge, False),
         ("ffmpeg", _ffmpeg, False),
+        ("графика для кадров", _hwdec, False),
     ]
 
 
