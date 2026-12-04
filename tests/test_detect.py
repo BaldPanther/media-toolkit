@@ -340,6 +340,19 @@ def test_detect_season_stop_leaves_season_untouched():
     assert show.eps[0].intro == edl.Segment(1.0, 2.0) and show.eps[1].intro is None
 
 
+def test_detect_season_keeps_hand_set_value_when_nothing_found():
+    """У серии нет ни заставки, ни титров сезона — заданное руками остаётся, с заметкой."""
+    show = FakeShow()
+    rng = np.random.default_rng(12)
+    show.audio[2] = _noise(rng, len(show.audio[2]))            # свой звук от начала до конца
+    odd = show.eps[2]
+    odd.outro = edl.Segment(560.0, 630.0)
+    edl.detect_season(show.eps, "fpcalc", "ffmpeg", fingerprint=show.fingerprint, frames=show.frames)
+    assert odd.intro is None and odd.outro == edl.Segment(560.0, 630.0)
+    assert odd.note == "интро: не найдено; титры: не найдено — оставлено прежнее"
+    assert show.eps[0].intro is not None and show.eps[0].note == ""
+
+
 def test_detect_season_needs_two_episodes():
     ep = edl.EpisodeEdl.from_path("Show.S01E01.mkv", duration=600.0)
     edl.detect_season([ep], "fpcalc", "ffmpeg")

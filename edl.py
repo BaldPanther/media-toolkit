@@ -923,6 +923,11 @@ def detect_season(episodes, fpcalc: str, ffmpeg: str, kinds=("intro", "outro"),
     # 5. Раскладка по сериям.
     notes: dict = {i: [] for i in range(n)}
 
+    def missing(kind: str, i: int) -> str:
+        # Не нашлось — прежнее значение серии (из .edl или заданное руками) не трогаем.
+        kept = " — оставлено прежнее" if getattr(eps[i], kind) is not None else ""
+        return f"{KIND_RU[kind]}: не найдено{kept}"
+
     def bounds(kind: str, gid: int, key: int, off: float, hit):
         """Границы серии в группе → ((начало, конец, сверено, сверено), заметки) или (None, заметки)."""
         g = found[kind][2][gid]
@@ -999,7 +1004,7 @@ def detect_season(episodes, fpcalc: str, ffmpeg: str, kinds=("intro", "outro"),
                 start, end, exact_s, exact_e = res
                 fixed = key in long_tail
                 if not put(kind, key, start, end, exact_s, exact_e, fixed_end=fixed, to_end=g.open_end):
-                    notes[key].append(f"{ru}: не найдено")
+                    notes[key].append(missing(kind, key))
                     continue
                 if fixed:
                     why.append(f"после титров ещё {_clock(eps[key].duration - end)} (обычно "
@@ -1028,7 +1033,7 @@ def detect_season(episodes, fpcalc: str, ffmpeg: str, kinds=("intro", "outro"),
             elif wins[i] is None:
                 notes[i].append(f"{ru}: нет отпечатка")
             else:
-                notes[i].append(f"{ru}: не найдено")
+                notes[i].append(missing(kind, i))
     for i, e in enumerate(eps):
         if notes[i]:
             e.note = "; ".join(([e.note] if e.note else []) + notes[i])
