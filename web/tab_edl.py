@@ -31,8 +31,6 @@ bp = Blueprint("edl", __name__)
 TABS = ("edl",)
 
 EDL_TRACK_AUTO = "Оригинал (авто)"
-# Как называть kind из edl.detect_season в строке прогресса.
-EDL_KIND_RU = {"intro": "интро", "outro": "титры"}
 PAD_KEYS = ("intro_start", "intro_end", "outro_start", "outro_end")
 
 # Границы, которые можно проверить кадром: → отступ сезона, который её двигает.
@@ -52,6 +50,25 @@ def fmt_time(s) -> str:
     h, rem = divmod(s, 3600)
     m, sec = divmod(rem, 60)
     return f"{h}:{m:02d}:{sec:02d}" if h else f"{m}:{sec:02d}"
+
+
+def fmt_exact(s) -> str:
+    """Время с сотыми долями — для полей правки и подсказок.
+
+    Граница, выставленная по кадру, лежит не на целой секунде; покажи её окном
+    правки округлённой — и «Сохранить» сдвинет то, чего не трогали.
+    """
+    if s is None:
+        return ""
+    whole, frac = divmod(int(round(max(0.0, s) * 100)), 100)
+    return fmt_time(whole) + (f".{frac:02d}".rstrip("0") if frac else "")
+
+
+def _seg_tip(seg) -> str:
+    """Подсказка у ячейки: точные границы и длина куска."""
+    if not seg:
+        return ""
+    return f"{fmt_exact(seg.start)}–{fmt_exact(seg.end)} · {seg.length:.1f} с"
 
 
 def parse_time(txt):
@@ -174,7 +191,7 @@ class EdlTab:
             old = prev.get(str(f.path))
             if old:
                 e.intro, e.outro, e.recap, e.note = old.intro, old.outro, old.recap, old.note
-                e.outro_fixed_end = old.outro_fixed_end
+                e.outro_fixed_end, e.check = old.outro_fixed_end, old.check
                 e.local_intro, e.local_outro, e.local_recap = \
                     old.local_intro, old.local_outro, old.local_recap
                 e.online_intro, e.online_outro, e.online_recap = \
@@ -279,15 +296,19 @@ class EdlTab:
                 "path": str(e.path), "file": e.path.name, "se": se,
                 "recap": f"0:00–{fmt_time(e.recap.end)}" if e.recap else "—",
                 "intro": "показ (1-я серия)" if first else _seg_txt(intro_eff),
+                "intro_tip": _seg_tip(e.intro if first else intro_eff),
                 "first": first,
                 "intro_on": _seg_txt(e.online_intro),
                 "outro": _seg_txt(outro_eff),
+                "outro_tip": _seg_tip(outro_eff),
                 "outro_on": _seg_txt(e.online_outro),
                 "edl": edl.has_external_edl(e.path),
                 "ch": e.chapters,
                 # Пусто — хвоста нет или его не видно (у файла нет статистики дорожек).
                 "tail": f"{e.tail:.0f} с" if trim.needs_trim(e.tail) else "",
                 "note": "; ".join(x for x in (e.note, e.online_note) if x),
+                # Детект просит посмотреть серию глазами — заметка оранжевым.
+                "warn": e.check,
             })
         return out
 
@@ -548,11 +569,11 @@ def episode_get():
     ep = t.by_path(replies.body().get("path"))
     return jsonify({
         "path": str(ep.path), "name": ep.path.name, "duration": ep.duration,
-        "rc": fmt_time(ep.recap.end) if ep.recap else "",
-        "is": fmt_time(ep.intro.start) if ep.intro else "",
-        "ie": fmt_time(ep.intro.end) if ep.intro else "",
-        "os": fmt_time(ep.outro.start) if ep.outro else "",
-        "oe": fmt_time(ep.outro.end) if (ep.outro and ep.outro_fixed_end) else "",
+        "rc": fmt_exact(ep.recap.end) if ep.recap else "",
+        "is": fmt_exact(ep.intro.start) if ep.intro else "",
+        "ie": fmt_exact(ep.intro.end) if ep.intro else "",
+        "os": fmt_exact(ep.outro.start) if ep.outro else "",
+        "oe": fmt_exact(ep.outro.end) if (ep.outro and ep.outro_fixed_end) else "",
     })
 
 
@@ -581,6 +602,7 @@ def episode_save():
     else:
         e.outro = None
         e.outro_fixed_end = False
+    e.check = False            # серию посмотрели и поправили руками
     return _ok()
 
 
@@ -596,13 +618,13 @@ def shift():
         delta = float(data.get("delta"))
     except (TypeError, ValueError):
         raise UserError("Нет сдвига", "Выберите кадр.")
-    new = t.pad_val(key) + delta
-    t.pad[key] = f"{new:.0f}"
+    new = round(t.pad_val(key) + delta, 2)
+    t.pad[key] = f"{new:.2f}".rstrip("0").rstrip(".")
     t.save_settings()
     name = Path(str(data.get("path", ""))).name
     label = {"intro_start": "начало интро", "intro_end": "конец интро",
              "outro_start": "начало титров", "outro_end": "конец титров"}[key]
-    t.st.log.add(f"Отступ «{label}» сдвинут на {delta:+.0f} с (теперь {new:+.0f} с) — "
+    t.st.log.add(f"Отступ «{label}» сдвинут на {delta:+.2f} с (теперь {new:+.2f} с) — "
                  f"по кадрам серии «{name}».")
     t.st.touch()
     return jsonify({"ok": True, "pad": t.pad[key]})
@@ -664,6 +686,26 @@ def frame_png(token, i):
     return send_file(io.BytesIO(png), mimetype="image/png", max_age=3600)
 
 
+@bp.post("/api/edl/cut")
+def cut():
+    """Ближайшая к моменту склейка: граница обычно стоит на смене плана, а на глаз
+    по полосе кадров в неё не попасть точнее шага полосы."""
+    t = tab()
+    data = replies.body()
+    ep = t.by_path(data.get("path"))
+    ffmpeg = edl.find_ffmpeg()
+    if not ffmpeg:
+        raise UserError("Нет ffmpeg", edl.install_hint(["ffmpeg"]))
+    try:
+        at = float(data.get("at"))
+    except (TypeError, ValueError):
+        raise UserError("Нет границы", "Укажите время границы.")
+    found = edl.nearest_cut(ffmpeg, ep.path, at)
+    if found is None:
+        return jsonify({"at": None})
+    return jsonify({"at": found, "text": fmt_exact(found), "delta": found - at})
+
+
 @bp.post("/api/edl/player")
 def player():
     """Открыть серию в плеере на секунде — только на своей машине."""
@@ -700,48 +742,54 @@ def detect():
     fpcalc, ffmpeg = edl.find_fpcalc(), edl.find_ffmpeg()
     # Свежий прогон — свежие заметки: detect_season дописывает через «; ».
     for e in scope:
-        e.note = ""
+        e.note, e.check = "", False
     seasons = edl.group_by_season([e.path for e in scope])
     by_path = {str(e.path): e for e in scope}
-    total = len(scope) * 2                                    # intro + outro
     prefer = t.prefer_lang()
     win_in, win_out = t.window_val("intro"), t.window_val("outro")
+    # Точный конец титров нужен, только когда пропуск на нём и закончится.
+    outro_end = not t.outro_to_end
     st.log.add(f"АВТОДЕТЕКТ по {t.scope_word(data, len(scope))}: сезонов {len(seasons)}, "
                f"дорожка: {t.track}, окно {win_in:.0f}/{win_out:.0f} с…")
     # Отпечатки переживают прогон: повторный детект идёт из кэша, не вычитывая
     # гигабайты с диска или сетевой шары заново.
     cache = paths.cache_dir() / "fingerprints"
     stats: dict = {}
+    order = sorted(seasons.items(), key=lambda kv: (kv[0] is None, kv[0] or 0))
+    scale = 1000
 
     def work(job):
-        done = [0]
-
-        def progress(kind, i, n, path):
-            done[0] += 1
-            job.progress(done[0], total,
-                         f"{EDL_KIND_RU.get(kind, kind)} {done[0]}/{total}: {Path(path).name}")
-
-        job.progress(0, total, "чтение звука…")
+        job.progress(0, scale, "чтение звука…")
         edl.prune_cache(cache)
-        for season, eps_paths in sorted(seasons.items(), key=lambda kv: (kv[0] is None, kv[0] or 0)):
+        for num, (season, eps_paths) in enumerate(order):
             if job.cancelled():
                 break
             eps = [by_path[str(p)] for p in eps_paths]
+            head = f"сезон {season} · " if len(order) > 1 and season is not None else ""
+
+            def progress(frac, text, num=num, head=head):
+                job.progress((num + frac) / len(order) * scale, scale, head + text)
+
             edl.detect_season(eps, fpcalc, ffmpeg, prefer_lang=prefer, progress=progress,
                               stop=job.cancelled, intro_window=win_in, outro_window=win_out,
-                              cache_dir=cache, stats=stats)
+                              cache_dir=cache, stats=stats, outro_end=outro_end)
 
     def done(job, _):
         fi = sum(1 for e in scope if e.intro)
         fo = sum(1 for e in scope if e.outro)
+        look = sum(1 for e in scope if e.check)
         n = len(scope)
         cached = (f" Отпечатков из кэша: {stats.get('cached', 0)} из {stats['total']}."
                   if stats.get("total") else "")
+        exact = (f" По кадрам сверено границ: {stats.get('exact', 0)} из {stats['bounds']}."
+                 if stats.get("bounds") else "")
         if job.cancelled():
             msg = f"Детект отменён. Найдено до отмены: интро {fi}/{n}, титры {fo}/{n}.{cached}"
         else:
-            msg = f"Детект готов: интро {fi}/{n}, титры {fo}/{n}.{cached}"
-        st.log.add(msg + ("" if job.cancelled() else " Проверьте таблицу и при нужде поправьте."))
+            msg = f"Детект готов: интро {fi}/{n}, титры {fo}/{n}.{exact}{cached}"
+            if look:
+                msg += f" Посмотрите глазами: {look} (заметка оранжевым)."
+        st.log.add(msg + ("" if job.cancelled() or look else " Проверьте таблицу и при нужде поправьте."))
         job.summary = msg
         # Снимок локального детекта — чтобы «Вернуть локальные» восстанавливал именно
         # его, даже если активные значения потом заменили онлайновыми.

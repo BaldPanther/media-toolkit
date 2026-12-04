@@ -7,9 +7,10 @@ break): Kodi авто-пропускает сегмент один раз за �
 См. https://kodi.wiki/view/Edit_decision_list.
 
 Модуль делится на две части:
-  - каркас (этот код): парсинг S/E, группировка по сезонам, padding, запись .edl,
-    фича «первая серия сезона» (интро оставляем видимым);
-  - автодетект (`detect.py`-логика ниже): аудио-фингерпринтинг через fpcalc.
+  - каркас: парсинг S/E, группировка по сезонам, padding, запись .edl, фича «первая
+    серия сезона» (интро оставляем видимым);
+  - автодетект (detect_season внизу): достаёт из файлов звук и кадры (ffmpeg, fpcalc)
+    и раскладывает найденное по сериям. Сам поиск общего куска — в detect.py.
 
 Каркас не зависит ни от fpcalc, ни от numpy и пригоден для юнит-тестов.
 """
@@ -27,6 +28,8 @@ import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import dataclass, field
 from pathlib import Path
+
+import detect
 
 # action 3 = commercial break: авто-пропуск один раз, с возможностью отмотать назад.
 EDL_ACTION_SKIP = 3
@@ -127,6 +130,7 @@ class EpisodeEdl:
     outro_fixed_end: bool = False
     recap: Segment | None = None      # начальный recap «в предыдущих сериях» (0..X), вручную
     note: str = ""                    # диагностика детекта (для показа в таблице)
+    check: bool = False               # детект просит посмотреть серию глазами (см. note)
     chapters: int = 0                 # сколько глав уже в файле (из скана, см. core.MkvFile)
     tail: float | None = None         # на сколько файл длиннее своего видео (см. trim.py)
 
@@ -421,23 +425,22 @@ def pick_audio_index(langs, prefer_lang: str | None = None) -> int:
 # --------------------------------------------------------------------------- #
 #
 # Идея (как в Jellyfin intro-skipper): интро и титры — это повторяющийся между
-# сериями сезона аудио-сегмент. Для каждой серии берём окно у начала (интро) и у
-# конца (титры), считаем Chromaprint-отпечаток и ищем самый длинный совпадающий
-# кусок относительно эталонной серии — со сдвигом, чтобы поймать «плавающую» из-за
-# cold open заставку. Отпечаток нечувствителен к языку визуальных титров (сравнение
-# идёт по звуку), поэтому мультиязычные титры детектируются по общей музыке.
+# сериями сезона кусок. Для каждой серии берём окно у начала (интро) и у конца
+# (титры), считаем Chromaprint-отпечаток звука и ищем кусок, общий с другими
+# сериями, — со сдвигом, чтобы поймать «плавающую» из-за cold open заставку. Потом
+# границы сверяются по кадрам: звук даёт их с точностью около секунды, картинка —
+# до кадра. Как именно — в detect.py; здесь извлечение и раскладка по сериям.
 
 _CREATE_NO_WINDOW = 0x08000000 if os.name == "nt" else 0
-_IPS_FALLBACK = 8.0            # отпечатков в секунду, если не удалось откалибровать
 
 # Параметры детекта по умолчанию (подобраны под сериалы/мультсериалы ~20–45 мин).
+# Пороги сравнения — в detect.py.
 INTRO_WINDOW = 240.0          # сек от начала, где ищем интро
 OUTRO_WINDOW = 240.0          # сек от конца, где ищем титры
-MAX_SHIFT_S = 150.0           # макс. относительный сдвиг сегмента между сериями
-BIT_THR = 11                  # порог различия отпечатков (из 32 бит) для «похожи»
-                              # (выше — точнее старт и шире покрытие; ~18+ даёт ложные)
-MIN_LEN_S = 10.0              # короче — не считаем интро/титрами
-SNAP_END_S = 20.0            # если титры кончаются ближе к концу файла — тянем до конца
+WIDE_INTRO = 600.0            # окно для серий, где заставка в обычном не нашлась
+WIDE_OUTRO = 420.0
+SNAP_END_S = 20.0             # если титры кончаются ближе к концу файла — тянем до конца
+TAIL_EXTRA_S = 20.0           # после титров осталось на столько больше обычного — там, похоже, сцена
 
 
 def _run(args: list[str]) -> subprocess.CompletedProcess:
@@ -456,19 +459,19 @@ def _run(args: list[str]) -> subprocess.CompletedProcess:
 # повторный запуск и подбор порогов становятся мгновенными.
 #
 # В ключ входит всё, от чего отпечаток зависит: файл (путь, размер, время правки),
-# номер дорожки и границы окна. Пороги сравнения (BIT_THR и прочие) в ключ не
-# входят намеренно — на извлечение они не влияют, и крутить их можно бесплатно.
+# номер дорожки и границы окна. Пороги сравнения в ключ не входят намеренно — на
+# извлечение они не влияют, и крутить их можно бесплатно.
 
 CACHE_TTL_DAYS = 90            # записи, которых столько не касались, удаляем
 
 
-def _cache_key(path, window: float, from_end: bool, audio_index: int) -> str | None:
+def _cache_key(path, start: float, length: float, audio_index: int) -> str | None:
     try:
         st = os.stat(path)
     except OSError:
         return None
-    raw = (f"{os.fspath(path)}|{st.st_size}|{st.st_mtime_ns}"
-           f"|{audio_index}|{window:.0f}|{int(from_end)}")
+    raw = (f"v2|{os.fspath(path)}|{st.st_size}|{st.st_mtime_ns}"
+           f"|{audio_index}|{start:.3f}|{length:.0f}")
     return hashlib.sha1(raw.encode("utf-8")).hexdigest()
 
 
@@ -522,43 +525,38 @@ def prune_cache(cache_dir, ttl_days: int = CACHE_TTL_DAYS) -> int:
     return removed
 
 
-def _extract_fp(ffmpeg: str, fpcalc: str, path, window: float, from_end: bool,
+def _extract_fp(ffmpeg: str, fpcalc: str, path, start: float, length: float,
                 audio_index: int = 0, cache_dir=None):
-    """Отпечаток окна аудио → (np.uint32 array | None, reported_duration, из_кэша).
+    """Отпечаток куска звука [start, start + length) → (np.uint32 array | None, из_кэша).
 
     cache_dir=None отключает кэш и всегда считает заново.
     """
     import numpy as np
-    key = _cache_key(path, window, from_end, audio_index) if cache_dir else None
+    key = _cache_key(path, start, length, audio_index) if cache_dir else None
     if key:
         hit = _cache_load(cache_dir, key)
         if hit is not None:
-            return hit[0], hit[1], True
+            return hit[0], True
 
     tmp = tempfile.NamedTemporaryFile(suffix=".wav", delete=False)
     tmp.close()
     try:
-        pos = ["-sseof", f"-{window:.0f}"] if from_end else ["-ss", "0"]
-        cp = _run([ffmpeg, "-v", "error", *pos, "-i", str(path), "-t", f"{window:.0f}",
-                   "-map", f"0:a:{audio_index}", "-ac", "1", "-ar", "11025", "-y", tmp.name])
+        # Начало куска — секундой файла, а не «столько-то от конца»: так известно
+        # точно, какому моменту файла соответствует каждый отпечаток.
+        cp = _run([ffmpeg, "-v", "error", "-ss", f"{max(0.0, start):.3f}", "-i", str(path),
+                   "-t", f"{length:.0f}", "-map", f"0:a:{audio_index}", "-ac", "1",
+                   "-ar", "11025", "-y", tmp.name])
         if cp.returncode != 0:
-            return None, None, False
+            return None, False
         cp2 = _run([fpcalc, "-raw", "-length", "100000", tmp.name])
-        out = cp2.stdout.decode("utf-8", "replace")
         fp = None
-        dur = None
-        for line in out.splitlines():
+        for line in cp2.stdout.decode("utf-8", "replace").splitlines():
             if line.startswith("FINGERPRINT="):
                 vals = line[len("FINGERPRINT="):].split(",")
                 fp = np.array([int(x) for x in vals if x], dtype=np.uint32)
-            elif line.startswith("DURATION="):
-                try:
-                    dur = float(line[len("DURATION="):])
-                except ValueError:
-                    pass
         if key and fp is not None:
-            _cache_store(cache_dir, key, fp, dur)
-        return fp, dur, False
+            _cache_store(cache_dir, key, fp, length)
+        return fp, False
     finally:
         try:
             os.unlink(tmp.name)
@@ -687,107 +685,93 @@ def open_in_player(path, at: float) -> str | None:
     return name
 
 
-def _longest_run(mask) -> tuple[int, int]:
-    """Самый длинный непрерывный True в булевом массиве → (длина, индекс начала)."""
-    import numpy as np
-    if not mask.any():
-        return 0, 0
-    edges = np.flatnonzero(np.diff(np.concatenate(([0], mask.view(np.int8), [0]))))
-    starts, ends = edges[0::2], edges[1::2]
-    lens = ends - starts
-    k = int(lens.argmax())
-    return int(lens[k]), int(starts[k])
+# --------------------------------------------------------------------------- #
+# Кадры для сверки границ
+# --------------------------------------------------------------------------- #
+
+_PTS_TIME = re.compile(rb"pts_time:\s*(-?[0-9.]+)")
 
 
-def _best_common(a, b, max_shift: int, bit_thr: int) -> tuple[int, int]:
-    """Самый длинный общий сегмент a и b по всем сдвигам.
+def grab_gray(ffmpeg: str, path, t0: float, t1: float):
+    """Все кадры куска видео маленькими серыми картинками → (времена, кадры) или None.
 
-    Возвращает (длина_в_отпечатках, старт_в_координатах_a).
+    Время кадра — его метка в файле (showinfo), а не «номер ÷ частота»: у видео с
+    переменной частотой кадров счёт по номеру уплывает.
     """
     import numpy as np
-    na, nb = len(a), len(b)
-    best_len = best_a = 0
-    for off in range(-max_shift, max_shift + 1):
-        a_s, b_s = (0, off) if off >= 0 else (-off, 0)
-        ln = min(na - a_s, nb - b_s)
-        if ln <= best_len:
-            continue
-        d = np.bitwise_count(a[a_s:a_s + ln] ^ b[b_s:b_s + ln])
-        rl, rs = _longest_run(d <= bit_thr)
-        if rl > best_len:
-            best_len, best_a = rl, a_s + rs
-    return best_len, best_a
+    w, h = detect.FRAME_W, detect.FRAME_H
+    t0 = max(0.0, t0)
+    if t1 - t0 < 0.1:
+        return None
+    cp = _run([ffmpeg, "-hide_banner", "-nostats", "-loglevel", "info", "-ss", f"{t0:.3f}",
+               "-copyts", "-i", str(path), "-to", f"{t1:.3f}", "-map", "0:v:0", "-an", "-sn", "-dn",
+               "-vf", f"scale={w}:{h}:flags=area,format=gray,showinfo=checksum=0",
+               "-fps_mode", "passthrough", "-f", "rawvideo", "-"])
+    if cp.returncode != 0 or not cp.stdout:
+        return None
+    times = np.array([float(x) for x in _PTS_TIME.findall(cp.stderr)])
+    n = min(len(cp.stdout) // (w * h), len(times))
+    if n < 2:
+        return None
+    frames = np.frombuffer(cp.stdout, dtype=np.uint8)[:n * w * h].reshape(n, h, w)
+    return times[:n], frames
 
 
-def _assign(eps, fps, durs, kind, from_end, window,
-            max_shift_s, bit_thr, min_len_s):
-    """Проставляет ep.intro/ep.outro по КОНСЕНСУСУ нескольких сравнений.
+def nearest_cut(ffmpeg: str, path, at: float, radius: float = 2.0) -> float | None:
+    """Ближайшая к моменту склейка — время первого кадра нового плана — или None."""
+    got = grab_gray(ffmpeg, path, at - radius - 0.5, at + radius + 0.5)
+    if got is None:
+        return None
+    cuts = [c for c in detect.find_cuts(*got) if abs(c - at) <= radius]
+    return min(cuts, key=lambda c: abs(c - at)) if cuts else None
 
-    Каждую серию сравниваем с набором «якорей» (другие серии сезона) и берём
-    медиану найденных границ. Так один атипичный эпизод не сбивает результат, а
-    сегмент находится даже там, где сравнение с единственным эталоном промахивалось.
-    """
+
+# --------------------------------------------------------------------------- #
+# Детект сезона
+# --------------------------------------------------------------------------- #
+
+KIND_RU = {"intro": "интро", "outro": "титры"}
+
+
+def _clock(s: float) -> str:
+    s = max(0, int(round(s)))
+    return f"{s // 60}:{s % 60:02d}"
+
+
+def _long_tails(group, eps) -> tuple[dict, float]:
+    """У каких серий после титров осталось заметно больше обычного → ({серия: хвост}, обычный хвост)."""
     import numpy as np
-    valid = [i for i, f in enumerate(fps) if f is not None and len(f) > 2]
-    if len(valid) < 2:
-        for e in eps:
-            e.note = (e.note + "; " if e.note else "") + f"{kind}: мало отпечатков"
-        return
-    # На длинных сезонах ограничиваем число якорей (скорость), разбрасывая по сезону.
-    anchors = valid if len(valid) <= 8 else valid[:: max(1, len(valid) // 8)]
-
-    for i, e in enumerate(eps):
-        fp = fps[i]
-        if fp is None or len(fp) <= 2:
-            e.note = (e.note + "; " if e.note else "") + f"{kind}: нет отпечатка"
-            continue
-        ips = (len(fp) / durs[i]) if durs[i] else _IPS_FALLBACK
-        ms = int(max_shift_s * ips)
-        starts, ends = [], []
-        for j in anchors:
-            if j == i:
-                continue
-            pfp = fps[j]
-            if pfp is None or len(pfp) <= 2:
-                continue
-            rl, a_s = _best_common(fp, pfp, ms, bit_thr)
-            if rl / ips >= min_len_s:
-                starts.append(a_s)
-                ends.append(a_s + rl)
-        if not starts:
-            e.note = (e.note + "; " if e.note else "") + f"{kind}: не найдено"
-            continue
-        start_t = float(np.median(starts)) / ips
-        end_t = float(np.median(ends)) / ips
-        if from_end:
-            base = (e.duration - durs[i]) if (e.duration and durs[i]) else \
-                   ((e.duration - window) if e.duration else 0.0)
-            seg = Segment(base + start_t, base + end_t)
-            if e.duration and 0 <= e.duration - seg.end < SNAP_END_S:
-                seg.end = e.duration
-        else:
-            seg = Segment(start_t, end_t)
-        setattr(e, kind, seg)
+    tails = {k: eps[k].duration - (group.end + off) for k, off in group.members.items()
+             if k >= 0 and eps[k].duration}
+    if len(tails) < 3 or group.open_end:
+        return {}, 0.0
+    usual = float(np.median(list(tails.values())))
+    return {k: t for k, t in tails.items() if t - usual > TAIL_EXTRA_S}, usual
 
 
 def detect_season(episodes, fpcalc: str, ffmpeg: str, kinds=("intro", "outro"),
                   intro_window=INTRO_WINDOW, outro_window=OUTRO_WINDOW,
-                  max_shift_s=MAX_SHIFT_S, bit_thr=BIT_THR, min_len_s=MIN_LEN_S,
                   prefer_lang: str | None = None, progress=None, stop=None,
-                  cache_dir=None, stats=None):
-    """Проставляет intro/outro для серий ОДНОГО сезона по аудио-фингерпринтингу.
+                  cache_dir=None, stats=None, video: bool = True, outro_end: bool = False,
+                  fingerprint=None, frames=None):
+    """Проставляет intro/outro для серий ОДНОГО сезона.
 
-    episodes — список EpisodeEdl (желательно одного сезона, отсортированы).
-    prefer_lang — язык дорожки для детекта (None = «оригинал (авто)», см.
-    pick_audio_index). progress(kind, i, total, path) — колбэк по завершении
-    каждого отпечатка (i — число готовых). stop() -> True прерывает работу:
-    недосчитанный kind не проставляется, уже готовые остаются. Заполняет
-    ep.intro/ep.outro и ep.note; возвращает тот же список.
+    episodes — список EpisodeEdl (одного сезона, отсортированы). prefer_lang — язык
+    дорожки для детекта (None = «оригинал (авто)», см. pick_audio_index).
+    progress(доля 0..1, текст) — ход работы. stop() -> True прерывает работу: сезон
+    остаётся как был. Заполняет ep.intro/ep.outro, ep.note и ep.check; возвращает
+    тот же список.
+
+    video — сверять границы по кадрам; outro_end — нужен точный конец титров (галка
+    «титры до конца файла» снята), а не только их начало.
 
     cache_dir — куда складывать отпечатки (None = считать всё заново). stats —
-    словарь, в который дописываются ключи «cached» и «total»: сколько окон взято
-    из кэша и сколько всего. Обновляется из потока, который зовёт detect_season,
-    поэтому блокировка не нужна.
+    словарь, в который дописываются «cached» и «total» (сколько окон звука взято из
+    кэша и сколько всего), «bounds» и «exact» (сколько границ поставлено и сколько
+    из них сверено по кадрам).
+
+    fingerprint(ep, start, length) и frames(ep, t0, t1) — подмена извлечения звука
+    и кадров (для тестов): отпечаток или None, (времена, кадры) или None.
     """
     eps = list(episodes)
     n = len(eps)
@@ -795,42 +779,254 @@ def detect_season(episodes, fpcalc: str, ffmpeg: str, kinds=("intro", "outro"),
         for e in eps:
             e.note = "нужно ≥2 серий в сезоне"
         return eps
-    for kind in kinds:
-        if stop and stop():
-            return eps
-        from_end = kind == "outro"
-        window = outro_window if from_end else intro_window
-        fps: list = [None] * n
-        durs: list = [None] * n
+    stats = stats if stats is not None else {}
+    stopped = stop or (lambda: False)
+    # ffmpeg и fpcalc — внешние процессы, гоним пачкой; ffmpeg CPU-тяжёлый, поэтому
+    # пул скромнее, чем при скане.
+    workers = min(4, os.cpu_count() or 1)
+    audio_share, wide_share = (0.45, 0.55) if video else (0.85, 1.0)
 
-        def extract(i, from_end=from_end, window=window):
+    def say(frac: float, text: str) -> None:
+        if progress:
+            progress(min(1.0, frac), text)
+
+    def windows(kind: str, length: float, who, f0: float, f1: float, label: str):
+        """Отпечатки окон серий who → {серия: Window | None}; None — работу прервали."""
+        def one(i):
             e = eps[i]
-            idx = pick_audio_index(e.audio_langs, prefer_lang)
-            return _extract_fp(ffmpeg, fpcalc, e.path, window, from_end, idx, cache_dir)
+            start = 0.0
+            if kind == "outro":
+                if not e.duration:
+                    return None, False
+                start = max(0.0, e.duration - length)
+            if fingerprint:
+                fp, cached = fingerprint(e, start, length), False
+            else:
+                idx = pick_audio_index(e.audio_langs, prefer_lang)
+                fp, cached = _extract_fp(ffmpeg, fpcalc, e.path, start, length, idx, cache_dir)
+            win = detect.Window(fp, start, e.duration) if fp is not None and len(fp) > 2 else None
+            return win, cached
 
-        # ffmpeg+fpcalc — внешние процессы, гоним пачкой; ffmpeg CPU-тяжёлый,
-        # поэтому пул скромнее, чем при скане.
-        cancelled = False
-        with ThreadPoolExecutor(max_workers=min(4, os.cpu_count() or 1)) as ex:
-            futures = {ex.submit(extract, i): i for i in range(n)}
-            done = 0
-            for fut in as_completed(futures):
-                if stop and stop():
-                    cancelled = True
+        out = {}
+        who = list(who)
+        with ThreadPoolExecutor(max_workers=workers) as ex:
+            futures = {ex.submit(one, i): i for i in who}
+            for done, fut in enumerate(as_completed(futures), 1):
+                if stopped():
                     for f in futures:
                         f.cancel()
-                    break
+                    return None
                 i = futures[fut]
-                fps[i], durs[i], from_cache = fut.result()
-                if stats is not None:
-                    stats["total"] = stats.get("total", 0) + 1
-                    stats["cached"] = stats.get("cached", 0) + int(from_cache)
-                done += 1
-                if progress:
-                    progress(kind, done, n, eps[i].path)
-        if cancelled:
-            # _assign по неполному набору дал бы кривые медианы — не проставляем.
+                out[i], cached = fut.result()
+                stats["total"] = stats.get("total", 0) + 1
+                stats["cached"] = stats.get("cached", 0) + int(cached)
+                say(f0 + (f1 - f0) * done / len(who), f"{label} {done}/{len(who)}: {eps[i].path.name}")
+        return out
+
+    # 1. Звук: окна всех серий, группы с общей заставкой.
+    found: dict = {}
+    for k, kind in enumerate(kinds):
+        length = intro_window if kind == "intro" else outro_window
+        got = windows(kind, length, range(n), audio_share * k / len(kinds),
+                      audio_share * (k + 1) / len(kinds),
+                      "звук начала" if kind == "intro" else "звук конца")
+        if got is None:
             return eps
-        _assign(eps, fps, durs, kind, from_end, window,
-                max_shift_s, bit_thr, min_len_s)
+        wins = [got.get(i) for i in range(n)]
+        hits, groups = detect.match_season(wins)
+        found[kind] = (wins, hits, groups, {})
+
+    # 2. Серии, где в обычном окне заставки нет: она может идти позже (длинное
+    #    вступление) — ищем уже известный кусок в окне пошире.
+    for kind in kinds:
+        wins, hits, groups, wide = found[kind]
+        length = intro_window if kind == "intro" else outro_window
+        wide_len = WIDE_INTRO if kind == "intro" else WIDE_OUTRO
+        who = [i for i in range(n) if wins[i] is not None and (hits[i] is None or hits[i].group < 0)]
+        if not groups or not who or wide_len < length + 30:
+            continue
+        got = windows(kind, wide_len, who, audio_share, wide_share, "широкое окно")
+        if got is None:
+            return eps
+        for i, win in got.items():
+            if win is None:
+                continue
+            wide[i] = win
+            for gid, g in enumerate(groups):
+                res = detect.match_template(win, g, wins[g.ref], gid)
+                if res:
+                    hits[i], g.members[i] = res
+                    break
+
+    # 3. Титров в конце нет, а звучит там опенинг (первая серия, финал): серия
+    #    входит в группу опенинга своим концом — под ключом −(номер + 1).
+    cross: dict = {}
+    if "intro" in found and "outro" in found:
+        wins_i, _, groups_i, _ = found["intro"]
+        wins_o, hits_o, _, wide_o = found["outro"]
+        for i in range(n):
+            if hits_o[i] is not None and hits_o[i].group >= 0:
+                continue
+            for win in (wide_o.get(i), wins_o[i]):
+                if win is None or i in cross:
+                    continue
+                for gid, g in enumerate(groups_i):
+                    res = detect.match_template(win, g, wins_i[g.ref], gid)
+                    if res:
+                        cross[i] = (gid, res[1])
+                        g.members[-(i + 1)] = res[1]
+                        break
+
+    # 4. Картинка: сверка границ групп по кадрам.
+    tails = ({gid: _long_tails(g, eps) for gid, g in enumerate(found["outro"][2])}
+             if "outro" in found else {})
+    refined: dict = {}
+    if video:
+        def frames_fn(reqs):
+            def one(req):
+                key, t0, t1 = req
+                e = eps[key] if key >= 0 else eps[-key - 1]
+                if e.duration:
+                    t1 = min(t1, e.duration)
+                if stopped():
+                    return None
+                return frames(e, t0, t1) if frames else grab_gray(ffmpeg, e.path, t0, t1)
+            with ThreadPoolExecutor(max_workers=workers) as ex:
+                return list(ex.map(one, reqs))
+
+        jobs = []
+        for kind in kinds:
+            for gid, g in enumerate(found[kind][2]):
+                if len(g.members) < 2:
+                    continue
+                jobs.append((kind, gid, "start"))
+                # Конец титров нужен, только когда пропуск на нём и кончится: галка
+                # «до конца файла» снята или после титров у какой-то серии сцена.
+                if kind == "intro" or (not g.open_end and (outro_end or tails[gid][0])):
+                    jobs.append((kind, gid, "end"))
+        for num, (kind, gid, side) in enumerate(jobs):
+            if stopped():
+                return eps
+            g = found[kind][2][gid]
+            say(wide_share + (1 - wide_share) * num / len(jobs),
+                f"кадры {num + 1}/{len(jobs)}: {KIND_RU[kind]}, "
+                f"{'начало' if side == 'start' else 'конец'} — серий {len(g.members)}")
+            refined[(kind, gid, side)] = detect.refine_boundary(
+                g.members, g.start if side == "start" else g.end, side, frames_fn, stop=stop,
+                inner_limit=max(10.0, min(80.0, g.length - 5.0)))
+    if stopped():
+        return eps
+
+    # 5. Раскладка по сериям.
+    notes: dict = {i: [] for i in range(n)}
+
+    def bounds(kind: str, gid: int, key: int, off: float, hit):
+        """Границы серии в группе → ((начало, конец, сверено, сверено), заметки) или (None, заметки)."""
+        g = found[kind][2][gid]
+        rs, re_ = refined.get((kind, gid, "start")), refined.get((kind, gid, "end"))
+        what = "заставки" if kind == "intro" else "титров"
+        start = hit.own_start if hit is not None and hit.own_start is not None else g.start + off
+        end = hit.own_end if hit is not None and hit.own_end is not None else g.end + off
+        out, exact_s, exact_e = [], False, False
+        if rs is not None:
+            if key in rs.times:
+                # Сошлась с остальными позже — на секунду-другую это обычное дело
+                # (у серии свой наплыв), а на десятки секунд — титры поверх сцены.
+                if key in rs.joined and abs(rs.times[key] - start) > 3.0:
+                    out.append(f"картинка {what} началась на {abs(rs.times[key] - start):.0f} с "
+                               "позже музыки — проверьте")
+                start, exact_s = rs.times[key], True
+            elif key in rs.rejected:
+                if key not in rs.dark:
+                    return None, [f"музыка {what} идёт поверх сцены — пропуск не поставлен"]
+                out.append("титры списком на чёрном — границы по звуку")
+        if re_ is not None and key in re_.times:
+            end, exact_e = re_.times[key], True
+        if exact_s and exact_e and key not in rs.joined and key not in re_.joined:
+            # Одна граница на склейке, другая нет (наплыв, мелькание): вторую берём
+            # от первой через общую длину — у серий группы она одна.
+            length = re_.tau - rs.tau
+            if key in re_.snapped and key not in rs.snapped:
+                start = end - length
+            elif key in rs.snapped and key not in re_.snapped:
+                end = start + length
+        if not exact_s and hit is not None and hit.own_start is not None:
+            out.append(f"начало на {abs(start - g.start - off):.0f} с "
+                       f"{'позже' if start > g.start + off else 'раньше'}, чем в сезоне, — проверьте")
+        if not exact_e and hit is not None and hit.own_end is not None:
+            out.append(f"конец на {abs(end - g.end - off):.0f} с "
+                       f"{'позже' if end > g.end + off else 'раньше'}, чем в сезоне, — проверьте")
+        if video and not exact_s and not out:
+            out.append("начало по звуку")
+        return (start, end, exact_s, exact_e), out
+
+    def put(kind: str, i: int, start: float, end: float, exact_s: bool, exact_e: bool,
+            fixed_end: bool = False, to_end: bool = False) -> bool:
+        e = eps[i]
+        start = 0.0 if start < 0.3 else start
+        if e.duration:
+            end = min(end, e.duration)
+            if kind == "outro" and not fixed_end and (
+                    to_end or (not outro_end and e.duration - end < SNAP_END_S)):
+                end, exact_e = e.duration, True
+        if end - start < 1.0:
+            return False
+        seg = Segment(round(start, 3), round(end, 3))
+        if kind == "intro":
+            e.intro = seg
+        else:
+            e.outro, e.outro_fixed_end = seg, fixed_end
+        stats["bounds"] = stats.get("bounds", 0) + 2
+        stats["exact"] = stats.get("exact", 0) + int(exact_s) + int(exact_e)
+        return True
+
+    for kind in kinds:
+        wins, hits, groups, _ = found[kind]
+        ru = KIND_RU[kind]
+        for gid, g in enumerate(groups):
+            long_tail, usual = tails.get(gid, ({}, 0.0)) if kind == "outro" else ({}, 0.0)
+            for key, off in g.members.items():
+                if key < 0:
+                    continue
+                res, why = bounds(kind, gid, key, off, hits[key])
+                if res is None:
+                    notes[key] += [f"{ru}: {w}" for w in why]
+                    eps[key].check = True
+                    continue
+                start, end, exact_s, exact_e = res
+                fixed = key in long_tail
+                if not put(kind, key, start, end, exact_s, exact_e, fixed_end=fixed, to_end=g.open_end):
+                    notes[key].append(f"{ru}: не найдено")
+                    continue
+                if fixed:
+                    why.append(f"после титров ещё {_clock(eps[key].duration - end)} (обычно "
+                               f"{_clock(usual)}) — оставлено, проверьте")
+                if why and why != ["начало по звуку"]:
+                    eps[key].check = True
+                notes[key] += [f"{ru}: {w}" for w in why]
+        for i in range(n):
+            hit = hits[i]
+            if hit is not None and hit.group >= 0:
+                continue
+            if kind == "outro" and i in cross:
+                gid, off = cross[i]
+                res, why = bounds("intro", gid, -(i + 1), off, None)
+                eps[i].check = True
+                if res is None:
+                    notes[i].append("титры: в конце серии музыка опенинга поверх сцены — "
+                                    "пропуск не поставлен")
+                elif put(kind, i, *res):
+                    notes[i] += ["титры: в конце серии идёт опенинг — проверьте"] + [
+                        f"титры: {w}" for w in why if w != "начало по звуку"]
+                continue
+            if hit is not None and put(kind, i, hit.start, hit.end, False, False, to_end=hit.open_end):
+                notes[i].append(f"{ru}: с сезоном совпал только кусок — проверьте")
+                eps[i].check = True
+            elif wins[i] is None:
+                notes[i].append(f"{ru}: нет отпечатка")
+            else:
+                notes[i].append(f"{ru}: не найдено")
+    for i, e in enumerate(eps):
+        if notes[i]:
+            e.note = "; ".join(([e.note] if e.note else []) + notes[i])
     return eps

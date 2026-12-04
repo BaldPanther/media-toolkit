@@ -12,6 +12,18 @@ const fmt = {
     const mm = String(m).padStart(h ? 2 : 1, "0"), ss = String(sec).padStart(2, "0");
     return h ? `${h}:${mm}:${ss}` : `${mm}:${ss}`;
   },
+  // То же с сотыми долями, если они есть: «2:21.14». Граница, выставленная по
+  // кадру, лежит не на целой секунде — округлять её нельзя.
+  exact(s) {
+    if (s === null || s === undefined || Number.isNaN(s)) return "—";
+    const cs = Math.round(Math.max(0, s) * 100), frac = cs % 100;
+    return fmt.time((cs - frac) / 100) + (frac ? "." + String(frac).padStart(2, "0").replace(/0$/, "") : "");
+  },
+  // Сдвиг в секундах со знаком: «+2», «−0.25».
+  delta(d) {
+    const v = Math.round(d * 100) / 100;
+    return (v >= 0 ? "+" : "−") + String(Math.abs(v));
+  },
   // Время строки журнала.
   clock(t) {
     const d = new Date(t * 1000);

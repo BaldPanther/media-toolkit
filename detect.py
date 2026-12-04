@@ -1,0 +1,768 @@
+"""Поиск заставок и титров: общий звук серий сезона и сверка границ по кадрам.
+
+Заставка и титры — кусок, который повторяется из серии в серию. Ищется он в два
+приёма.
+
+1. Звук. Отпечатки Chromaprint окон серий совмещаются попарно, сезон делится на
+   группы серий с одной и той же заставкой (опенинг меняется и посреди сезона).
+   У группы есть эталонная серия и общие границы — одни на всех, поэтому и длина
+   заставки у серий группы одна. Заставка, не влезшая в окно, достраивается по
+   эталону.
+2. Картинка. Звук знает границу с точностью около секунды и не отличает заставку
+   от карточки с названием серии под тот же джингл, а озвучку поверх титров
+   принимает за начало серии. Кадры вокруг границы сравниваются между сериями:
+   где они у серий одни и те же — заставка, где разные — серия. Граница ставится
+   на склейку, общую для серий, с точностью до кадра.
+
+Модуль не знает ни про файлы, ни про ffmpeg: на вход — отпечатки и функция,
+отдающая кадры. Поэтому он целиком проверяется тестами на придуманных данных.
+"""
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+
+# Chromaprint считает отпечаток по звуку 11025 Гц с шагом 1365 отсчётов (треть
+# кадра в 4096). Это и есть точный масштаб времени; делить длину отпечатка на
+# длительность окна нельзя — отпечаток короче окна на длину своего кадра (~2,7 с).
+IPS = 11025 / 1365
+
+BIT_THR = 11                   # отпечатки «похожи», если различаются не больше чем в стольких битах из 32
+MIN_LEN_S = 10.0               # общий кусок короче — не заставка
+W_CLIP = 6.0                   # вклад одного отпечатка в сумму совпадения не больше этого
+MIN_DENSITY = 2.5              # средний вклад отпечатка в найденном куске не меньше этого
+SNAP_TOL_S = 3.0               # своя граница серии ближе этого к общей — берётся общая
+MAX_ANCHORS = 8                # со сколькими сериями сезона сравнивается каждая
+EDGE = 3                       # ближе стольких отпечатков к краю окна — кусок обрезан окном
+
+# Кадры
+GRID = 0.04                    # шаг сетки, на которую кладутся кадры серий, с
+FRAME_W, FRAME_H = 32, 18      # размер кадра для сравнения
+SIM_THR = 6.0                  # средняя разница яркости (0–255): ниже — кадр тот же…
+SIM_REL = 0.25                 # …и не больше этой доли контраста кадра: на чёрном фоне с
+SIM_FLAT = 1.5                 # мелким текстом (разным у серий) разница мала сама по себе
+MAJORITY = 0.6                 # какая доля серий должна показывать один и тот же кадр
+CUT_THR = 18.0                 # скачок между соседними кадрами: выше — склейка
+PROBE = 6                      # по скольким сериям ищется общая граница
+ALIGN_STEPS = 25               # подгонка серии к эталону по кадрам: до стольких шагов сетки (±1 с)
+CORR_THR = 0.85                # рисунок кадров совпадает (корреляция), хотя яркость другая
+DARK_LUMA = 32.0               # средняя яркость кадра ниже — чёрный фон (титры списком)
+SEARCH_OUT_S = 100.0           # на сколько картинка может увести границу наружу от звука
+SEARCH_IN_START_S = 40.0       # … и внутрь: начало
+SEARCH_IN_END_S = 20.0         # … и внутрь: конец
+
+
+# --------------------------------------------------------------------------- #
+# Звук: совмещение двух отпечатков
+# --------------------------------------------------------------------------- #
+
+@dataclass
+class Window:
+    """Отпечаток окна одной серии."""
+    fp: object                 # np.ndarray uint32
+    base: float                # секунда файла, с которой начинается окно
+    duration: float | None = None      # длительность файла
+
+    def __len__(self) -> int:
+        return len(self.fp)
+
+    @property
+    def end(self) -> float:
+        return self.base + len(self.fp) / IPS
+
+
+@dataclass
+class _Match:
+    score: float
+    d: int                     # b[k + d] соответствует a[k]
+    start: int                 # в отпечатках a
+    end: int
+
+    @property
+    def length(self) -> int:
+        return self.end - self.start
+
+
+def _planes(fp):
+    """Отпечаток → матрица ±1 размером (n, 32): по столбцу на бит."""
+    import numpy as np
+    bits = ((fp[:, None] >> np.arange(32, dtype=np.uint32)) & 1).astype(np.float32)
+    return bits * 2 - 1
+
+
+def _offsets(a, b, top: int = 6) -> list[int]:
+    """Сдвиги, при которых отпечатки похожи сильнее всего, — взаимной корреляцией бит.
+
+    Перебирать все сдвиги по одному долго (и тем дольше, чем шире окно), а
+    корреляция через БПФ даёт все сразу. Она находит кандидатов; точную длину
+    общего куска на каждом считает _max_run.
+    """
+    import numpy as np
+    na, nb = len(a), len(b)
+    n = 1 << int(np.ceil(np.log2(na + nb)))
+    fa = np.fft.rfft(_planes(a), n, axis=0)
+    fb = np.fft.rfft(_planes(b), n, axis=0)
+    c = np.fft.irfft((np.conj(fa) * fb).sum(axis=1), n)       # c[d] = Σ a[k]·b[k+d]
+    shifts = np.concatenate((np.arange(0, nb), np.arange(-(na - 1), 0)))
+    vals = np.concatenate((c[:nb], c[n - (na - 1):])) if na > 1 else c[:nb]
+    out: list[int] = []
+    for idx in np.argsort(vals)[::-1][:top * 8]:
+        d = int(shifts[idx])
+        if all(abs(d - x) > 3 for x in out):
+            out.append(d)
+            if len(out) >= top:
+                break
+    return out
+
+
+def _diag(a, b, d: int):
+    """Число различающихся бит вдоль сдвига d → (начало в a, массив)."""
+    import numpy as np
+    a_s, b_s = (0, d) if d >= 0 else (-d, 0)
+    ln = min(len(a) - a_s, len(b) - b_s)
+    if ln <= 0:
+        return a_s, np.zeros(0, dtype=np.uint8)
+    return a_s, np.bitwise_count(a[a_s:a_s + ln] ^ b[b_s:b_s + ln])
+
+
+def _max_run(bits, bit_thr: int = BIT_THR) -> tuple[float, int, int]:
+    """Отрезок с наибольшей суммой весов → (сумма, начало, конец).
+
+    Вес отпечатка — насколько он лучше порога: похожий даёт плюс, непохожий —
+    минус. Отрезок с наибольшей суммой и есть общий кусок: короткий сбой внутри
+    (реплика поверх музыки) его не рвёт — дальше совпадений больше, чем сбой
+    отнял, — а случайное совпадение в стороне к нему не прилипает.
+    """
+    import numpy as np
+    w = np.clip(bit_thr + 0.5 - bits.astype(np.float32), -W_CLIP, W_CLIP)
+    c = np.concatenate(([0.0], np.cumsum(w)))
+    low = np.minimum.accumulate(c)
+    gain = c - low
+    e = int(gain.argmax())
+    if gain[e] <= 0:
+        return 0.0, 0, 0
+    s = int(np.flatnonzero(c[:e + 1] == low[e])[-1])
+    return float(gain[e]), s, e
+
+
+def best_match(a, b, bit_thr: int = BIT_THR) -> _Match | None:
+    """Самый весомый общий кусок двух отпечатков или None."""
+    if len(a) < 2 or len(b) < 2:
+        return None
+    best = None
+    for d0 in _offsets(a, b):
+        for d in (d0 - 1, d0, d0 + 1):
+            a_s, bits = _diag(a, b, d)
+            if not len(bits):
+                continue
+            score, s, e = _max_run(bits, bit_thr)
+            if e > s and (best is None or score > best.score):
+                best = _Match(score, d, a_s + s, a_s + e)
+    if best is None or best.score < MIN_DENSITY * best.length:
+        return None
+    return best
+
+
+# --------------------------------------------------------------------------- #
+# Звук: сезон
+# --------------------------------------------------------------------------- #
+
+@dataclass
+class _Pair:
+    """Общий кусок серии с якорем — в секундах файла серии."""
+    start: float
+    end: float
+    shift: float               # t_якоря = t_серии + shift
+    cut_start: bool            # начало упёрлось в край окна (серии или якоря)
+    cut_end: bool
+
+    @property
+    def length(self) -> float:
+        return self.end - self.start
+
+
+@dataclass
+class Group:
+    """Серии с одной и той же заставкой."""
+    ref: int                   # серия-эталон
+    start: float               # общие границы — в секундах файла эталона
+    end: float
+    open_start: bool = False   # начало упирается в край окна (заставка с начала файла)
+    open_end: bool = False     # конец упирается в край окна (титры до конца файла)
+    members: dict = field(default_factory=dict)      # серия → сдвиг: t_серии = t_эталона + сдвиг
+
+    @property
+    def length(self) -> float:
+        return self.end - self.start
+
+
+@dataclass
+class Hit:
+    """Что нашлось у серии — в секундах файла."""
+    start: float
+    end: float
+    group: int = -1            # номер группы; −1 — совпал только кусок, границы свои
+    own_start: float | None = None     # своя граница, если она расходится с общей
+    own_end: float | None = None
+    open_end: bool = False     # общий звук идёт до конца окна
+    exact_start: bool = False  # граница сверена по кадрам
+    exact_end: bool = False
+    note: str = ""
+
+
+def _pair(m: _Match, wi: Window, wa: Window) -> _Pair:
+    return _Pair(
+        start=wi.base + m.start / IPS, end=wi.base + m.end / IPS,
+        shift=(wa.base - wi.base) + m.d / IPS,
+        cut_start=m.start <= EDGE or m.start + m.d <= EDGE,
+        cut_end=m.end >= len(wi) - EDGE or m.end + m.d >= len(wa) - EDGE)
+
+
+def _median(values) -> float:
+    import numpy as np
+    return float(np.median(values))
+
+
+def _visible(group_start: float, group_end: float, shift: float, wi: Window, wr: Window):
+    """Какая часть общего куска должна быть видна в окнах серии и эталона (время серии)."""
+    lo = max(group_start - shift, wi.base, wr.base - shift)
+    hi = min(group_end - shift, wi.end, wr.end - shift)
+    return lo, hi
+
+
+def match_season(windows, min_len_s: float = MIN_LEN_S, bit_thr: int = BIT_THR,
+                 max_anchors: int = MAX_ANCHORS):
+    """Делит серии на группы с общей заставкой → (находки по сериям, группы).
+
+    windows — Window или None на каждую серию сезона. Находка — Hit или None.
+    """
+    n = len(windows)
+    hits: list[Hit | None] = [None] * n
+    groups: list[Group] = []
+    valid = [i for i in range(n) if windows[i] is not None and len(windows[i]) > 40]
+    if len(valid) < 2:
+        return hits, groups
+    # На длинных сезонах якоря разбросаны по сезону: и считать меньше, и в каждую
+    # половину сезона (свой опенинг) попадает несколько.
+    anchors = valid if len(valid) <= max_anchors else valid[:: max(1, len(valid) // max_anchors)]
+    min_len = min_len_s * IPS
+    pairs: dict[tuple[int, int], _Pair | None] = {}
+    raw: dict[tuple[int, int], _Match | None] = {}
+    for i in valid:
+        for a in anchors:
+            if a == i:
+                continue
+            if (a, i) in raw:                         # якорь с якорем уже сравнивали
+                m = raw[(a, i)]
+                m = _Match(m.score, -m.d, m.start + m.d, m.end + m.d) if m else None
+            else:
+                m = best_match(windows[i].fp, windows[a].fp, bit_thr)
+                if m is not None and m.length < min_len:
+                    m = None
+            raw[(i, a)] = m
+            pairs[(i, a)] = _pair(m, windows[i], windows[a]) if m else None
+
+    left = set(valid)
+    spent: set[int] = set()
+    while True:
+        cand = [a for a in anchors if a in left and a not in spent]
+        if not cand:
+            break
+        weight = {a: sum(p.length for i in left if i != a and (p := pairs.get((i, a)))) for a in cand}
+        r = max(cand, key=lambda a: weight[a])
+        if weight[r] <= 0:
+            break
+        wr = windows[r]
+        # Куски во времени эталона. Зерно — самый длинный; общие границы — по тем,
+        # кто покрывает его хотя бы наполовину (или обрезан окном).
+        segs = {i: (p.start + p.shift, p.end + p.shift, p)
+                for i in left if i != r and (p := pairs.get((i, r)))}
+        seed = max(segs, key=lambda i: segs[i][1] - segs[i][0])
+        s0, e0 = segs[seed][0], segs[seed][1]
+        starts, ends, cut_s, cut_e = [], [], 0, 0
+        for s, e, p in segs.values():
+            ov = min(e, e0) - max(s, s0)
+            if ov < 0.5 * (e0 - s0) and not ((p.cut_start or p.cut_end) and ov >= 0.5 * (e - s)):
+                continue
+            if p.cut_start:
+                cut_s += 1
+            else:
+                starts.append(s)
+            if p.cut_end:
+                cut_e += 1
+            else:
+                ends.append(e)
+        # Большинство упёрлось в край окна — значит, общий звук идёт до самого края.
+        open_start = cut_s > len(starts)
+        open_end = cut_e > len(ends)
+        g_start = min(s for s, _, _ in segs.values()) if open_start else _median(starts)
+        g_end = max(e for _, e, _ in segs.values()) if open_end else _median(ends)
+        group = Group(ref=r, start=g_start, end=g_end, open_start=open_start, open_end=open_end)
+        for i, (s, e, p) in segs.items():
+            lo, hi = _visible(g_start, g_end, p.shift, windows[i], wr)
+            ov = min(p.end, g_end - p.shift) - max(p.start, g_start - p.shift)
+            if hi - lo < min_len_s * 0.8 or ov < max(min_len_s * 0.8, 0.5 * (hi - lo)):
+                continue
+            group.members[i] = -p.shift
+        if not group.members:
+            spent.add(r)
+            continue
+        group.members[r] = 0.0
+        gid = len(groups)
+        groups.append(group)
+        for i, off in group.members.items():
+            hit = Hit(start=g_start + off, end=g_end + off, group=gid, open_end=open_end)
+            if i != r:
+                _own_bounds(hit, i, off, group, anchors, pairs)
+            hits[i] = hit
+            left.discard(i)
+
+    # Серии вне групп, у которых с сезоном совпал только кусок (например, одно
+    # превью следующей серии в конце): границы — свои, по самому длинному совпадению.
+    for i in left:
+        found = [p for a in anchors if a != i and (p := pairs.get((i, a)))]
+        if found:
+            p = max(found, key=lambda p: p.length)
+            hits[i] = Hit(start=p.start, end=p.end, open_end=p.cut_end,
+                          note="совпал только кусок, границы свои")
+    return hits, groups
+
+
+def _own_bounds(hit: Hit, i: int, off: float, group: Group, anchors, pairs) -> None:
+    """Свои границы серии — по якорям её же группы; расходятся с общими — запоминаем."""
+    own_s, own_e = [], []
+    for a in anchors:
+        p = pairs.get((i, a))
+        if p is None or a not in group.members:
+            continue
+        # t_эталона = t_якоря − сдвиг_якоря = t_серии + shift − сдвиг_якоря
+        if abs((p.shift - group.members[a]) + off) > 0.5:
+            continue                      # с этим якорем совпало что-то другое
+        if not p.cut_start:
+            own_s.append(p.start)
+        if not p.cut_end:
+            own_e.append(p.end)
+    if own_s and not group.open_start and abs(_median(own_s) - hit.start) > SNAP_TOL_S:
+        hit.own_start = _median(own_s)
+    if own_e and not group.open_end and abs(_median(own_e) - hit.end) > SNAP_TOL_S:
+        hit.own_end = _median(own_e)
+
+
+def match_template(window: Window, group: Group, ref: Window, gid: int = -1,
+                   min_len_s: float = MIN_LEN_S, bit_thr: int = BIT_THR,
+                   pad_s: float = 3.0) -> tuple[Hit, float] | None:
+    """Ищет заставку группы в другом окне серии → (находка, сдвиг к эталону) или None.
+
+    Для серий, у которых заставка не попала в обычное окно (позже или, наоборот,
+    в конце серии): окно берётся шире, а искать в нём нужно уже известный кусок.
+    """
+    lo = max(0, int((group.start - ref.base - pad_s) * IPS))
+    hi = min(len(ref), int((group.end - ref.base + pad_s) * IPS) + 1)
+    if hi - lo < min_len_s * IPS or window is None or len(window) < 40:
+        return None
+    tmpl = Window(ref.fp[lo:hi], ref.base + lo / IPS, ref.duration)
+    m = best_match(window.fp, tmpl.fp, bit_thr)
+    if m is None or m.length < min_len_s * IPS:
+        return None
+    p = _pair(m, window, tmpl)
+    v_lo, v_hi = _visible(group.start, group.end, p.shift, window, tmpl)
+    ov = min(p.end, group.end - p.shift) - max(p.start, group.start - p.shift)
+    if ov < max(min_len_s, 0.5 * (v_hi - v_lo)):
+        return None
+    off = -p.shift
+    return Hit(start=group.start + off, end=group.end + off, group=gid,
+               open_end=group.open_end), off
+
+
+# --------------------------------------------------------------------------- #
+# Картинка: сверка границы по кадрам
+# --------------------------------------------------------------------------- #
+
+@dataclass
+class Refined:
+    """Граница группы, сверенная по кадрам."""
+    tau: float                             # во времени эталона
+    times: dict = field(default_factory=dict)    # серия → точное время в её файле
+    on_cut: bool = False                   # граница стоит на склейке
+    snapped: set = field(default_factory=set)    # у этих время — их собственная склейка
+    joined: set = field(default_factory=set)     # у этих серий общая картинка началась позже (кончилась раньше)
+    rejected: set = field(default_factory=set)   # у этих общей картинки нет вовсе
+    dark: set = field(default_factory=set)       # … и вместо неё — текст на чёрном (титры списком)
+
+
+def find_cuts(times, frames) -> list[float]:
+    """Склейки: время первого кадра нового плана."""
+    import numpy as np
+    if len(frames) < 3:
+        return []
+    f = frames.astype(np.float32)
+    d = np.abs(f[1:] - f[:-1]).mean(axis=(1, 2))
+    out = []
+    for k in np.flatnonzero(d > CUT_THR):
+        lo = d[max(0, k - 3):k].max() if k > 0 else 0.0
+        hi = d[k + 1:k + 4].max() if k + 1 < len(d) else 0.0
+        # Скачок должен выделяться над соседями: быстрое движение даёт ряд больших
+        # разностей подряд, склейка — одну.
+        if d[k] > 2.5 * max(lo, hi, 2.0):
+            out.append(float(times[k + 1]))
+    return out
+
+
+class _Track:
+    """Кадры одной серии вокруг границы — во времени эталона."""
+
+    def __init__(self, offset: float):
+        import numpy as np
+        self.offset = offset
+        self.t = np.zeros(0)                          # время эталона
+        self.f = np.zeros((0, FRAME_H, FRAME_W), dtype=np.uint8)
+        self.shift = 0.0                              # поправка совмещения по кадрам, с
+
+    def add(self, times, frames) -> None:
+        import numpy as np
+        if times is None or not len(times):
+            return
+        t = np.concatenate((self.t, np.asarray(times, dtype=np.float64) - self.offset))
+        f = np.concatenate((self.f, frames))
+        order = np.argsort(t, kind="stable")
+        t, f = t[order], f[order]
+        keep = np.concatenate(([True], np.diff(t) > 1e-4))
+        self.t, self.f = t[keep], f[keep]
+
+    def on_grid(self, grid):
+        """Кадр, который серия показывает в каждый момент сетки → (кадры, есть ли)."""
+        import numpy as np
+        if not len(self.t):
+            return (np.zeros((len(grid), FRAME_H, FRAME_W), dtype=np.uint8),
+                    np.zeros(len(grid), dtype=bool))
+        t = self.t - self.shift
+        idx = np.searchsorted(t, grid + 1e-3, side="right") - 1
+        ok = (idx >= 0) & (grid - t[np.clip(idx, 0, len(t) - 1)] < 0.25) & (grid <= t[-1] + 0.05)
+        return self.f[np.clip(idx, 0, len(t) - 1)], ok
+
+    def cuts(self) -> list[float]:
+        return [c - self.shift for c in find_cuts(self.t, self.f)]
+
+
+def _mad(a, b):
+    """Средняя разница яркости кадров попарно: (n, H, W) и (n, H, W) → (n,)."""
+    import numpy as np
+    return np.abs(a.astype(np.int16) - b.astype(np.int16)).mean(axis=(1, 2))
+
+
+def _similar(a, b):
+    """Кадры попарно те же: (n, H, W) и (n, H, W) → (n,) bool.
+
+    Тот же кадр — это малая разница яркости. Но у заставки бывают варианты в другой
+    раскраске, а у серии из другого релиза своя яркость: рисунок тот же, разница
+    большая. Поэтому годится и совпадение рисунка (корреляция) — если кадр не
+    пустой: у ровного чёрного рисунка нет.
+    """
+    import numpy as np
+    x, y = a.astype(np.float32), b.astype(np.float32)
+    xm = x - x.mean(axis=(1, 2), keepdims=True)
+    ym = y - y.mean(axis=(1, 2), keepdims=True)
+    sx, sy = np.sqrt((xm ** 2).mean(axis=(1, 2))), np.sqrt((ym ** 2).mean(axis=(1, 2)))
+    limit = np.minimum(SIM_THR, np.maximum(SIM_FLAT, SIM_REL * np.maximum(sx, sy)))
+    same = np.abs(x - y).mean(axis=(1, 2)) <= limit
+    textured = (sx >= 8.0) & (sy >= 8.0)
+    corr = (xm * ym).mean(axis=(1, 2)) / np.maximum(sx * sy, 1e-6)
+    return same | (textured & (corr >= CORR_THR))
+
+
+def _align(track: _Track, grid, ref_frames, ref_ok) -> None:
+    """Подгоняет серию к эталону по кадрам: звук совмещает их с точностью ~0,1 с."""
+    import numpy as np
+    scores = {}
+    for step in range(-ALIGN_STEPS, ALIGN_STEPS + 1):
+        track.shift = step * GRID
+        fr, ok = track.on_grid(grid)
+        both = ok & ref_ok
+        if both.sum() < 12:
+            continue
+        # Разница обрезана сверху: там, где картинка у серий разная, она велика при
+        # любом сдвиге и не должна перевешивать склейки и движение в общей части.
+        scores[step] = float(np.minimum(_mad(fr[both], ref_frames[both]), 20.0).mean())
+    track.shift = 0.0
+    if 0 not in scores:
+        return
+    best = min(scores, key=lambda s: (round(scores[s], 3), abs(s)))
+    # Сдвигаем, только если это заметно лучше: на неподвижной картинке все сдвиги равны.
+    if scores[0] - scores[best] >= 0.15:
+        track.shift = best * GRID
+
+
+def _clean(mask, fill: int, drop: int):
+    """Заполняет короткие дыры в True и убирает короткие всплески True."""
+    import numpy as np
+    out = mask.copy()
+    for value, limit in ((False, fill), (True, drop)):
+        edges = np.flatnonzero(np.diff(np.concatenate(([False], out == value, [False]))
+                                       .astype(np.int8)))
+        for s, e in zip(edges[0::2], edges[1::2]):
+            if e - s <= limit and s > 0 and e < len(out):
+                out[s:e] = not value
+    return out
+
+
+def _consensus(tracks: dict, grid):
+    """По сетке: общий кадр серий и у какой доли серий он на экране."""
+    import numpy as np
+    stack, oks = [], []
+    for tr in tracks.values():
+        fr, ok = tr.on_grid(grid)
+        stack.append(fr)
+        oks.append(ok)
+    x = np.stack(stack).astype(np.float32)            # (серии, сетка, H, W)
+    ok = np.stack(oks)
+    x[~ok] = np.nan
+    with np.errstate(all="ignore"):
+        import warnings
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore", RuntimeWarning)
+            med = np.nanmedian(x, axis=0)             # (сетка, H, W)
+            mad = np.abs(x - med).mean(axis=(2, 3))   # (серии, сетка)
+            limit = np.minimum(SIM_THR, np.maximum(SIM_FLAT, SIM_REL * np.nanstd(med, axis=(1, 2))))
+            same = (mad <= limit) & ok
+    have = ok.sum(axis=0)
+    common = (have >= 2) & (same.sum(axis=0) >= np.maximum(2, np.ceil(MAJORITY * have)))
+    return med, same, common
+
+
+def refine_boundary(members: dict, tau: float, side: str, frames_fn, stop=None,
+                    debug=None, inner_limit: float = 80.0) -> Refined | None:
+    """Сверяет границу группы по кадрам.
+
+    members — серия → сдвиг к эталону; tau — граница по звуку во времени эталона;
+    side — "start" (перед границей серия, после — заставка) или "end" (наоборот).
+    frames_fn([(серия, t0, t1), …]) → [(времена, кадры) | None, …] — кадры кусков
+    файлов. None — сверить не вышло: общей картинки у границы нет.
+
+    inner_limit — как далеко внутрь заставки искать, где картинка серии сходится с
+    остальными, если у самой границы она своя (титры поверх сцены).
+    """
+    import numpy as np
+    if len(members) < 2:
+        return None
+    start = side == "start"
+    ids = sorted(members)
+    # Проба — серии, разбросанные по всей группе: особенные серии (финал, первая)
+    # обычно стоят рядом, и взятые подряд они оказались бы в пробе большинством.
+    count = min(PROBE, len(ids))
+    probe = sorted({ids[int(round(k * (len(ids) - 1) / max(1, count - 1)))] for k in range(count)})
+    if 0.0 in [members[i] for i in ids]:              # эталон — в пробе обязательно
+        ref = next(i for i in ids if members[i] == 0.0)
+        if ref not in probe:
+            probe[0] = ref
+    else:
+        ref = probe[0]
+    tracks = {i: _Track(members[i]) for i in probe}
+
+    def fetch(who, lo, hi):
+        # С запасом по краям: первый кадр куска приходит чуть позже запрошенного начала,
+        # и без запаса край окна выглядел бы «картинки нет».
+        res = frames_fn([(i, lo - 0.3 + members[i], hi + 0.3 + members[i]) for i in who])
+        for i, got in zip(who, res):
+            if got is not None:
+                tracks[i].add(*got)
+
+    lo, hi = (tau - 3.0, tau + 4.0) if start else (tau - 8.0, tau + 3.0)
+    lo0, hi0 = lo, hi
+    fetch(probe, lo, hi)
+    edge = int(round(0.5 / GRID))
+    tau_c = None
+    while True:
+        if stop and stop():
+            return None
+        grid = np.arange(lo, hi, GRID)
+        ref_frames, ref_ok = tracks[ref].on_grid(grid)
+        for i in probe:
+            if i != ref:
+                _align(tracks[i], grid, ref_frames, ref_ok)
+        _, _, common = _consensus(tracks, grid)
+        common = _clean(common, fill=int(round(0.75 / GRID)), drop=int(round(0.3 / GRID)))
+        # Смотрим снаружи внутрь: у начала «снаружи» — раньше, у конца — позже.
+        c = common if start else common[::-1]
+        if not c[-edge:].all():
+            # Внутри, у края окна, картинка ещё разная: общий звук начался раньше
+            # общей картинки (музыка титров поверх сцены, карточка серии) — смотрим глубже.
+            if (hi - hi0 if start else lo0 - lo) >= (SEARCH_IN_START_S if start else SEARCH_IN_END_S):
+                return None
+            if start:
+                fetch(probe, hi, hi + 10.0)
+                hi += 10.0
+            else:
+                fetch(probe, lo - 10.0, lo)
+                lo -= 10.0
+            continue
+        if c.all():
+            # Картинка общая во всём окне: звук начал совпадать позже картинки
+            # (озвучка поверх начала титров) — смотрим дальше наружу.
+            if (lo0 - lo if start else hi - hi0) >= SEARCH_OUT_S:
+                return None
+            if start:
+                fetch(probe, lo - 10.0, lo)
+                lo -= 10.0
+            else:
+                fetch(probe, hi, hi + 10.0)
+                hi += 10.0
+            continue
+        j = int(np.flatnonzero(~c)[-1]) + 1           # первый общий кадр, считая снаружи
+        tau_c = float(grid[j]) if start else float(grid[len(grid) - 1 - j]) + GRID
+        # Подгонка по всему окну видит и то, что снаружи границы, — а там у каждой
+        # серии своё, и тёмная сцена «совпадает» с чёрным началом титров при любом
+        # сдвиге. Подгоняем заново только по общей части и уточняем границу.
+        side_grid = grid[grid >= tau_c] if start else grid[grid < tau_c]
+        if len(side_grid) >= 25:
+            ref_frames, ref_ok = tracks[ref].on_grid(side_grid)
+            for i in probe:
+                if i != ref:
+                    _align(tracks[i], side_grid, ref_frames, ref_ok)
+            _, _, common = _consensus(tracks, grid)
+            common = _clean(common, fill=int(round(0.75 / GRID)), drop=int(round(0.3 / GRID)))
+            c = common if start else common[::-1]
+            if c[-edge:].all() and not c.all():
+                j = int(np.flatnonzero(~c)[-1]) + 1
+                tau_c = float(grid[j]) if start else float(grid[len(grid) - 1 - j]) + GRID
+        if debug:
+            debug(f"окно {lo:.2f}–{hi:.2f}, общая картинка {'с' if start else 'до'} {tau_c:.2f}; "
+                  f"поправки {[round(tracks[i].shift, 2) for i in probe]}")
+        break
+
+    # Остальные серии — только вокруг найденной границы.
+    rest = [i for i in ids if i not in tracks]
+    for i in rest:
+        tracks[i] = _Track(members[i])
+    w_lo, w_hi = tau_c - 2.5, tau_c + 2.5
+    if rest:
+        fetch(rest, w_lo, w_hi)
+    grid = (np.arange(tau_c, min(hi, w_hi), GRID) if start
+            else np.arange(max(lo, w_lo), tau_c, GRID))        # только общая часть
+    probe_tracks = {i: tracks[i] for i in probe}
+    med, _, _ = _consensus(probe_tracks, grid)
+    med_ok = ~np.isnan(med).any(axis=(1, 2))
+    med_u8 = np.nan_to_num(med).astype(np.uint8)
+    for i in rest:
+        _align(tracks[i], grid, med_u8, med_ok)
+
+    # Склейки, общие для серий.
+    cuts = {i: tr.cuts() for i, tr in tracks.items()}
+    have = sum(1 for tr in tracks.values() if len(tr.t))
+    need = max(2, int(np.ceil(MAJORITY * have)))
+    flat = sorted((c, i) for i, cs in cuts.items() for c in cs if w_lo <= c <= w_hi)
+    clusters: list[list[tuple[float, int]]] = []
+    for c, i in flat:
+        if clusters and c - clusters[-1][-1][0] <= 0.1:
+            clusters[-1].append((c, i))
+        else:
+            clusters.append([(c, i)])
+    shared = [float(np.median([c for c, _ in cl])) for cl in clusters
+              if len({i for _, i in cl}) >= need]
+    if debug:
+        debug(f"общие склейки у границы: {[round(q, 2) for q in shared]}")
+    near = [q for q in shared if abs(q - tau_c) <= 0.3]
+    before = [q for q in shared if tau_c - 1.6 <= q < tau_c - 0.3]
+    if near:
+        tau_b, on_cut = min(near, key=lambda q: abs(q - tau_c)), True
+    elif before and not start:
+        # План начался общим кадром и разошёлся (пустая карточка, на которой затем
+        # появляется название серии) — граница на его начале.
+        tau_b, on_cut = max(before), True
+    else:
+        tau_b, on_cut = tau_c, False
+
+    out = Refined(tau=tau_b, on_cut=on_cut)
+    inner = np.arange(tau_b + 0.1, tau_b + 1.6, GRID) if start else np.arange(tau_b - 1.6, tau_b - 0.1, GRID)
+    med_in, _, _ = _consensus(probe_tracks, inner)
+    in_ok = ~np.isnan(med_in).any(axis=(1, 2))
+    med_in = np.nan_to_num(med_in).astype(np.uint8)
+    pending = []
+    for i, tr in tracks.items():
+        if not len(tr.t):
+            continue                      # кадров серии нет — по картинке о ней сказать нечего
+        fr, ok = tr.on_grid(inner)
+        # Серия подтверждает границу, если внутри от неё показывает ту же картинку.
+        # Соседний кадр тоже годится: на мелькающей заставке сетка у двух серий
+        # попадает то на один кадр, то на соседние.
+        same = np.zeros(len(inner), dtype=bool)
+        for k in (-1, 0, 1):
+            a, b = slice(max(0, k), len(inner) + min(0, k)), slice(max(0, -k), len(inner) - max(0, k))
+            good = ok[a] & in_ok[b]
+            hit = np.zeros(good.shape, dtype=bool)
+            hit[good] = _similar(fr[a][good], med_in[b][good])
+            same[a] |= hit
+        if ok.sum() >= 8 and same[ok].mean() >= 0.5:
+            t = tau_b
+            if on_cut:
+                own = [c for c in cuts[i] if abs(c - tau_b) <= 0.2]
+                if own:
+                    t = min(own, key=lambda c: abs(c - tau_b))
+                    out.snapped.add(i)
+            out.times[i] = t + tr.shift + members[i]
+            continue
+        pending.append(i)
+    if len(out.times) < 2:
+        return None
+
+    # У кого картинка у границы своя: заставка может идти поверх сцены, а общая
+    # картинка начаться позже. Ищем, где серия сходится с эталоном; нигде — заставки
+    # в привычном виде у неё нет.
+    anchor = ref if ref in out.times else next(iter(out.times))
+    for i in pending:
+        if stop and stop():
+            break
+        t = _join(tracks[anchor], tracks[i], tau_b, start, inner_limit,
+                  lambda lo, hi, i=i: fetch([anchor, i], lo, hi))
+        if t is None:
+            out.rejected.add(i)
+            if _is_dark(tracks[i], tau_b, start, inner_limit):
+                out.dark.add(i)
+        else:
+            out.times[i] = t + tracks[i].shift + members[i]
+            out.joined.add(i)
+    return out
+
+
+def _is_dark(track: _Track, tau_b: float, start: bool, limit: float) -> bool:
+    """Серия показывает текст на чёрном фоне — титры списком, а не сцену."""
+    import numpy as np
+    lo, hi = (tau_b + 2.0, tau_b + limit) if start else (tau_b - limit, tau_b - 2.0)
+    pick = (track.t >= lo) & (track.t <= hi)
+    if pick.sum() < 50:
+        return False
+    luma = track.f[pick].mean(axis=(1, 2))
+    return float(np.median(luma)) < DARK_LUMA and float((luma < DARK_LUMA * 1.5).mean()) > 0.85
+
+
+def _join(ref: _Track, track: _Track, tau_b: float, start: bool, limit: float, fetch) -> float | None:
+    """Где серия начинает (или перестаёт) показывать то же, что эталон, — время эталона."""
+    import numpy as np
+    lo, hi = (tau_b - 1.0, tau_b + 12.0) if start else (tau_b - 12.0, tau_b + 1.0)
+    lo0, hi0 = lo, hi
+    fetch(lo, hi)
+    need = int(round(2.0 / GRID))
+    while True:
+        grid = np.arange(lo, hi, GRID)
+        rf, rok = ref.on_grid(grid)
+        _align(track, grid, rf, rok)
+        fr, ok = track.on_grid(grid)
+        both = ok & rok
+        same = np.zeros(len(grid), dtype=bool)
+        same[both] = _similar(fr[both], rf[both])
+        # Чёрный кадр похож на любой чёрный: сходиться серия должна на картинке.
+        same &= rf.std(axis=(1, 2)) >= 8.0
+        same = _clean(same, fill=int(round(0.75 / GRID)), drop=int(round(0.3 / GRID)))
+        c = same if start else same[::-1]
+        edges = np.flatnonzero(np.diff(np.concatenate(([False], c, [False])).astype(np.int8)))
+        for s, e in zip(edges[0::2], edges[1::2]):
+            if e - s >= need:
+                t = float(grid[s]) if start else float(grid[len(grid) - 1 - s]) + GRID
+                own = [x for x in track.cuts() if abs(x - t) <= 0.2]
+                return min(own, key=lambda x: abs(x - t)) if own else t
+        if (hi - hi0 if start else lo0 - lo) >= limit:
+            return None
+        if start:
+            fetch(hi, hi + 12.0)
+            hi += 12.0
+        else:
+            fetch(lo - 12.0, lo)
+            lo -= 12.0

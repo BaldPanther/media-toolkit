@@ -105,7 +105,7 @@ document.addEventListener("alpine:init", () => {
       if (!e) return "";
       const p = (x) => fmt.parseTime(x);
       const put = (len, note = "") => (len !== null && len > 0
-        ? `длительность ${fmt.time(len)} = ${Math.round(len)} сек${note}` : "");
+        ? `длительность ${fmt.time(len)} = ${Math.round(len * 100) / 100} сек${note}` : "");
       if (key === "rc") return put(p(e.rc));
       if (key === "ie") {
         const s = p(e.is), en = p(e.ie);
@@ -159,7 +159,7 @@ document.addEventListener("alpine:init", () => {
       const res = await api.post("/api/edl/frames", { path: this.edit.path, center, step: this.fr.step });
       if (!res) return;
       Object.assign(this.fr, { token: res.token, times: res.times, ready: {}, pick: null, center,
-        note: `Действующая граница: ${fmt.time(center)}. Кликните кадр, на котором граница должна быть.`,
+        note: `Действующая граница: ${fmt.exact(center)}. Кликните кадр, на котором граница должна быть.`,
         status: `читаю кадры 0/${res.times.length}…` });
       this.pollFrames(res.token);
     },
@@ -181,16 +181,40 @@ document.addEventListener("alpine:init", () => {
     pickFrame(i) {
       if (!this.fr.ready[i]) return;
       this.fr.pick = this.fr.times[i];
-      const delta = this.fr.pick - this.fr.center;
-      this.fr.note = `Сейчас ${fmt.time(this.fr.center)} → выбрано ${fmt.time(this.fr.pick)} `
-        + `(сдвиг ${delta >= 0 ? "+" : ""}${Math.round(delta)} с)`;
+      this.fr.note = `Сейчас ${fmt.exact(this.fr.center)} → выбрано ${fmt.exact(this.fr.pick)} `
+        + `(сдвиг ${fmt.delta(this.fr.pick - this.fr.center)} с)`;
+    },
+    // Граница почти всегда стоит на смене плана. Полоса кадров показывает её с
+    // точностью до шага, склейка — до кадра.
+    async snapCut() {
+      const b = this.fr.bound, center = this.effective(b);
+      if (center === null) {
+        await this.$store.ui.info("Нет границы", `У этой серии не задана граница «${this.boundLabel(b)}» — `
+          + "искать склейку не от чего.");
+        return;
+      }
+      this.fr.status = "ищу склейку…";
+      let res;
+      try {
+        res = await api.post("/api/edl/cut", { path: this.edit.path, at: center });
+      } finally {
+        if (this.fr) this.fr.status = "";
+      }
+      if (!res || !this.fr) return;
+      if (res.at === null) {
+        this.fr.note = `Рядом с ${fmt.exact(center)} (±2 с) склейки нет — граница стоит на наплыве или затемнении.`;
+        return;
+      }
+      this.edit[b] = fmt.exact(res.at - this.padOf(b));
+      this.fr.note = `Граница «${this.boundLabel(b)}» этой серии — на склейке ${res.text} `
+        + `(сдвиг ${fmt.delta(res.delta)} с). Не забудьте «Сохранить».`;
     },
     delta() { return this.fr && this.fr.pick !== null ? this.fr.pick - this.fr.center : 0; },
     toEpisode() {
       // В поле живёт «сырое» значение, отступ сезона ляжет на него сверху.
       const b = this.fr.bound;
-      this.edit[b] = fmt.time(this.fr.pick - this.padOf(b));
-      this.fr.note = `Граница «${this.boundLabel(b)}» этой серии — ${fmt.time(this.fr.pick)}. `
+      this.edit[b] = fmt.exact(this.fr.pick - this.padOf(b));
+      this.fr.note = `Граница «${this.boundLabel(b)}» этой серии — ${fmt.exact(this.fr.pick)}. `
         + "Не забудьте «Сохранить».";
     },
     async toSeason() {

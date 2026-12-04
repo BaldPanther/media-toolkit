@@ -293,15 +293,15 @@ def test_cache_miss_and_garbage(tmp_path):
 def test_cache_key_follows_file_and_window(tmp_path):
     video = tmp_path / "Show.S01E01.mkv"
     video.write_text("a")
-    base = edl._cache_key(video, 240.0, False, 0)
+    base = edl._cache_key(video, 0.0, 240.0, 0)
     assert base is not None
-    assert base == edl._cache_key(video, 240.0, False, 0)          # тот же файл — тот же ключ
-    assert base != edl._cache_key(video, 120.0, False, 0)          # другое окно
-    assert base != edl._cache_key(video, 240.0, True, 0)           # другой край файла
-    assert base != edl._cache_key(video, 240.0, False, 1)          # другая дорожка
+    assert base == edl._cache_key(video, 0.0, 240.0, 0)            # тот же файл — тот же ключ
+    assert base != edl._cache_key(video, 0.0, 120.0, 0)            # другое окно
+    assert base != edl._cache_key(video, 1200.0, 240.0, 0)         # окно в другом месте файла
+    assert base != edl._cache_key(video, 0.0, 240.0, 1)            # другая дорожка
     video.write_text("другое содержимое")                          # файл изменился
-    assert base != edl._cache_key(video, 240.0, False, 0)
-    assert edl._cache_key(tmp_path / "нет.mkv", 240.0, False, 0) is None
+    assert base != edl._cache_key(video, 0.0, 240.0, 0)
+    assert edl._cache_key(tmp_path / "нет.mkv", 0.0, 240.0, 0) is None
 
 
 def test_prune_cache_by_age(tmp_path):

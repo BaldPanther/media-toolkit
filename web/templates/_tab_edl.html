@@ -72,7 +72,7 @@
         <template x-for="p in [['intro_start','начало интро'],['intro_end','конец интро'],['outro_start','начало титров'],['outro_end','конец титров']]" :key="p[0]">
           <label class="pad-field">
             <span class="small muted" x-text="p[1]"></span>
-            <input class="input input-num" type="number" min="-120" max="120" step="1"
+            <input class="input input-num" type="number" min="-120" max="120" step="any"
                    :disabled="busy || (p[0] === 'outro_end' && !t.outro_end_active)"
                    :title="p[0] === 'outro_end' && !t.outro_end_active ? 'Титры идут до конца файла — отступу не к чему прибавляться' : ''"
                    :value="t.pad && t.pad[p[0]]" @change="settings({ pad: { [p[0]]: $event.target.value } })">
@@ -243,14 +243,14 @@
               <td class="file" x-text="r.file" :title="r.path"></td>
               <td class="time" x-text="r.se"></td>
               <td class="time" x-text="r.recap"></td>
-              <td class="time" :class="{ muted: r.first }" x-text="r.intro"></td>
+              <td class="time" :class="{ muted: r.first }" x-text="r.intro" :title="r.intro_tip"></td>
               <td class="time faint" x-text="r.intro_on"></td>
-              <td class="time" x-text="r.outro"></td>
+              <td class="time" x-text="r.outro" :title="r.outro_tip"></td>
               <td class="time faint" x-text="r.outro_on"></td>
               <td><span class="badge ok" x-show="r.edl">есть</span></td>
               <td class="num" x-text="r.ch || '—'"></td>
               <td class="num warn-text" x-text="r.tail"></td>
-              <td class="small muted" x-text="r.note"></td>
+              <td class="small" :class="r.warn ? 'warn-text' : 'muted'" x-text="r.note"></td>
             </tr>
           </template>
         </tbody>
@@ -297,11 +297,13 @@
                   </select>
                   <span class="small muted">шаг</span>
                   <select class="input input-num" x-model="fr.step">
-                    <template x-for="s in ['1','2','5','10']" :key="s"><option :value="s" x-text="s + ' с'"></option></template>
+                    <template x-for="s in ['0.1','0.2','0.5','1','2','5','10']" :key="s"><option :value="s" x-text="s + ' с'"></option></template>
                   </select>
                   <button type="button" class="btn" @click="showFrames()" :disabled="!!fr.status">
                     <svg class="icon"><use href="#i-image"/></svg>Показать кадры
                   </button>
+                  <button type="button" class="btn" @click="snapCut()" :disabled="!!fr.status"
+                          title="Поставить границу на ближайшую смену плана (±2 с) — с точностью до кадра">К ближайшей склейке</button>
                   <span class="small faint" x-text="fr.status"></span>
                 </div>
                 <div class="frames">
@@ -312,7 +314,7 @@
                         <img x-show="tm !== null && fr.ready[i]" :src="tm !== null ? frameSrc(i) : ''" alt="">
                         <span x-show="tm !== null && fr.ready[i] === false" class="small faint">нет кадра</span>
                       </div>
-                      <span class="small muted" x-text="tm === null ? '—' : fmt.time(tm)"></span>
+                      <span class="small muted" x-text="tm === null ? '—' : fmt.exact(tm)"></span>
                     </button>
                   </template>
                 </div>
@@ -320,7 +322,7 @@
                 <div class="row">
                   <button type="button" class="btn btn-sm" @click="toEpisode()" :disabled="fr.pick === null">Применить к этой серии</button>
                   <button type="button" class="btn btn-sm" @click="toSeason()" :disabled="fr.pick === null || fr.bound === 'rc'"
-                          x-text="fr.pick === null ? 'Сдвинуть все серии' : 'Сдвинуть все серии на ' + (delta() >= 0 ? '+' : '') + Math.round(delta()) + ' с'"></button>
+                          x-text="fr.pick === null ? 'Сдвинуть все серии' : 'Сдвинуть все серии на ' + fmt.delta(delta()) + ' с'"></button>
                   <button type="button" class="btn btn-sm btn-ghost" x-show="$store.app.info.player" @click="inPlayer()"
                           x-text="'Открыть в ' + $store.app.info.player"></button>
                 </div>

@@ -136,9 +136,12 @@ def test_detect_runs_by_season_and_snapshots(env, monkeypatch):
 
     def fake_detect(eps, fpcalc, ffmpeg, prefer_lang=None, progress=None, stop=None, **kw):
         seen["n"] = len(eps)
+        seen["outro_end"] = kw["outro_end"]
         for e in eps:
-            e.intro = edl.Segment(60, 150)
-            progress("intro", 1, len(eps), e.path)
+            e.intro = edl.Segment(60.04, 150.05)
+            progress(0.5, f"звук начала: {e.path.name}")
+        eps[1].check, eps[1].note = True, "титры: не найдено"
+        kw["stats"].update(bounds=6, exact=5)
 
     monkeypatch.setattr(edl, "detect_season", fake_detect)
     res = c.post("/api/edl/detect", json={"scope": "sel", "selected": [str(files[0].path)]}).get_json()
@@ -147,8 +150,27 @@ def test_detect_runs_by_season_and_snapshots(env, monkeypatch):
     assert st.jobs.wait()
     assert st.jobs.last.status == "done", st.jobs.last.error
     assert seen["n"] == 3
+    assert seen["outro_end"] is False            # титры до конца файла — точный конец не нужен
     assert "интро 3/3" in st.jobs.last.summary
-    assert _ep(st, 0).local_intro == edl.Segment(60, 150)
+    assert "По кадрам сверено границ: 5 из 6" in st.jobs.last.summary
+    assert "Посмотрите глазами: 1" in st.jobs.last.summary
+    assert _ep(st, 0).local_intro == edl.Segment(60.04, 150.05)
+    rows = _tab(c)["rows"]
+    assert rows[1]["warn"] is True and rows[0]["warn"] is False
+    assert rows[1]["intro"] == "1:00–2:30"                       # в таблице — целые секунды
+    assert rows[1]["intro_tip"] == "1:00.04–2:30.05 · 90.0 с"    # точные — в подсказке
+    # Окно правки показывает границу как есть: «Сохранить» не должно её округлить.
+    got = c.post("/api/edl/episode/get", json={"path": str(files[1].path)}).get_json()
+    assert got["is"] == "1:00.04" and got["ie"] == "2:30.05"
+    c.post("/api/edl/episode", json={"path": str(files[1].path), "is": got["is"], "ie": got["ie"],
+                                     "os": "", "oe": "", "rc": ""})
+    assert _ep(st, 1).intro == edl.Segment(60.04, 150.05)
+    assert _ep(st, 1).check is False                             # серию посмотрели руками
+    # Снята галка «титры до конца файла» — детекту нужен и точный конец титров.
+    c.post("/api/edl/settings", json={"outro_to_end": False})
+    c.post("/api/edl/detect", json={"scope": "all"})
+    assert st.jobs.wait()
+    assert seen["outro_end"] is True
 
 
 def test_write_runs_pipeline_per_episode(env, monkeypatch):
@@ -218,3 +240,26 @@ def test_frames_and_shift(env, monkeypatch):
     shift = c.post("/api/edl/shift", json={"bound": "ie", "delta": 3, "path": str(files[0].path)}).get_json()
     assert shift["pad"] == "3"
     assert st.tabs["edl"].pad["intro_end"] == "3"
+    # Сдвиг по кадрам с шагом мельче секунды остаётся дробным.
+    shift = c.post("/api/edl/shift", json={"bound": "ie", "delta": -0.4, "path": str(files[0].path)}).get_json()
+    assert shift["pad"] == "2.6"
+
+
+def test_cut_snaps_boundary_to_scene_change(env, monkeypatch):
+    st, c, show, files = env
+    st.apply_scan(files)
+    monkeypatch.setattr(edl, "find_ffmpeg", lambda: "ffmpeg")
+    monkeypatch.setattr(edl, "nearest_cut", lambda ffmpeg, path, at: 141.141 if at < 200 else None)
+    res = c.post("/api/edl/cut", json={"path": str(files[0].path), "at": 141.6}).get_json()
+    assert res["text"] == "2:21.14" and round(res["delta"], 3) == -0.459
+    assert c.post("/api/edl/cut", json={"path": str(files[0].path), "at": 300}).get_json()["at"] is None
+
+
+def test_fmt_exact_keeps_fractions():
+    from web.tab_edl import fmt_exact
+    assert fmt_exact(141.141) == "2:21.14"
+    assert fmt_exact(1335.0) == "22:15"
+    assert fmt_exact(90.5) == "1:30.5"
+    assert fmt_exact(3725.04) == "1:02:05.04"
+    assert fmt_exact(59.999) == "1:00"
+    assert fmt_exact(None) == ""

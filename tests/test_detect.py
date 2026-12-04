@@ -1,0 +1,346 @@
+"""Тесты detect.py и edl.detect_season на придуманном сезоне: звук и кадры задаются
+формулой, поэтому известно, где у каждой серии на самом деле заставка."""
+import zlib
+
+import pytest
+
+np = pytest.importorskip("numpy")
+
+import detect  # noqa: E402
+import edl  # noqa: E402
+from detect import IPS, Window  # noqa: E402
+
+
+# ----------------------------------------------------------- звук --
+
+def _noise(rng, n):
+    return rng.integers(0, 2 ** 32, n, dtype=np.uint64).astype(np.uint32)
+
+
+def _worn(rng, fp, bits=2):
+    """Тот же звук после кодека: в каждом отпечатке перевёрнута пара случайных бит."""
+    out = fp.copy()
+    for _ in range(bits):
+        out ^= np.uint32(1) << rng.integers(0, 32, len(fp)).astype(np.uint32)
+    return out
+
+
+def _window(rng, piece, at, total=1900, base=0.0):
+    """Окно серии: свой звук, а с отпечатка `at` — общий кусок (сколько влезет)."""
+    fp = _noise(rng, total)
+    lo, hi = max(0, at), min(total, at + len(piece))
+    if hi > lo:
+        fp[lo:hi] = _worn(rng, piece[lo - at:hi - at])
+    return Window(fp, base)
+
+
+def test_best_match_finds_shifted_piece():
+    rng = np.random.default_rng(1)
+    piece = _noise(rng, 600)
+    a, b = _window(rng, piece, 300).fp, _window(rng, piece, 950).fp
+    m = detect.best_match(a, b)
+    assert m.d == 650 and abs(m.start - 300) <= 2 and abs(m.end - 900) <= 2
+    stray = detect.best_match(_noise(rng, 1900), _noise(rng, 1900))
+    assert stray is None or stray.length < 10                  # общего нет — разве что случайная пара
+
+
+def test_season_gets_one_length_for_all():
+    rng = np.random.default_rng(2)
+    intro = _noise(rng, 727)                                   # 90 с
+    at = [400, 150, 990, 610, 20, 1100]
+    hits, groups = detect.match_season([_window(rng, intro, x) for x in at])
+    assert len(groups) == 1 and len(groups[0].members) == 6
+    assert len({round(h.end - h.start, 6) for h in hits}) == 1          # длина одна на всех
+    for h, x in zip(hits, at):
+        assert h.group == 0 and abs(h.start - x / IPS) < 0.3 and abs(h.end - (x + 727) / IPS) < 0.3
+
+
+def test_intro_cut_by_window_is_completed_from_the_season():
+    """Заставка началась за 12 с до конца окна — конец достраивается по остальным сериям."""
+    rng = np.random.default_rng(3)
+    intro = _noise(rng, 727)
+    at = [400, 150, 1800, 610]
+    hits, groups = detect.match_season([_window(rng, intro, x) for x in at])
+    late = hits[2]
+    assert late.group == 0 and abs(late.start - 1800 / IPS) < 0.3
+    assert abs(late.end - (1800 + 727) / IPS) < 0.3              # за краем окна в 1900
+
+
+def test_two_openings_in_one_season_make_two_groups():
+    rng = np.random.default_rng(4)
+    first, second = _noise(rng, 727), _noise(rng, 727)
+    wins = [_window(rng, first, 100 + 90 * i) for i in range(5)]
+    wins += [_window(rng, second, 200 + 70 * i) for i in range(5)]
+    hits, groups = detect.match_season(wins)
+    assert len(groups) == 2
+    assert {h.group for h in hits[:5]} != {h.group for h in hits[5:]}
+    assert all(len(g.members) == 5 for g in groups)
+
+
+def test_intro_from_the_very_start_of_file():
+    rng = np.random.default_rng(5)
+    intro = _noise(rng, 727)
+    hits, groups = detect.match_season([_window(rng, intro, 0) for _ in range(4)])
+    assert groups[0].open_start
+    assert all(h.start == 0.0 and abs(h.end - 727 / IPS) < 0.3 for h in hits)
+
+
+def test_credits_running_to_the_end_of_file():
+    """Окна конца у серий начинаются в разных местах файла — время считается от файла."""
+    rng = np.random.default_rng(6)
+    credits = _noise(rng, 800)
+    bases = [1200.0, 1260.5, 1190.25, 1300.0]
+    wins = [_window(rng, credits, 1100, base=b) for b in bases]
+    hits, groups = detect.match_season(wins)
+    assert groups[0].open_end and all(h.open_end for h in hits)
+    for h, b in zip(hits, bases):
+        assert abs(h.start - (b + 1100 / IPS)) < 0.3
+
+
+def test_episode_sharing_only_a_piece_keeps_its_own_bounds():
+    """У серии с сезоном совпал только хвост куска (одно превью без эндинга)."""
+    rng = np.random.default_rng(7)
+    credits = _noise(rng, 840)                                 # эндинг + превью
+    wins = [_window(rng, credits, 1060) for _ in range(5)]
+    odd = _noise(rng, 1900)
+    odd[1780:1900] = _worn(rng, credits[720:840])              # только последние 15 с
+    hits, groups = detect.match_season(wins + [Window(odd, 0.0)])
+    assert len(groups) == 1 and 5 not in groups[0].members
+    assert hits[5].group == -1 and abs(hits[5].start - 1780 / IPS) < 0.5
+
+
+def test_own_bound_is_kept_when_it_differs_from_the_season():
+    """Музыка заставки у серии вступает на 10 с позже — своя граница запоминается."""
+    rng = np.random.default_rng(8)
+    intro = _noise(rng, 727)
+    wins = [_window(rng, intro, 300 + 40 * i) for i in range(5)]
+    late = _window(rng, intro, 500)
+    late.fp[500:581] = _noise(rng, 81)                         # первые 10 с — свой звук
+    hits, _ = detect.match_season(wins + [late])
+    assert abs(hits[5].start - 500 / IPS) < 0.3                # общая граница — по сезону
+    assert abs(hits[5].own_start - 581 / IPS) < 0.5            # своя — на 10 с позже
+    assert hits[0].own_start is None
+
+
+def test_template_finds_late_intro_in_wide_window():
+    rng = np.random.default_rng(9)
+    intro = _noise(rng, 727)
+    wins = [_window(rng, intro, x) for x in (400, 150, 610)] + [Window(_noise(rng, 1900), 0.0)]
+    hits, groups = detect.match_season(wins)
+    assert hits[3] is None
+    wide = _window(rng, intro, 4300, total=4846)               # заставка на 9-й минуте
+    hit, off = detect.match_template(wide, groups[0], wins[groups[0].ref], 0)
+    assert abs(hit.start - 4300 / IPS) < 0.3 and abs(hit.end - (4300 + 727) / IPS) < 0.3
+    assert detect.match_template(Window(_noise(rng, 4846), 0.0), groups[0], wins[groups[0].ref]) is None
+
+
+# ---------------------------------------------------------- кадры --
+
+FPS = 25.0
+_SHOTS: dict = {}
+
+
+def _shot(seed, k=0):
+    """Кадр плана: один и тот же для одного (кто, номер плана)."""
+    key = f"{seed}:{k}"
+    if key not in _SHOTS:
+        rng = np.random.default_rng(zlib.crc32(key.encode()))
+        _SHOTS[key] = rng.integers(0, 256, (detect.FRAME_H, detect.FRAME_W), dtype=np.uint8)
+    return _SHOTS[key]
+
+
+class Season:
+    """Придуманный сезон: у серии i заставка длиной `length` начинается в starts[i]."""
+
+    def __init__(self, starts, length=90.0, card=0.0):
+        self.starts, self.length, self.card = starts, length, card
+        self.phase = [0.013 * i for i in range(len(starts))]   # кадры серий не на одной сетке
+        self.special: dict = {}                                # серия → своя картинка(i, t, tau)
+
+    def picture(self, i, t):
+        tau = t - self.starts[i] + 1e-6
+        if i in self.special:
+            got = self.special[i](i, t, tau)
+            if got is not None:
+                return got
+        if 0 <= tau < self.length:
+            return _shot("intro", int(tau // 2.0))
+        if self.card and self.length <= tau < self.length + self.card:
+            # Карточка серии: полсекунды пустая (у всех одна), потом на ней за секунду
+            # проступает название — у каждой серии своё.
+            a = min(1.0, max(0.0, tau - self.length - 0.5))
+            return (_shot("card") * (1 - a) + _shot(f"card{i}") * a).astype(np.uint8)
+        return _shot(f"ep{i}", int(t // 3.0))
+
+    def frames_fn(self, reqs):
+        out = []
+        for i, t0, t1 in reqs:
+            k0 = int(np.ceil((max(0.0, t0) - self.phase[i]) * FPS))
+            times = []
+            while self.phase[i] + k0 / FPS < t1:
+                times.append(self.phase[i] + k0 / FPS)
+                k0 += 1
+            out.append((np.array(times), np.stack([self.picture(i, t) for t in times]))
+                       if len(times) > 1 else None)
+        return out
+
+    def members(self, wobble=0.07):
+        """Сдвиги к серии 0 — с погрешностью звука."""
+        return {i: s - self.starts[0] + (wobble if i % 2 else -wobble) * (i > 0)
+                for i, s in enumerate(self.starts)}
+
+
+def test_find_cuts_reports_first_frame_of_new_shot():
+    season = Season([10.0])
+    times, frames = season.frames_fn([(0, 5.0, 16.0)])[0]
+    cuts = detect.find_cuts(times, frames)
+    assert [round(c, 2) for c in cuts] == [6.0, 9.0, 10.0, 12.0, 14.0]
+
+
+def test_start_is_put_on_the_shared_cut():
+    """Звук ошибся на секунду с лишним — граница встаёт на склейку, у каждой серии на свою."""
+    season = Season([120.0, 133.3, 112.79, 160.08, 122.5])
+    r = detect.refine_boundary(season.members(), 120.0 - 1.3, "start", season.frames_fn)
+    assert r.on_cut and len(r.times) == 5 and not r.rejected
+    for i, s in enumerate(season.starts):
+        assert 0 <= r.times[i] - s < 0.045                     # первый кадр заставки
+
+
+def test_end_stops_before_episode_title_card():
+    """После заставки — карточка серии под общий джингл: по звуку она тоже «общая»."""
+    season = Season([120.0, 133.3, 112.79, 160.08, 122.5], card=5.0)
+    end = 120.0 + 90.0
+    r = detect.refine_boundary(season.members(), end + 5.6, "end", season.frames_fn)
+    assert r.on_cut
+    for i, s in enumerate(season.starts):
+        assert 0 <= r.times[i] - (s + 90.0) < 0.045
+
+
+def test_picture_wins_when_voice_over_hides_the_start():
+    """Поверх начала титров 43 с читают текст: звук «начинает» титры на 43 с позже."""
+    season = Season([1266.0, 1266.0, 1267.1, 1265.4, 1266.0, 1266.0])
+    r = detect.refine_boundary(season.members(), 1266.0 + 43.0, "start", season.frames_fn)
+    for i, s in enumerate(season.starts):
+        assert 0 <= r.times[i] - s < 0.045
+
+
+def test_episode_with_credits_over_a_scene():
+    """У одной серии титры 20 с идут поверх сцены, у другой — весь эндинг, у третьей
+    вместо картинки список на чёрном."""
+    season = Season([100.0] * 9)
+    season.special[3] = lambda i, t, tau: _shot("scene3", int(t // 3.0)) if tau < 20.0 else None
+    season.special[4] = lambda i, t, tau: _shot("scene4", int(t // 3.0))
+    season.special[5] = lambda i, t, tau: (_shot("roll", int(t * 5)) // 40) if tau >= 0 else None
+    r = detect.refine_boundary(season.members(), 99.0, "start", season.frames_fn)
+    assert 3 in r.joined and 0 <= r.times[3] - 120.0 < 0.045   # сошлась с остальными на 20-й секунде
+    assert r.rejected == {4, 5} and r.dark == {5}
+    assert all(0 <= r.times[i] - 100.0 < 0.045 for i in (0, 1, 2, 6, 7, 8))
+
+
+def test_same_intro_in_another_palette_is_recognised():
+    season = Season([100.0, 110.0, 95.0, 130.0, 104.0])
+    season.special[2] = lambda i, t, tau: ((_shot("intro", int(tau // 2.0)) * 0.4 + 90).astype(np.uint8)
+                                           if 0 <= tau < 90 else None)
+    r = detect.refine_boundary(season.members(), 99.2, "start", season.frames_fn)
+    assert 2 in r.times and 2 not in r.joined and 0 <= r.times[2] - 95.0 < 0.045
+
+
+def test_no_shared_picture_means_no_refinement():
+    season = Season([100.0, 110.0, 95.0, 130.0])
+    for i in range(4):
+        season.special[i] = lambda i, t, tau: _shot(f"own{i}", int(t // 3.0))
+    assert detect.refine_boundary(season.members(), 99.0, "start", season.frames_fn) is None
+
+
+# ------------------------------------------------- сезон целиком --
+
+class FakeShow:
+    """Серии с заставкой, титрами и превью: звук и кадры согласованы."""
+
+    INTRO, CREDITS = 90.0, 60.0
+
+    def __init__(self):
+        rng = np.random.default_rng(11)
+        self.intro_fp, self.credits_fp = _noise(rng, int(self.INTRO * IPS)), _noise(rng, int(self.CREDITS * IPS))
+        # (длительность, начало заставки, начало титров)
+        self.spec = [(640.0, 60.0, 570.0), (650.0, 300.0, 580.0), (630.0, 35.5, 560.0),
+                     (700.0, 80.0, 570.0), (640.0, 110.25, 570.0)]
+        self.eps = [edl.EpisodeEdl.from_path(f"Show.S01E0{i + 1}.mkv", duration=d)
+                    for i, (d, _, _) in enumerate(self.spec)]
+        self.audio = []
+        for d, intro, credits in self.spec:
+            fp = _noise(rng, int(d * IPS))
+            a, b = int(round(intro * IPS)), int(round(credits * IPS))
+            fp[a:a + len(self.intro_fp)] = _worn(rng, self.intro_fp)
+            fp[b:b + len(self.credits_fp)] = _worn(rng, self.credits_fp)
+            self.audio.append(fp)
+
+    def index(self, ep):
+        return self.eps.index(ep)
+
+    def fingerprint(self, ep, start, length):
+        fp = self.audio[self.index(ep)]
+        return fp[int(round(start * IPS)):int(round((start + length) * IPS))]
+
+    def frames(self, ep, t0, t1):
+        i = self.index(ep)
+        d, intro, credits = self.spec[i]
+
+        def picture(t):
+            if intro <= t + 1e-6 < intro + self.INTRO:
+                return _shot("intro", int((t + 1e-6 - intro) // 2.0))
+            if credits <= t + 1e-6 < credits + self.CREDITS:
+                return _shot("credits", int((t + 1e-6 - credits) // 2.0))
+            return _shot(f"ep{i}", int(t // 3.0))
+
+        k = int(np.ceil(max(0.0, t0) * FPS))
+        times = []
+        while k / FPS < min(t1, d):
+            times.append(k / FPS)
+            k += 1
+        return (np.array(times), np.stack([picture(t) for t in times])) if len(times) > 1 else None
+
+
+def test_detect_season_end_to_end():
+    show = FakeShow()
+    stats, seen = {}, []
+    edl.detect_season(show.eps, "fpcalc", "ffmpeg", fingerprint=show.fingerprint, frames=show.frames,
+                      stats=stats, progress=lambda frac, text: seen.append((frac, text)))
+    for ep, (d, intro, credits) in zip(show.eps, show.spec):
+        assert abs(ep.intro.start - intro) < 0.05, ep.path.name
+        assert abs(ep.intro.end - (intro + 90.0)) < 0.05, ep.path.name
+        assert abs(ep.outro.start - credits) < 0.05, ep.path.name
+    # Заставка второй серии — на 5-й минуте, за обычным окном: нашлась в широком.
+    assert abs(show.eps[1].intro.start - 300.0) < 0.05
+    # Титры тянутся до конца файла, кроме серии, где после них ещё минута с лишним.
+    long_tail = show.eps[3]
+    assert long_tail.outro_fixed_end and abs(long_tail.outro.end - 630.0) < 0.05
+    assert long_tail.check and "после титров ещё 1:10" in long_tail.note
+    for ep in show.eps[:3] + show.eps[4:]:
+        assert ep.outro.end == ep.duration and not ep.outro_fixed_end and not ep.check
+    assert stats["bounds"] == 20 and stats["exact"] == 20
+    assert seen[0][0] <= seen[-1][0] <= 1.0 and any("кадры" in text for _, text in seen)
+
+
+def test_detect_season_without_video_keeps_sound_bounds():
+    show = FakeShow()
+    edl.detect_season(show.eps, "fpcalc", "ffmpeg", fingerprint=show.fingerprint, frames=show.frames,
+                      video=False)
+    for ep, (d, intro, credits) in zip(show.eps, show.spec):
+        assert abs(ep.intro.start - intro) < 0.5 and abs(ep.intro.end - (intro + 90.0)) < 0.5
+    lengths = [ep.intro.length for ep in show.eps]
+    assert max(lengths) - min(lengths) < 0.01                  # длина одна на всех
+
+
+def test_detect_season_stop_leaves_season_untouched():
+    show = FakeShow()
+    show.eps[0].intro = edl.Segment(1.0, 2.0)
+    edl.detect_season(show.eps, "fpcalc", "ffmpeg", fingerprint=show.fingerprint, frames=show.frames,
+                      stop=lambda: True)
+    assert show.eps[0].intro == edl.Segment(1.0, 2.0) and show.eps[1].intro is None
+
+
+def test_detect_season_needs_two_episodes():
+    ep = edl.EpisodeEdl.from_path("Show.S01E01.mkv", duration=600.0)
+    edl.detect_season([ep], "fpcalc", "ffmpeg")
+    assert ep.note == "нужно ≥2 серий в сезоне"
