@@ -150,7 +150,7 @@ def sub_identity(t: Track) -> tuple:
 def sub_label(t: Track) -> str:
     base = t.language or "und"
     if t.name.strip():
-        return f"{base} — {t.name.strip()}"
+        return f"{base} - {t.name.strip()}"
     return base
 
 

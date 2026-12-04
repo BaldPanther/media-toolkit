@@ -80,7 +80,7 @@ function shortError(text) {
 // (workspace.summary_warn), — коротко и оранжевым: сама причина уже написана в шапке и
 // на месте таблицы. Иначе — сводка сканирования.
 function summaryHint(ws) {
-  if (ws.summary_warn) return '<span class="warn-text">В папке нет MKV — этой вкладке здесь делать нечего.</span>';
+  if (ws.summary_warn) return '<span class="warn-text">В папке нет MKV - этой вкладке здесь делать нечего.</span>';
   return `<span class="muted">${esc(ws.summary)}</span>`;
 }
 
@@ -168,13 +168,13 @@ const api = {
         });
       } catch (e) {
         await Alpine.store("ui").error("Нет связи с программой",
-          "Сервер не отвечает. Если программа выключена — запустите её снова.");
+          "Сервер не отвечает. Если программа выключена - запустите её снова.");
         return null;
       }
       try {
         data = await res.json();
       } catch (e) {
-        await Alpine.store("ui").error("Ошибка сервера", `Ответ ${res.status} — подробности в журнале сервера.`);
+        await Alpine.store("ui").error("Ошибка сервера", `Ответ ${res.status} - подробности в журнале сервера.`);
         return null;
       }
       if (data.login) { location.href = "/login"; return null; }

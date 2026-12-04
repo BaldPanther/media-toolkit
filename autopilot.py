@@ -72,7 +72,7 @@ RACE = 4
 
 NEW, ASK, DONE, ERROR, SKIP = "new", "ask", "done", "error", "skip"
 STATUS_LABELS = {NEW: "в очереди", ASK: "ждёт выбора", DONE: "разложено",
-                 ERROR: "ошибка", SKIP: "не видео — пропущено"}
+                 ERROR: "ошибка", SKIP: "не видео - пропущено"}
 S_OWNED = "уже в медиатеке"    # строка плана: серия уже есть — файл раздачи не загружать
 
 
@@ -391,8 +391,8 @@ class Autopilot:
                     hold=qs.auto and old is None, rivals=rivals)
         if old is None:
             return "Скачиваю"
-        self.log(f"Автоматика: «{name}» — новая версия «{old.name}», обновляю")
-        return "Новая версия вашей раздачи — докачаю только новые серии"
+        self.log(f"Автоматика: «{name}» - новая версия «{old.name}», обновляю")
+        return "Новая версия вашей раздачи - докачаю только новые серии"
 
     def retry(self, torrent_hash: str) -> None:
         with self._lock:
@@ -409,7 +409,7 @@ class Autopilot:
             return
         meta = metaconf.load_settings()
         if not meta.has_tmdb():
-            raise qbit.QbitError("нет ключа TMDb — опознавать раздачи нечем")
+            raise qbit.QbitError("нет ключа TMDb - опознавать раздачи нечем")
         roots = meta.tv_roots + meta.movies_roots
         client = qbit.connect(qs)
         pmap = qbit.resolve_map(client, qs, roots)
@@ -461,7 +461,7 @@ class Autopilot:
             # программой раздача так и стояла бы на паузе молча.
             if (item.hold and item.status == NEW
                     and pmap.to_local(str(info.get("save_path") or "")) is None):
-                self._fail(item, "папка раздачи вне медиатеки программы — проверьте категорию "
+                self._fail(item, "папка раздачи вне медиатеки программы - проверьте категорию "
                                  "в qBittorrent")
             elif (item.hold and item.status == NEW and item.waiting_since
                   and now - item.waiting_since > STUCK):
@@ -485,7 +485,7 @@ class Autopilot:
             self._process(item, torrent, client, meta, roots)
         if item.status == DONE and item.progress >= 1 and not item.done_notified:
             item.done_notified = True
-            self.log(f"Автоматика: скачано — {item.title}")
+            self.log(f"Автоматика: скачано - {item.title}")
             self._kodi(item.root, roots)
 
     def _stuck(self, item: Item) -> None:
@@ -522,14 +522,14 @@ class Autopilot:
                 try:
                     client.remove_keep_files(h)
                 except qbit.QbitError as e:
-                    self.log(f"⚠ Автоматика: «{item.name}» — лишняя ссылка не убралась: {e}")
+                    self.log(f"⚠ Автоматика: «{item.name}» - лишняя ссылка не убралась: {e}")
             gone |= set(losers)
             with self._lock:
                 self.items.pop(item.hash, None)
                 # added_on — от новой раздачи: иначе проверка приняла бы её за добавленную заново.
                 self.items[win] = replace(item, hash=win, rivals=[],
                                           added_on=item.added_on if win == item.hash else 0)
-            self.log(f"Автоматика: «{item.name}» — список файлов пришёл "
+            self.log(f"Автоматика: «{item.name}» - список файлов пришёл "
                      + ("по основной ссылке" if win == item.hash
                         else "по другой ссылке на ту же раздачу")
                      + (f", остальные ({len(losers)}) убраны из qBittorrent" if losers else ""))
@@ -549,9 +549,9 @@ class Autopilot:
             return
         item.warned = True
         why = item.error if item.status == ERROR else "не уверена, что это за тайтл"
-        self.log(f"⚠ Автоматика: «{item.name}» на паузе — {why}")
+        self.log(f"⚠ Автоматика: «{item.name}» на паузе - {why}")
         self.notify(f"⏸ Раздача на паузе: {item.name}\n\n{why}.\n\nРазберитесь на вкладке "
-                    f"«Торренты» → «Автоматика» и нажмите «Заново» — или запустите её в "
+                    f"«Торренты» → «Автоматика» и нажмите «Заново» - или запустите её в "
                     f"qBittorrent как есть.")
 
     def _update(self, item: Item, info: dict, torrent, client, pmap, by_hash, now) -> None:
@@ -568,7 +568,7 @@ class Autopilot:
             same_place = bool(top) and old.save_path == torrent.save_path
             pairs = update_map(torrent, old) if same_place else []
             if not pairs:
-                self.log(f"Автоматика: «{item.name}» — со старой версией общих файлов нет, "
+                self.log(f"Автоматика: «{item.name}» - со старой версией общих файлов нет, "
                          f"качаю целиком")
                 item.replaces = ""
                 client.start(item.hash)
@@ -580,7 +580,7 @@ class Autopilot:
             for new_rel, target in moves:
                 if new_rel != target:
                     client.rename_file(item.hash, new_rel, target)
-            self.log(f"Автоматика: «{item.name}» — уже скачано файлов: {len(pairs)}, сверяю")
+            self.log(f"Автоматика: «{item.name}» - уже скачано файлов: {len(pairs)}, сверяю")
             item.update_step = "rename"
         elif item.update_step == "rename":
             client.recheck(item.hash)
@@ -594,7 +594,7 @@ class Autopilot:
             if old_info is not None:
                 client.remove_keep_files(item.replaces)
             client.start(item.hash)
-            self.log(f"Автоматика: «{item.name}» — обновлено: уже было {item.progress:.0%}, "
+            self.log(f"Автоматика: «{item.name}» - обновлено: уже было {item.progress:.0%}, "
                      f"старая версия убрана из qBittorrent (файлы на месте), докачиваю новое")
             item.replaces, item.update_step = "", ""
 
@@ -611,18 +611,18 @@ class Autopilot:
             return
         hit, candidates = identify(item.name, item.kind, meta)
         if hit is None and not candidates:
-            self._fail(item, "не нашлось в TMDb — разложите на вкладке «Медиатека»")
+            self._fail(item, "не нашлось в TMDb - разложите на вкладке «Медиатека»")
             return
         if hit is None:
             item.status = ASK
             item.candidates = [[c.tmdb_id, c.label()] for c in candidates]
-            self.log(f"Автоматика: не уверена, что это — «{item.name}». Ждёт выбора.")
+            self.log(f"Автоматика: не уверена, что это - «{item.name}». Ждёт выбора.")
             return
         self._arrange(item, hit.tmdb_id, torrent, client, meta, roots)
 
     def _apply_answer(self, item: Item, index: int, torrent, client, meta, roots) -> None:
         if index < 0 or index >= len(item.candidates):
-            item.status, item.error = SKIP, "не раскладывать — выбрано вручную"
+            item.status, item.error = SKIP, "не раскладывать - выбрано вручную"
             return
         tmdb_id, _ = item.candidates[index]
         self._arrange(item, int(tmdb_id), torrent, client, meta, roots)
@@ -633,7 +633,7 @@ class Autopilot:
         if folder == torrent.save_path:
             # Файлы раздачи лежат прямо в папке категории — «папка раздачи» тогда вся
             # медиатека, а раскладывать её целиком нельзя.
-            self._fail(item, "у раздачи нет своей папки — разложите на вкладке «Медиатека»")
+            self._fail(item, "у раздачи нет своей папки - разложите на вкладке «Медиатека»")
             return
         try:
             extra, overrides = files.extra(), {}
@@ -680,7 +680,7 @@ class Autopilot:
             plan = library.build_plan(folder, item.kind, info, meta, overrides=overrides,
                                       extra=extra)
             if any(r.status == library.S_COLLECTION for r in plan.rows):
-                self._fail(item, "в раздаче несколько фильмов — разложите вручную")
+                self._fail(item, "в раздаче несколько фильмов - разложите вручную")
                 return
             owned = self._skip_owned(item, plan, files, client) if item.kind == library.TV else 0
             if item.kind == library.MOVIE:
@@ -698,7 +698,7 @@ class Autopilot:
         for e in [f"{r.row.src}: {r.error}" for r in out.failed] + out.errors:
             self.log(f"✗ Автоматика: {e}")
         if out.failed:
-            self._fail(item, f"не переименовано файлов: {len(out.failed)} — см. журнал")
+            self._fail(item, f"не переименовано файлов: {len(out.failed)} - см. журнал")
             return
         # Видео, которое план оставил как есть (нет номера серии, два файла на одно
         # имя), — не «разложено»: раздача качалась бы под своими именами мимо медиатеки.
@@ -706,12 +706,12 @@ class Autopilot:
                                     and r.action == library.A_SKIP and r.status != S_OWNED)
         if stuck:
             why = ", ".join(f"{status}: {n}" for status, n in stuck.items())
-            self._fail(item, f"не разложено видео — {why}; разложите на вкладке «Медиатека»")
+            self._fail(item, f"не разложено видео - {why}; разложите на вкладке «Медиатека»")
             return
         item.status, item.error = DONE, ""
-        self.log(f"Автоматика: разложено — {item.title} ({plan.root}), "
+        self.log(f"Автоматика: разложено - {item.title} ({plan.root}), "
                  f"через qBittorrent {out.via_qbit}, .nfo {out.nfo}, картинок {out.art_done}"
-                 + (f", уже есть в медиатеке — не загружать: {owned}" if owned else ""))
+                 + (f", уже есть в медиатеке - не загружать: {owned}" if owned else ""))
         self._kodi(item.root, roots)
 
     @staticmethod
@@ -843,7 +843,7 @@ class Autopilot:
             client.set_file_priority(torrent.hash, ids, 0)
             why = [f"нужны сезоны {', '.join(map(str, item.wanted))}"] if len(ids) > mini else []
             why += [f"мини-спецвыпусков: {mini}"] if mini else []
-            self.log(f"Автоматика: «{item.name}» — не загружать файлов: {len(ids)} "
+            self.log(f"Автоматика: «{item.name}» - не загружать файлов: {len(ids)} "
                      f"({'; '.join(why)})")
         return skip
 
@@ -921,12 +921,12 @@ class Autopilot:
         # movie.nfo остаётся прежним (описание то же), а исходное имя — уже нового файла.
         if (plan.root / "movie.nfo").is_file():
             nfo.set_original_filename(plan.root / "movie.nfo", row.src.name)
-        self.log(f"Автоматика: «{item.name}» — новая версия фильма, прежнее отложено в "
+        self.log(f"Автоматика: «{item.name}» - новая версия фильма, прежнее отложено в "
                  f"{meta.extras_folder}: {', '.join(moved)}")
 
     def _fail(self, item: Item, error: str) -> None:
         item.status, item.error = ERROR, error
-        self.log(f"⚠ Автоматика: «{item.name}» — {error}")
+        self.log(f"⚠ Автоматика: «{item.name}» - {error}")
 
     # ------------------------------------------------------------ наружу --
 

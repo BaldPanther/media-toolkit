@@ -264,7 +264,7 @@ class Watcher:
     def _check_season(self, w: Watch, title, have, min_size: int = 0) -> None:
         number = self._target_season(w, title, have)
         if not number:
-            w.status, w.offer = "все сезоны уже в медиатеке — жду новых", []
+            w.status, w.offer = "все сезоны уже в медиатеке - жду новых", []
             return
         s = title.season(number)
         if not title.season_complete(number):
@@ -277,9 +277,9 @@ class Watcher:
             return
         found = self._offer(w, title, [number], full=True, min_size=min_size)
         if not found:
-            w.status = f"сезон {number} вышел целиком — полной раздачи пока нет{self._wanted(w)}"
+            w.status = f"сезон {number} вышел целиком - полной раздачи пока нет{self._wanted(w)}"
             return
-        w.status = f"сезон {number}: есть полные раздачи — можно качать"
+        w.status = f"сезон {number}: есть полные раздачи - можно качать"
         # Число серий — в ключе: сезон аниме выходит частями («ТВ-3, часть 2» через
         # полгода), и о дополненном сезоне надо сказать заново.
         key, voice = self._voice_event(w)
@@ -299,9 +299,9 @@ class Watcher:
                             min_size=min_size)
         where = "в вашей раздаче" if w.pin else "в раздаче"
         if not found:
-            w.status = (f"сезон {number}: раздача уже в qBittorrent — сообщу, когда на трекере "
+            w.status = (f"сезон {number}: раздача уже в qBittorrent - сообщу, когда на трекере "
                         f"будет её новая версия" if self.only_in_qbit else
-                        f"вышла серия {episode} сезона {number} — {where} её пока нет"
+                        f"вышла серия {episode} сезона {number} - {where} её пока нет"
                         f"{self._wanted(w)}")
             return
         top = w.offer[0]
@@ -314,14 +314,14 @@ class Watcher:
     def _check_movie(self, w: Watch, title, owned: bool, min_size: int = 0) -> None:
         if owned and not (w.quality or w.voice or w.pin or w.bigger):
             # Уже скачан, и ждать нечего: о любой раздаче сообщать незачем.
-            w.status, w.offer = ("уже в медиатеке — выберите, чего ждать: качество или "
+            w.status, w.offer = ("уже в медиатеке - выберите, чего ждать: качество или "
                                  "озвучку"), []
             return
         if not self._offer(w, title, [], full=False, min_quality=1080, min_size=min_size):
             wanted = self._wanted(w, bare=True)
-            w.status = f"жду: {wanted} — пока нет" if wanted else "раздач в хорошем качестве пока нет"
+            w.status = f"жду: {wanted} - пока нет" if wanted else "раздач в хорошем качестве пока нет"
             return
-        w.status = "есть раздачи — можно качать" + self._wanted(w)
+        w.status = "есть раздачи - можно качать" + self._wanted(w)
         key, voice = self._voice_event(w)
         # «Любая русская» — два сообщения: русская озвучка появилась, потом дубляж; иначе —
         # о каждой новой лучшей раздаче.
@@ -337,8 +337,8 @@ class Watcher:
         if w.voice != search.RUS_VOICE or not w.offer:
             return "", ""
         if w.offer[0].get("dub"):
-            return ":dub", " — с дубляжом"
-        return "", " — с русской озвучкой (дубляжа пока нет)"
+            return ":dub", " - с дубляжом"
+        return "", " - с русской озвучкой (дубляжа пока нет)"
 
     def _wanted(self, w: Watch, bare: bool = False) -> str:
         """Условия словами: «4K · Дубляж», «ваша раздача». bare=False — « (…)» для хвоста."""
@@ -419,7 +419,7 @@ class Watcher:
             return
         if self.bot.notify(text, buttons):
             w.notified.append(key)
-            self.log(f"Слежение: {w.title} — сообщено в Telegram ({key})")
+            self.log(f"Слежение: {w.title} - сообщено в Telegram ({key})")
 
     # ------------------------------------------------------------ качать --
     def download(self, watch_id: str, hash_prefix: str) -> tuple[bool, str]:
@@ -429,7 +429,7 @@ class Watcher:
             w = self.items.get(watch_id)
             offer = next((o for o in (w.offer if w else []) if o["hash"].startswith(hash_prefix)), None)
         if w is None or offer is None:
-            return False, "Предложение устарело — проверьте заново."
+            return False, "Предложение устарело - проверьте заново."
         if not qbit.load_settings().configured() or self.autopilot is None:
             return False, "qBittorrent не подключён."
         wanted = ([w.offer_season] if w.offer_season and offer["seasons"]
@@ -445,7 +445,7 @@ class Watcher:
                                       offer.get("alts") or ())
         except qbit.QbitError as e:
             return False, f"qBittorrent не взял раздачу: {e}"
-        self.log(f"Слежение: в qBittorrent добавлено — {w.title}: {offer['title']}")
+        self.log(f"Слежение: в qBittorrent добавлено - {w.title}: {offer['title']}")
         return True, said + "."
 
     def _on_button(self, args: str) -> str:

@@ -170,5 +170,5 @@ def check(settings: Settings, library_roots) -> str:
     version = client.version()
     pmap = detect_map(client.sources(), library_roots)
     where = (f"пути «{pmap.local}» ↔ «{pmap.remote}»" if pmap
-             else "источники Kodi не совпали с корнями — будет сканироваться вся медиатека")
+             else "источники Kodi не совпали с корнями - будет сканироваться вся медиатека")
     return f"Kodi {version}, {where}."

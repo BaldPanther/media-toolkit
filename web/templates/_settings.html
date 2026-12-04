@@ -50,7 +50,7 @@
             <!-- OpenSubtitles -->
             <div class="stack" x-show="section === 'subs'">
               <p class="muted">Бесплатный аккаунт OpenSubtitles.com нужен для русских субтитров. API-ключ: войти на
-                opensubtitles.com → профиль → Consumers → New consumer. Поля можно оставить пустыми — тогда поиск идёт
+                opensubtitles.com → профиль → Consumers → New consumer. Поля можно оставить пустыми - тогда поиск идёт
                 только по запасным провайдерам (для русского там обычно пусто).</p>
               <div class="field">
                 <label for="os-user">Логин</label>
@@ -99,7 +99,7 @@
               </div>
               <div class="notice">
                 <svg class="icon"><use href="#i-alert"/></svg>
-                <div>Смена режима переименует уже разложенное — таблица плана покажет это до того, как что-то
+                <div>Смена режима переименует уже разложенное - таблица плана покажет это до того, как что-то
                   будет тронуто. Отдельному тайтлу язык имени задаётся на вкладке «Медиатека», там же, где «Найти».</div>
               </div>
             </div>
@@ -107,7 +107,7 @@
             <!-- Картинки -->
             <div class="stack" x-show="section === 'art'">
               <div class="field">
-                <span class="label">Языки картинок — по порядку приоритета</span>
+                <span class="label">Языки картинок - по порядку приоритета</span>
                 <div class="chips">
                   <template x-for="(code, i) in data.meta.art_languages" :key="code + '|' + i">
                     <span class="chip">
@@ -117,7 +117,7 @@
                       <button type="button" title="Убрать" @click="artRemove(i)"><svg class="icon"><use href="#i-x"/></svg></button>
                     </span>
                   </template>
-                  <span class="faint small" x-show="!data.meta.art_languages.length">Пусто — будет «русский, английский, без текста».</span>
+                  <span class="faint small" x-show="!data.meta.art_languages.length">Пусто - будет «русский, английский, без текста».</span>
                 </div>
                 <div class="row" style="margin-top: 4px">
                   <select class="input" style="width: 220px" @change="artAdd($event)">
@@ -130,7 +130,7 @@
                          x-model="artPick" @keydown.enter.prevent="artAddCode()">
                   <button type="button" class="btn" @click="artAddCode()" :disabled="!/^[a-zA-Z]{2}$/.test(artPick.trim())">Добавить код</button>
                 </div>
-                <span class="hint">Если постера на первом языке нет, берётся следующий. «Язык оригинала» — язык страны
+                <span class="hint">Если постера на первом языке нет, берётся следующий. «Язык оригинала» - язык страны
                   тайтла (для аниме японский постер часто лучше английского).</span>
               </div>
               <div class="field">
@@ -140,13 +140,13 @@
                     <option :value="code" x-text="label" :selected="code === data.meta.poster_size"></option>
                   </template>
                 </select>
-                <span class="hint">На скорость программы не влияет — файл скачивается один раз.</span>
+                <span class="hint">На скорость программы не влияет - файл скачивается один раз.</span>
               </div>
             </div>
 
             <!-- qBittorrent -->
             <div class="stack" x-show="section === 'qbit'">
-              <p class="muted">Если папка на вкладке «Медиатека» — раздача qBittorrent, её файлы переименует сам
+              <p class="muted">Если папка на вкладке «Медиатека» - раздача qBittorrent, её файлы переименует сам
                 qBittorrent: загрузка продолжится, и первые серии можно смотреть, не дожидаясь остальных. Без адреса
                 всё переименовывается прямо на диске.</p>
               <div class="field">
@@ -177,7 +177,7 @@
                   <input class="input mono grow" type="text" x-model="data.qbit.local_root"
                          placeholder="здесь: /media/nas" spellcheck="false" autocomplete="off">
                 </div>
-                <span class="hint">qBittorrent и программа часто видят медиатеку под разными путями. Пусто — соответствие
+                <span class="hint">qBittorrent и программа часто видят медиатеку под разными путями. Пусто - соответствие
                   найдётся само по папкам категорий qBittorrent и корням библиотеки.</span>
               </div>
               <label class="check">
@@ -185,14 +185,14 @@
                 Раскладывать новые раздачи сами
               </label>
               <div class="row" x-show="data.qbit.auto">
-                <span class="small muted">Категории — сериалы:</span>
+                <span class="small muted">Категории - сериалы:</span>
                 <input class="input mono" style="width: 120px" type="text" x-model="data.qbit.tv_category" spellcheck="false">
                 <span class="small muted">фильмы:</span>
                 <input class="input mono" style="width: 120px" type="text" x-model="data.qbit.movies_category" spellcheck="false">
               </div>
               <span class="hint" x-show="data.qbit.auto">Раздачи этих категорий программа сама опознаёт в TMDb и
                 раскладывает через qBittorrent сразу после добавления и ставит им последовательную загрузку. Не уверена,
-                что за тайтл, — спрашивает на вкладке. Остальные категории не трогает. Что сделано — на
+                что за тайтл, - спрашивает на вкладке. Остальные категории не трогает. Что сделано - на
                 вкладке «Торренты».</span>
               <div class="row">
                 <button type="button" class="btn" @click="qbitCheck()" :disabled="checking || !data.qbit.url.trim()">
@@ -204,7 +204,7 @@
 
             <!-- Telegram -->
             <div class="stack" x-show="section === 'telegram'">
-              <p class="muted">Бот присылает новости слежения: вышел сезон или серия, есть раздача — с кнопками «Скачать».
+              <p class="muted">Бот присылает новости слежения: вышел сезон или серия, есть раздача - с кнопками «Скачать».
                 Создать бота: в Telegram откройте @BotFather → /newbot → вставьте сюда токен, который он пришлёт.
                 Потом напишите своему боту /start: он запомнит этот чат и будет слушать только его.</p>
               <div class="field">
@@ -226,7 +226,7 @@
 
             <!-- Kodi -->
             <div class="stack" x-show="section === 'kodi'">
-              <p class="muted">После раскладки программа просит Kodi просканировать папку сериала или фильма — новинка
+              <p class="muted">После раскладки программа просит Kodi просканировать папку сериала или фильма - новинка
                 появляется в медиатеке сразу. Удалённое с диска убирается и из медиатеки Kodi. Пока Kodi сам
                 сканирует или выключен, просьбы ждут в очереди. В Kodi: «Настройки» → «Службы» → «Управление» →
                 «Разрешить удалённое управление по HTTP»; там же порт, логин и пароль. Без адреса программа Kodi не
@@ -257,10 +257,10 @@
               </div>
               <label class="check">
                 <input type="checkbox" x-model="data.kodi.remove_folders">
-                Удалили в Kodi — убирать папку целиком
+                Удалили в Kodi - убирать папку целиком
               </label>
               <span class="hint">Kodi, удаляя фильм, стирает только видео, а папка с описанием и картинками остаётся.
-                Программа убирает её в корзину накопителя — минут через десять после удаления. Папки, куда качает
+                Программа убирает её в корзину накопителя - минут через десять после удаления. Папки, куда качает
                 qBittorrent, не трогаются.</span>
             </div>
 
@@ -269,7 +269,7 @@
               <p class="muted">Вкладка «Торренты» → «Поиск». Качество, HDR и Dolby Vision переключаются прямо там, над
                 списком раздач, и запоминаются.</p>
               <div class="field">
-                <label for="s-voices">Любимые озвучки — по порядку</label>
+                <label for="s-voices">Любимые озвучки - по порядку</label>
                 <input id="s-voices" class="input" type="text" :value="(data.search.voices || []).join(', ')"
                        @change="data.search.voices = $event.target.value.split(',').map((v) => v.trim()).filter(Boolean)"
                        placeholder="Кубик в Кубе, TVShows" spellcheck="false">
@@ -283,8 +283,8 @@
                          spellcheck="false" autocomplete="off">
                   <a class="btn" :href="data.key_urls.jacred" target="_blank" rel="noopener">Получить ключ<svg class="icon"><use href="#i-external"/></svg></a>
                 </div>
-                <span class="hint">Бесплатно: вход на jacred.su через их Telegram-бота, без пароля и телефона, ключ —
-                  в профиле. Поисков в день — ограниченно (остаток — в журнале), один поиск тайтла тратит до трёх. С ключом jacred.su ищет первым.</span>
+                <span class="hint">Бесплатно: вход на jacred.su через их Telegram-бота, без пароля и телефона, ключ -
+                  в профиле. Поисков в день - ограниченно (остаток - в журнале), один поиск тайтла тратит до трёх. С ключом jacred.su ищет первым.</span>
               </div>
               <div class="field">
                 <span class="label">Где искать</span>
@@ -299,7 +299,7 @@
                     </div>
                   </template>
                 </div>
-                <span class="hint">Список — в файле <span class="mono" x-text="data.search.sources_file"></span>: строка
+                <span class="hint">Список - в файле <span class="mono" x-text="data.search.sources_file"></span>: строка
                   на источник, <span class="mono">{"type": "jacred", "url": "https://jac.red"}</span> или
                   <span class="mono">{"type": "torznab", "url": "…/api", "apikey": "…"}</span> для Jackett и
                   Prowlarr. Перезапускать программу не нужно. Без галки источник выключен: поиск его не

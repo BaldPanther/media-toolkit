@@ -650,9 +650,9 @@ def _jacred_api_queries(title: Title) -> list[str]:
 
 # Отказы jacred.su: на следующие запросы будет тот же ответ — дальше не спрашиваем.
 _API_REFUSED = {
-    401: "ключ не подходит — проверьте его в «Настройках» → «Поиск»",
+    401: "ключ не подходит - проверьте его в «Настройках» → «Поиск»",
     403: "jacred.su заблокировал этот ключ",
-    429: "поиски на сегодня кончились, новые — в 00:00 по Москве",
+    429: "поиски на сегодня кончились, новые - в 00:00 по Москве",
 }
 
 
@@ -661,7 +661,7 @@ def _jacred_api(source: dict, title: Title, log=None, on_found=None) -> list[Rel
     попадает). Отказ по ключу или лимиту — ошибка источника, без лишних запросов."""
     key = str(source.get("apikey") or "").strip()
     if not key:
-        raise net.NetError("jacred.su: нужен личный ключ — «Настройки» → «Поиск»")
+        raise net.NetError("jacred.su: нужен личный ключ - «Настройки» → «Поиск»")
     found: dict[tuple, Release] = {}
     failed, left = [], None
     queries = _jacred_api_queries(title)
@@ -1416,9 +1416,9 @@ def rank(releases: list[Release], title: Title, prefs: Prefs, seasons=()) -> lis
                    0 if r.codec in CODEC_FACTOR else 1, 0 if r.seeds >= 1 else 1, -r.seeds)
         r.notes = []
         if r.stale:
-            r.notes.append("старый magnet: скачается прежняя версия — качайте со страницы")
+            r.notes.append("старый magnet: скачается прежняя версия - качайте со страницы")
         elif r.dead:
-            r.notes.append("мёртвая ссылка: трекер её больше не знает, сидов нет — "
+            r.notes.append("мёртвая ссылка: трекер её больше не знает, сидов нет - "
                            "качайте со страницы")
         if not russian(r):
             r.notes.append("украинская" if _UKRAINIAN.search(r.title) else "английская")
@@ -1432,7 +1432,7 @@ def rank(releases: list[Release], title: Title, prefs: Prefs, seasons=()) -> lis
         if title.kind == library.TV and seasons and r.seasons and not set(r.seasons) <= set(seasons):
             r.notes.append("сборник: сезоны " + _ranges(r.seasons))
         if title.kind == library.TV and r.episodes and not full:
-            r.notes.append("не все серии: " + (f"сезон {max(r.seasons)} — " if len(r.seasons) > 1 else "")
+            r.notes.append("не все серии: " + (f"сезон {max(r.seasons)} - " if len(r.seasons) > 1 else "")
                            + _episodes_text(r))
         r.recommended = False
         r.why = _why(r, prefs)
@@ -1509,15 +1509,15 @@ def numbering_note(title: Title, folder: str = "") -> str:
     total = sum(s.count for s in nb.spans)
     where = (f"в TMDb один сезон из {total} серий" if single
              else f"в TMDb сезонов {len(nb.tmdb_seasons())}")
-    parts = " · ".join(f"S{s.season} — {tmdb_range(title, s.season, short=single)}"
+    parts = " · ".join(f"S{s.season} - {tmdb_range(title, s.season, short=single)}"
                        for s in nb.spans)
     source = f" ({nb.source})" if nb.source else ""
     text = f"Нумерация разная: {where}, а раздачи делят на сезоны{source}: {parts}."
     grouped_disk = numbering.library_grouped(nb, disk_episodes(folder) if folder else ())
     last = nb.spans[-1]
     tmdb_season, first = nb.to_tmdb(last.season, 1)
-    text += (" В медиатеку — по сезонам: S02E01…" if grouped_disk else
-             f" В медиатеке — как в TMDb: S{last.season} ложится как "
+    text += (" В медиатеку - по сезонам: S02E01…" if grouped_disk else
+             f" В медиатеке - как в TMDb: S{last.season} ложится как "
              f"S{tmdb_season:02d}E{first:02d} и дальше.")
     return text
 
@@ -1581,11 +1581,11 @@ def status_text(title: Title, today=None) -> str:
                 else f"Идёт: дальше сезон {season}, серия {episode}")
     later = next((s for s in title.seasons if season_state(title, s.number)[0] == ANNOUNCE), None)
     if later is not None:
-        return f"Продлён: сезон {later.number}" + (f" ({later.year})" if later.year else "")             + " — дата пока неизвестна"
+        return f"Продлён: сезон {later.number}" + (f" ({later.year})" if later.year else "")             + " - дата пока неизвестна"
     if title.status in ("In Production", "Planned", "Pilot"):
-        return "Готовится — дата выхода пока неизвестна"
+        return "Готовится - дата выхода пока неизвестна"
     if title.status == "Returning Series":
-        return "Не завершён — дат новых серий пока нет"
+        return "Не завершён - дат новых серий пока нет"
     return ""
 
 
@@ -1633,7 +1633,7 @@ def voice_lag(title: Title, releases, seasons) -> str:
     who = f" ({', '.join(f'{v} {n}' for n, v in studios)})" if studios else ""
     if top >= aired:
         return f"{head}, русские раздачи успевают: {top}{who}"
-    return f"{head}, в русских раздачах — до {top}{who}"
+    return f"{head}, в русских раздачах - до {top}{who}"
 
 
 SHORT_SPECIAL = 10      # минут: до стольких — мини-серии, гоняться за ними незачем

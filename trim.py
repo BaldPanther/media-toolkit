@@ -523,7 +523,7 @@ def trim_file(path, tools: Tools, progress=None, cancel=None) -> TrimResult:
         return [core.tag_seconds((t.get("properties") or {}).get("tag_duration"))
                 for t in src.get("tracks", []) if t.get("type") == kind]
     if not ends("video") or not old:
-        return TrimResult(True, "нет видео — резать не по чему", skipped=True)
+        return TrimResult(True, "нет видео - резать не по чему", skipped=True)
     near = max([x for x in ends("video") if x] or [old])
     video_end = probe_video_end(tools.ffprobe, path, near)
     if video_end is None:
@@ -537,7 +537,7 @@ def trim_file(path, tools: Tools, progress=None, cancel=None) -> TrimResult:
     indexes = stream_indexes(tools.ffprobe, path)
     if len(indexes) != len(src.get("tracks", [])):
         return TrimResult(False, f"ffmpeg видит {len(indexes)} дорожек из "
-                                 f"{len(src.get('tracks', []))} — такой файл не трогаю")
+                                 f"{len(src.get('tracks', []))} - такой файл не трогаю")
 
     tmp = tmp_path(path)
     with tempfile.TemporaryDirectory(prefix="mkv-trim-") as work:
@@ -552,7 +552,7 @@ def trim_file(path, tools: Tools, progress=None, cancel=None) -> TrimResult:
                 return TrimResult(False, "не удалось прочитать главы")
             xml_text = xml_file.read_text(encoding="utf-8")
             if chapters_ordered(xml_text):
-                return TrimResult(False, "упорядоченные главы — такой файл не трогаю")
+                return TrimResult(False, "упорядоченные главы - такой файл не трогаю")
             clamped, chapters_left = clamp_chapters(xml_text, cut)
             chapters_xml = work / "chapters-cut.xml"
             chapters_xml.write_text(clamped, encoding="utf-8")
@@ -702,7 +702,7 @@ def trim_file_retrying(path, tools: Tools, progress=None, cancel=None,
                                    cleanup=lambda: _remove(tmp_path(path)))
     if cancelled:
         # Недописанный временный мог остаться — без сети его не удалить.
-        return TrimResult(False, f"отменено без сети — если рядом остался "
+        return TrimResult(False, f"отменено без сети - если рядом остался "
                                  f"{tmp_path(path).name}, его можно удалить",
                           cancelled=True, cut=res.cut, old_duration=res.old_duration)
     return res

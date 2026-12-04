@@ -158,7 +158,7 @@ def test_torrent_folder_is_renamed_through_qbit(env, monkeypatch):
     c.post("/api/library/find", json={})
     assert st.jobs.wait()
     statuses = [r["status"] for r in _tab(c)["rows"] if r["i"] is not None]
-    assert any("ещё не скачан — переименует qBittorrent" in s for s in statuses)
+    assert any("ещё не скачан - переименует qBittorrent" in s for s in statuses)
     assert any(s.endswith("через qBittorrent") for s in statuses)
     ask = c.post("/api/library/apply", json={}).get_json()
     assert "Из них через qBittorrent: 3" in ask["ask"]["text"]
@@ -243,7 +243,7 @@ def test_system_junk_find_then_delete(env, monkeypatch):
     assert _tab(c)["system_junk"] == 1
     ask = c.post("/api/library/system-junk/delete", json={}).get_json()
     assert ask["ask"]["id"] == "delete"
-    assert ".DS_Store — 1" in ask["ask"]["text"]
+    assert ".DS_Store - 1" in ask["ask"]["text"]
     c.post("/api/library/system-junk/delete", json={"answers": {"delete": True}})
     assert st.jobs.wait()
     assert not ds.exists()
@@ -303,7 +303,7 @@ def test_manual_pick_replaces_existing_art(env, monkeypatch):
     assert row["next"].replace("\\", "/") == "Archer (2009)/poster.jpg" and row["kind"] == "change"
     # Прежний постер не пропадёт: в плане видно, что он переедет в Extras.
     assert poster["backup"] == "Extras/poster.jpg"
-    kept = next(r for r in _tab(c)["rows"] if r["status"] == "прежняя — в Extras")
+    kept = next(r for r in _tab(c)["rows"] if r["status"] == "прежняя - в Extras")
     assert kept["now"].replace("\\", "/").endswith("/poster.jpg")
     assert kept["next"].replace("\\", "/") == "Archer (2009)/Extras/poster.jpg"
     # Передумали — остаётся прежняя.

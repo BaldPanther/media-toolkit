@@ -120,10 +120,10 @@ document.addEventListener("alpine:init", () => {
     get baseHint() {
       if (this.tab === "torrents") return "";
       if (!this.$store.app.workspace.path) {
-        return nextHint("выберите папку сериала или фильма — «Выбрать папку…» вверху.",
+        return nextHint("выберите папку сериала или фильма - «Выбрать папку…» вверху.",
           this.tab === "library" ? "Или «Что не обработано…»: программа сама найдёт, что ещё не разложено." : "");
       }
-      if (this.scanNext) return nextHint("просканируйте папку — «Сканировать» в шапке.");
+      if (this.scanNext) return nextHint("просканируйте папку - «Сканировать» в шапке.");
       return "";
     },
     // Где мы: вкладка, а у «Торрентов» — и подраздел (поиск раздач — не про «Слежение»).
@@ -193,7 +193,7 @@ document.addEventListener("alpine:init", () => {
     },
     async shutdown() {
       const ok = await this.$store.ui.confirm("Выключить программу?",
-        "Сервер остановится, страница перестанет отвечать. Запустить снова — ярлыком программы.",
+        "Сервер остановится, страница перестанет отвечать. Запустить снова - ярлыком программы.",
         "Выключить", true);
       if (!ok) return;
       const res = await api.post("/api/shutdown");
@@ -216,7 +216,7 @@ document.addEventListener("alpine:init", () => {
       if (!last) return "";
       if (last.summary) return esc(last.summary);
       if (last.status === "failed") return esc(`${last.title}: ${shortError(last.error)}`);
-      return esc(last.title + (last.status === "cancelled" ? " — отменено" : " — готово"));
+      return esc(last.title + (last.status === "cancelled" ? " - отменено" : " - готово"));
     },
     progressWidth() {
       const j = this.$store.app.status.job;

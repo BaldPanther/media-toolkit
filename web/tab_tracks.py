@@ -176,7 +176,7 @@ class TracksTab:
 
     @staticmethod
     def scope_phrase(data: dict) -> str:
-        return " — по выделенным файлам" if data.get("scope") == "sel" else ""
+        return " - по выделенным файлам" if data.get("scope") == "sel" else ""
 
     @staticmethod
     def _cur_default(tracks) -> str:
@@ -252,7 +252,7 @@ class TracksTab:
         return rows, n_change, n_warn
 
     def _opt_text(self, o: core.Option) -> str:
-        return f"{o.label} — {o.count}/{self.total}"
+        return f"{o.label} - {o.count}/{self.total}"
 
     def _strip_options(self) -> list[dict]:
         """Озвучки для «Удалить озвучки» и сколько места они занимают во всех файлах.
@@ -369,7 +369,7 @@ def apply():
     text = f"Будет изменено файлов: {len(todo)}{t.scope_phrase(data)}."
     if warns:
         text += f"\nС предупреждениями (будут пропущены или частично): {warns}."
-    text += "\n\nИзменения обратимы — само видео не трогается."
+    text += "\n\nИзменения обратимы - само видео не трогается."
     replies.confirm("apply", "Применить дорожки?", text, yes="Применить")
 
     folder, recursive = st.path, st.recursive
@@ -419,17 +419,17 @@ def _skipped_text(skipped, whole: bool) -> str:
     parts = []
     if default:
         names = _quoted(sorted({core.audio_label(t) for p in default for t in p.drop if t.default}))
-        how = ("Выберите в «Аудио» другую озвучку, которая есть в этих файлах, — "
+        how = ("Выберите в «Аудио» другую озвучку, которая есть в этих файлах, - "
                "«Удалить отмеченные озвучки» поставит её по умолчанию тем же проходом.")
         if whole and not every:
             parts.append(f"В этих файлах по умолчанию стоит {names}. {how}")
         else:
-            parts.append(f"Будут пропущены файлы, где по умолчанию стоит {names}: {len(default)} — "
+            parts.append(f"Будут пропущены файлы, где по умолчанию стоит {names}: {len(default)} - "
                          f"озвучку по умолчанию удалить нельзя. {how}")
     if every and whole and not default:
-        parts.append("В этих файлах удалились бы все озвучки — хотя бы одна должна остаться.")
+        parts.append("В этих файлах удалились бы все озвучки - хотя бы одна должна остаться.")
     elif every:
-        parts.append(f"Будут пропущены файлы, где удалились бы все озвучки: {len(every)} — "
+        parts.append(f"Будут пропущены файлы, где удалились бы все озвучки: {len(every)} - "
                      "хотя бы одна должна остаться.")
     return "\n\n".join(parts)
 
@@ -499,21 +499,21 @@ def strip_apply():
     if known:
         text += f"\nОсвободится {'не меньше ' if None in sizes else 'около '}{fmt_size(known)}."
     if n_default:
-        text += f"\nПо умолчанию — {t.default_text()} (файлов: {n_default})."
+        text += f"\nПо умолчанию - {t.default_text()} (файлов: {n_default})."
     if skipped:
         text += "\n\n" + _skipped_text(skipped, whole=False)
     if seeding:
-        text += (f"\n\nЕщё в раздаче qBittorrent (будут пропущены): {len(seeding)} — "
+        text += (f"\n\nЕщё в раздаче qBittorrent (будут пропущены): {len(seeding)} - "
                  f"сначала уберите раздачу {torrents}.")
     text += ("\n\nВидео и остальные дорожки не перекодируются, но каждый файл "
-             "переписывается целиком. Удалённые озвучки не вернуть — только скачав заново.")
+             "переписывается целиком. Удалённые озвучки не вернуть - только скачав заново.")
     replies.confirm("strip", "Удалить озвучки?", text, yes="Удалить", danger=True)
 
     folder, recursive = st.path, st.recursive
     st.log.add(f"УДАЛЕНИЕ ОЗВУЧЕК {_quoted(t.strip_names())}: {len(todo)} файл(ов)"
-               + (f", по умолчанию — {t.default_text()}: {n_default}" if n_default else ""))
+               + (f", по умолчанию - {t.default_text()}: {n_default}" if n_default else ""))
     for f in seeding:
-        st.log.add(f"  – {f.path.name}: ещё в раздаче «{owners[str(f.path)]}» — пропущен")
+        st.log.add(f"  – {f.path.name}: ещё в раздаче «{owners[str(f.path)]}» - пропущен")
 
     def work(job):
         # Перепаковка — секунды и минуты на файл, смена по умолчанию — доли секунды.
@@ -544,7 +544,7 @@ def strip_apply():
                     st.log.add(f"  ✗ {name}: дорожки по умолчанию: {res.output}")
                     # Удаляется прежняя по умолчанию, а новая не встала — не удаляем.
                     if sp is not None and any(t.default for t in sp.drop):
-                        st.log.add(f"  – {name}: озвучка по умолчанию не сменилась — "
+                        st.log.add(f"  – {name}: озвучка по умолчанию не сменилась - "
                                    "удаление пропущено")
                         continue
             if sp is None:
@@ -552,9 +552,9 @@ def strip_apply():
 
             def waiting(on, name=name, label=label, before=before):
                 if on:
-                    job.progress(before, total, f"{label} · нет доступа к файлу — жду сеть")
-                    st.log.add(f"  ⚠ {name}: пропал доступ к файлу — похоже, отвалилась сеть. "
-                               "Оригинал цел. Жду связь и повторю. Не ждать — «Отмена».")
+                    job.progress(before, total, f"{label} · нет доступа к файлу - жду сеть")
+                    st.log.add(f"  ⚠ {name}: пропал доступ к файлу - похоже, отвалилась сеть. "
+                               "Оригинал цел. Жду связь и повторю. Не ждать - «Отмена».")
                 else:
                     st.log.add(f"  … {name}: связь вернулась, перепаковываю заново")
 
@@ -569,9 +569,9 @@ def strip_apply():
                 saved += res.saved
                 st.log.add(f"  ✓ {name}: {res.message}{done_default}")
             elif res.cancelled:
-                st.log.add(f"  — {name}: {res.message}")
+                st.log.add(f"  - {name}: {res.message}")
             else:
-                st.log.add(f"  ✗ {name}: {res.message} — оригинал не тронут")
+                st.log.add(f"  ✗ {name}: {res.message} - оригинал не тронут")
         msg = f"Озвучки удалены в {ok}/{len(todo)} файлах, освобождено {fmt_size(saved)}."
         if n_default:
             msg += f" Дорожки по умолчанию: {set_ok}/{n_default}."
@@ -624,7 +624,7 @@ def download_subs():
     replies.confirm("go", "Скачивание субтитров",
                     f"Найти и скачать русские субтитры для {len(targets)} серий"
                     f"{t.scope_phrase(data)}?\n"
-                    "Файлы лягут рядом как .ru.srt — видео не трогается.", yes="Скачать")
+                    "Файлы лягут рядом как .ru.srt - видео не трогается.", yes="Скачать")
 
     t.subs_status = ""
     st.log.add(f"СУБТИТРЫ: ищу русские для {len(targets)} серий…")

@@ -36,7 +36,7 @@ TV_KEYS = {
 
 def _call(path: str, api_key: str):
     if not (api_key or "").strip():
-        raise net.NetError("Не задан ключ Fanart.tv — «Настройки скрапера…»")
+        raise net.NetError("Не задан ключ Fanart.tv - «Настройки скрапера…»")
     return _get_json(build_url(BASE, path, api_key=api_key))
 
 

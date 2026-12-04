@@ -190,7 +190,7 @@ class KodiSync:
             if self._offline:
                 self._offline = False
                 self._online_since = now
-                self.log(f"Kodi снова на связи — очередь ({len(self.queue)}) отправлю, когда он "
+                self.log(f"Kodi снова на связи - очередь ({len(self.queue)}) отправлю, когда он "
                          f"закончит своё обновление")
             if busy or (self._online_since is not None and now - self._online_since < GRACE):
                 return
@@ -209,7 +209,7 @@ class KodiSync:
                 client.scan(target)
         except kodi.KodiOffline:
             if not self._offline:
-                self.log(f"Kodi не отвечает (приставка выключена?) — в очереди {len(self.queue)}, "
+                self.log(f"Kodi не отвечает (приставка выключена?) - в очереди {len(self.queue)}, "
                          f"отправлю, когда появится")
             self._offline = True
             self._online_since = None
@@ -220,7 +220,7 @@ class KodiSync:
         self.queue.remove(item)
         self._save()
         what = "очистка" if op == CLEAN else "сканирование"
-        self.log(f"Kodi: {what} — {target or 'вся медиатека'}")
+        self.log(f"Kodi: {what} - {target or 'вся медиатека'}")
 
     # ------------------------------------------------------------ медиатека --
     def check(self, tv_roots, movies_roots, extras_name: str = "Extras", owned=None,
@@ -302,7 +302,7 @@ class KodiSync:
                 continue
             later.discard(title)
             new.pop(title, None)
-            self.log(f"Медиатека: видео «{folder.name}» удалено — папка убрана {where}")
+            self.log(f"Медиатека: видео «{folder.name}» удалено - папка убрана {where}")
             self.request(title, CLEAN)
         return later
 

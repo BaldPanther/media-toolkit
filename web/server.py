@@ -126,7 +126,7 @@ def create_app(state: AppState, password: str = "") -> Flask:
         """Выключить программу — только на своей машине, на сервере некому включить."""
         if state.mode != DESKTOP:
             raise replies.UserError("Нельзя выключить",
-                                    "Программа работает на сервере — её выключают там.")
+                                    "Программа работает на сервере - её выключают там.")
         state.jobs.ensure_idle()
         threading.Timer(0.3, lambda: os._exit(0)).start()
         return jsonify({"ok": True})
@@ -171,7 +171,7 @@ def _idle_watchdog(state: AppState, limit: float) -> None:
     while True:
         time.sleep(30)
         if not state.jobs.busy() and time.monotonic() - state.last_seen > limit:
-            print("Страница давно закрыта — выключаюсь.", flush=True)
+            print("Страница давно закрыта - выключаюсь.", flush=True)
             os._exit(0)
 
 
@@ -193,7 +193,7 @@ def serve(state: AppState, host: str, port: int, password: str = "",
         threading.Timer(1.0, webbrowser.open, [url]).start()
     # Слушаем сеть (Docker, NAS): «127.0.0.1» в журнале контейнера сбивает с толку —
     # с другого устройства страница открывается по адресу сервера.
-    print(f"Media Toolkit: порт {port} — откройте http://<адрес-сервера>:{port}/" if listen_all
+    print(f"Media Toolkit: порт {port} - откройте http://<адрес-сервера>:{port}/" if listen_all
           else f"Media Toolkit: {url}", flush=True)
     waitress_serve(app, host=host, port=port, threads=8, ident="media-toolkit")
 
@@ -225,7 +225,7 @@ def main(argv=None) -> int:
     parser.add_argument("--port", type=int, default=None)
     parser.add_argument("--no-browser", action="store_true")
     parser.add_argument("--selfcheck", metavar="ОТЧЁТ",
-                        help="проверить зависимости и выйти (нужно сборкам) — selfcheck.py")
+                        help="проверить зависимости и выйти (нужно сборкам) - selfcheck.py")
     args = parser.parse_args(argv)
     if args.selfcheck:
         import selfcheck

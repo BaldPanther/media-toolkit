@@ -45,7 +45,7 @@ document.addEventListener("alpine:init", () => {
       if (this.changed.length > 0) {
         return nextHint("проверьте план и нажмите «Применить».", "На диске пока ничего не менялось.");
       }
-      return this.rows.length ? '<span class="ok-text">Всё уже в порядке — менять нечего.</span>' : "";
+      return this.rows.length ? '<span class="ok-text">Всё уже в порядке - менять нечего.</span>' : "";
     },
 
     init() {
@@ -163,20 +163,20 @@ document.addEventListener("alpine:init", () => {
     artNote(cell) {
       const label = cell.candidate ? cell.candidate.label : "";
       // Выбранная вручную: прежняя не пропадает, а переезжает в Extras (cell.backup).
-      if (cell.fate === "replace" && cell.backup) return label + " — заменит; прежняя → " + cell.backup.split("/")[0];
-      if (cell.fate === "replace") return label + " — заменит ту, что в папке";
-      if (cell.fate === "download") return label + " — скачается";
-      if (cell.fate === "ask") return "в папке — спросит при «Применить»";
-      if (cell.fate === "keep") return this.t.hit ? "в папке — остаётся" : "в папке";
+      if (cell.fate === "replace" && cell.backup) return label + " - заменит; прежняя → " + cell.backup.split("/")[0];
+      if (cell.fate === "replace") return label + " - заменит ту, что в папке";
+      if (cell.fate === "download") return label + " - скачается";
+      if (cell.fate === "ask") return "в папке - спросит при «Применить»";
+      if (cell.fate === "keep") return this.t.hit ? "в папке - остаётся" : "в папке";
       return "";
     },
     artHint(cell) {
       if (cell.backup) {
         return "Картинка из папки не пропадёт: переедет в " + cell.backup
-          + ". Вернуть — положить её обратно под прежним именем";
+          + ". Вернуть - положить её обратно под прежним именем";
       }
       if (cell.fate === "keep" && this.t.hit) {
-        return "Эта картинка уже лежит в папке и останется. Заменить её — «Выбрать…»";
+        return "Эта картинка уже лежит в папке и останется. Заменить её - «Выбрать…»";
       }
       return "";
     },

@@ -35,7 +35,7 @@ def test_audio_identity_no_name_falls_back_to_language():
 def test_sub_identity_and_labels():
     s = mk_track(type="subtitles", name="Full", language="rus")
     assert core.sub_identity(s) == ("sub", "rus", "full")
-    assert core.sub_label(s) == "rus — Full"
+    assert core.sub_label(s) == "rus - Full"
     assert core.sub_label(mk_track(type="subtitles", language="eng")) == "eng"
     assert core.audio_label(mk_track(language="")) == "без названия [und]"
 

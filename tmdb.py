@@ -45,7 +45,7 @@ def image_url(path: str | None, size: str = "original") -> str | None:
 
 def _call(path: str, api_key: str, **params):
     if not (api_key or "").strip():
-        raise net.NetError("Не задан ключ TMDb — «Настройки скрапера…»")
+        raise net.NetError("Не задан ключ TMDb - «Настройки скрапера…»")
     return _get_json(build_url(BASE, path, api_key=api_key, **params))
 
 

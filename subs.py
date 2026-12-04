@@ -158,7 +158,7 @@ def _login_opensubtitles(settings: Settings) -> str:
     except Exception as e:  # noqa: BLE001
         msg = str(e).lower()
         if "too many" in msg:
-            return "OpenSubtitles: слишком много попыток входа — подождите минуту и повторите."
+            return "OpenSubtitles: слишком много попыток входа - подождите минуту и повторите."
         if "bad request" in msg or "unauthorized" in msg or "401" in msg:
             return ("OpenSubtitles: неверный логин или пароль. В поле «Логин» нужно имя "
                     "пользователя (username) с сайта, а не email.")

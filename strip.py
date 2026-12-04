@@ -96,7 +96,7 @@ class StripPlan:
 
 # Почему файл пропускается (StripPlan.warning) — вкладка по ним объясняет, что делать.
 WARN_ALL = "удалились бы все озвучки"
-WARN_DEFAULT = "удаляется озвучка по умолчанию — выберите другую в «Аудио»"
+WARN_DEFAULT = "удаляется озвучка по умолчанию - выберите другую в «Аудио»"
 
 
 def kept_default(f, will_default=None) -> list[core.Track]:
@@ -215,7 +215,7 @@ def strip_file(path, drop: list[core.Track], tools: Tools,
         found = by_uid.get(t.uid) if t.uid else next(
             (x for x in tracks if x.get("id") == t.id), None)
         if found is None or found.get("type") != "audio":
-            return StripResult(False, "дорожки в файле уже другие — просканируйте папку заново")
+            return StripResult(False, "дорожки в файле уже другие - просканируйте папку заново")
         drop_ids.append(found["id"])
     audio = [t for t in tracks if t.get("type") == "audio"]
     if len(drop_ids) >= len(audio):
@@ -236,7 +236,7 @@ def strip_file(path, drop: list[core.Track], tools: Tools,
     with tempfile.TemporaryDirectory(prefix="mkv-strip-") as work:
         if _chapter_count(src) and _linked_segments(tools.mkvextract, path, Path(work)):
             return StripResult(False, "главы ссылаются на другие файлы (связанные "
-                                      "сегменты) — такой файл не трогаю")
+                                      "сегменты) - такой файл не трогаю")
 
     def fail(message: str) -> StripResult:
         _remove(tmp)
@@ -290,6 +290,6 @@ def strip_file_retrying(path, drop, tools: Tools, progress=None, cancel=None,
     res, cancelled = trim.retry_on_drop(path, attempt, cancel, waiting,
                                         cleanup=lambda: _remove(tmp_path(path)))
     if cancelled:
-        return StripResult(False, f"отменено без сети — если рядом остался "
+        return StripResult(False, f"отменено без сети - если рядом остался "
                                   f"{tmp_path(path).name}, его можно удалить", cancelled=True)
     return res

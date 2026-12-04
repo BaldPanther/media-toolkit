@@ -374,7 +374,7 @@ def test_detect_season_keeps_hand_set_value_when_nothing_found():
     odd.outro = edl.Segment(560.0, 630.0)
     edl.detect_season(show.eps, "fpcalc", "ffmpeg", fingerprint=show.fingerprint, frames=show.frames)
     assert odd.intro is None and odd.outro == edl.Segment(560.0, 630.0)
-    assert odd.note == "интро: не найдено; титры: не найдено — оставлено прежнее"
+    assert odd.note == "интро: не найдено; титры: не найдено - оставлено прежнее"
     assert show.eps[0].intro is not None and show.eps[0].note == ""
 
 

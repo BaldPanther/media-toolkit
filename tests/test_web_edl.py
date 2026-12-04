@@ -177,8 +177,8 @@ def test_detect_runs_by_season_and_snapshots(env, monkeypatch):
 def test_lengths_line_shows_what_will_be_skipped(env):
     """Над таблицей — длина пропуска: одна ли она у серий и что с ней делают отступы."""
     from web.tab_edl import typical_lengths
-    assert typical_lengths([89.96, 90.05, 90.01, 91.0]) == "1:30 (90 с) — 3 серии, 1:31 (91 с) — 1 серия"
-    assert typical_lengths([105.2] * 21) == "1:45 (105 с) — 21 серия"
+    assert typical_lengths([89.96, 90.05, 90.01, 91.0]) == "1:30 (90 с) - 3 серии, 1:31 (91 с) - 1 серия"
+    assert typical_lengths([105.2] * 21) == "1:45 (105 с) - 21 серия"
     assert typical_lengths([]) == ""
     st, c, show, files = env
     st.apply_scan(files)
@@ -186,22 +186,28 @@ def test_lengths_line_shows_what_will_be_skipped(env):
     c.post("/api/edl/manual", json={"op": "intro", "values": {"intro_start": "1:00", "intro_end": "2:30"},
                                     "scope": "all"})
     c.post("/api/edl/manual", json={"op": "outro_last", "values": {"outro_last": "105"}, "scope": "all"})
-    assert _tab(c)["lengths"] == {"intro": "1:30 (90 с) — 3 серии", "outro": "1:45 (105 с) — 3 серии",
+    assert _tab(c)["lengths"] == {"intro": "1:30 (90 с) - 3 серии", "outro": "1:45 (105 с) - 3 серии",
                                   "tail": ""}
     # Отступ «конец интро» −2 оставляет последние две секунды заставки — сразу у всех.
     c.post("/api/edl/settings", json={"pad": {"intro_end": "-2"}})
-    assert _tab(c)["lengths"]["intro"] == "1:28 (88 с) — 3 серии"
+    assert _tab(c)["lengths"]["intro"] == "1:28 (88 с) - 3 серии"
     # Детект кладёт сами титры (90 с), а после них до конца файла ещё превью: длина
     # титров — их собственная, про остаток сказано отдельно.
     for ep in st.tabs["edl"].eps:
         ep.outro, ep.outro_fixed_end = edl.Segment(1295.0, 1385.0), False
     got = _tab(c)["lengths"]
-    assert got["outro"] == "1:30 (90 с) — 3 серии"
-    assert got["tail"] == "дальше до конца файла ещё около 0:15 — тоже пропускается"
+    assert got["outro"] == "1:30 (90 с) - 3 серии"
+    assert got["tail"] == "дальше до конца файла ещё около 0:15 - тоже пропускается"
     assert _tab(c)["rows"][0]["outro"] == "21:35–23:20"          # в .edl пропуск пойдёт до конца
     c.post("/api/edl/settings", json={"outro_to_end": False})
-    assert _tab(c)["lengths"]["tail"] == "дальше до конца файла ещё около 0:15 — остаётся"
+    assert _tab(c)["lengths"]["tail"] == "дальше до конца файла ещё около 0:15 - остаётся"
     assert _tab(c)["rows"][0]["outro"] == "21:35–23:05"
+    # У большинства серий титры идут до самого конца файла - про остаток у одной особой
+    # серии строка молчит.
+    for ep in st.tabs["edl"].eps[:2]:
+        ep.outro = edl.Segment(1305.0, 1400.0)
+    got = _tab(c)["lengths"]
+    assert got["outro"] == "1:35 (95 с) - 2 серии, 1:30 (90 с) - 1 серия" and got["tail"] == ""
 
 
 def test_write_runs_pipeline_per_episode(env, monkeypatch):

@@ -153,7 +153,7 @@ class Client:
         """Вход. Успех — «Ok.» (до 5.x) или пустой ответ 204 (5.x); отказ —
         «Fails.» или 401."""
         if not self.username:
-            raise QbitError("qBittorrent просит логин — впишите его в «Настройках» → «qBittorrent».")
+            raise QbitError("qBittorrent просит логин - впишите его в «Настройках» → «qBittorrent».")
         try:
             text = self._send("auth/login", {"username": self.username,
                                              "password": self.password})
@@ -456,7 +456,7 @@ class TorrentFiles:
         torrent, old = self._owner[_key(src)]
         new = torrent.rel_of(dst)
         if new is None:
-            raise QbitError(f"«{dst}» вне папки раздачи «{torrent.name}» — "
+            raise QbitError(f"«{dst}» вне папки раздачи «{torrent.name}» - "
                             "qBittorrent переносит файлы только внутри неё.")
         self.client.rename_file(torrent.hash, old, new)
         del self._owner[_key(src)]

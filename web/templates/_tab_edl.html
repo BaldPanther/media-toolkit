@@ -43,7 +43,7 @@
       <div></div>
       <label class="check" :class="{ disabled: busy }">
         <input type="checkbox" :checked="t.keep_first" :disabled="busy" @change="settings({ keep_first: $event.target.checked })">
-        Показывать заставку в первой серии сезона (E01) — пропускать только титры
+        Показывать заставку в первой серии сезона (E01) - пропускать только титры
       </label>
 
       <span class="form-label">Дорожка для детекта</span>
@@ -59,7 +59,7 @@
       <div></div>
       <label class="check" :class="{ disabled: busy }">
         <input type="checkbox" :checked="t.video" :disabled="busy" @change="settings({ video: $event.target.checked })">
-        Сверять границы по кадрам — до кадра вместо ±1–2 с по звуку, но на 1–2 минуты на сезон дольше
+        Сверять границы по кадрам - точнее, но дольше
       </label>
 
       <span class="form-label">Окно поиска, сек</span>
@@ -80,7 +80,7 @@
             <span class="small muted" x-text="p[1]"></span>
             <input class="input input-num" type="number" min="-120" max="120" step="any"
                    :disabled="busy || (p[0] === 'outro_end' && !t.outro_end_active)"
-                   :title="p[0] === 'outro_end' && !t.outro_end_active ? 'Титры идут до конца файла — отступу не к чему прибавляться' : ''"
+                   :title="p[0] === 'outro_end' && !t.outro_end_active ? 'Титры идут до конца файла - отступу не к чему прибавляться' : ''"
                    :value="t.pad && t.pad[p[0]]" @change="settings({ pad: { [p[0]]: $event.target.value } })">
           </label>
         </template>
@@ -89,13 +89,13 @@
       <div></div>
       <label class="check" :class="{ disabled: busy }">
         <input type="checkbox" :checked="t.outro_to_end" :disabled="busy" @change="settings({ outro_to_end: $event.target.checked })">
-        Титры — до конца файла, когда конец не задан (снимите, если после титров есть сцена)
+        Титры - до конца файла, когда конец не задан (снимите, если после титров есть сцена)
       </label>
 
       <div></div>
       <label class="check" :class="{ disabled: busy }">
         <input type="checkbox" :checked="t.trim_tail" :disabled="busy" @change="settings({ trim_tail: $event.target.checked })">
-        <span x-text="'Обрезать хвост после конца видео (звук дольше картинки больше ' + (t.trim_min || 2) + ' с) — без перекодирования, при записи .edl'"></span>
+        <span x-text="'Обрезать хвост после конца видео (звук дольше картинки больше ' + (t.trim_min || 2) + ' с) - без перекодирования, при записи .edl'"></span>
       </label>
     </div>
 
@@ -135,7 +135,7 @@
               <input class="input input-time" placeholder="конец" x-model="manual.outro_end" :disabled="busy">
               <button type="button" class="btn" @click="manualOp('outro')" :disabled="busy">Задать</button>
             </div>
-            <span class="hint">Конец пустой — до конца файла. Укажите его, если после титров есть сцена.</span>
+            <span class="hint">Конец пустой - до конца файла. Укажите его, если после титров есть сцена.</span>
           </div>
           <div class="field">
             <span class="label">Или последние, сек</span>
@@ -165,7 +165,7 @@
                 <input class="input input-time" x-model="manual.recap_end" :disabled="busy">
                 <button type="button" class="btn" @click="manualOp('recap')" :disabled="busy">Задать</button>
               </div>
-              <span class="hint">«В предыдущих сериях» — автоматически не ищется.</span>
+              <span class="hint">«В предыдущих сериях» - автоматически не ищется.</span>
             </div>
           </div>
           <div class="subcard">
@@ -176,7 +176,7 @@
               <button type="button" class="btn" @click="manualOp('clear_recap')" :disabled="busy">recap</button>
               <button type="button" class="btn" @click="manualOp('clear_all')" :disabled="busy">всё</button>
             </div>
-            <span class="hint">Сегмент целиком — например, когда детект нашёл лишнее.</span>
+            <span class="hint">Сегмент целиком - например, когда детект нашёл лишнее.</span>
           </div>
         </div>
       </div>
@@ -186,7 +186,7 @@
     <div class="cards-2" x-show="sub === 'more'">
       <div class="subcard">
         <h3>Главы Matroska</h3>
-        <p class="hint">Чтобы разметка работала и в других плеерах: .edl понимает только Kodi, а главы — любой.
+        <p class="hint">Чтобы разметка работала и в других плеерах: .edl понимает только Kodi, а главы - любой.
           Пишутся в заголовок MKV, без перекодирования.</p>
         <label class="check" :class="{ disabled: busy }">
           <input type="checkbox" :checked="t.chapters_with_edl" :disabled="busy" @change="settings({ chapters_with_edl: $event.target.checked })">
@@ -203,7 +203,7 @@
       </div>
       <div class="subcard">
         <h3>Онлайн-тайминги (AniSkip / TheIntroDB)</h3>
-        <p class="hint">Готовые интро и титры из открытых баз — рядом с найденными локально, в отдельных колонках.
+        <p class="hint">Готовые интро и титры из открытых баз - рядом с найденными локально, в отдельных колонках.
           В активные переносятся кнопкой<span x-show="rows.length > 1">, по «Применять к»</span>.</p>
         <div class="row">
           <button type="button" class="btn btn-sm" @click="openOnline()" :disabled="busy || !t.have_eps">Загрузить онлайн…</button>
@@ -219,11 +219,11 @@
     <div class="card-head">
       <h2>Серии</h2>
       <span class="sub" x-text="t.status"></span>
-      <span class="small muted" x-show="t.have_eps">· двойной клик по строке — правка вручную; Shift или Ctrl/⌘ — выделить несколько</span>
+      <span class="small muted" x-show="t.have_eps">· двойной клик по строке - правка вручную; Shift или Ctrl/⌘ - выделить несколько</span>
     </div>
     <div class="empty" x-show="!t.have_eps && !$store.app.workspace.summary_warn">
       <svg class="icon"><use href="#i-film"/></svg>
-      <div x-show="!scanned">Выберите папку сериала — она просканируется сама, затем «Определить автоматически».</div>
+      <div x-show="!scanned">Выберите папку сериала - она просканируется сама, затем «Определить автоматически».</div>
       <div x-show="scanned" x-text="$store.app.workspace.summary"></div>
     </div>
     <!-- MKV нет, потому что видео другого формата, — предупреждением. -->
@@ -232,8 +232,8 @@
       <div x-text="$store.app.workspace.summary"></div>
     </div>
     <!-- Сколько длится пропуск: видно, одна ли длина у серий и что дали отступы. -->
-    <p class="row" x-show="t.have_eps && t.lengths && (t.lengths.intro || t.lengths.outro)"
-       title="Длина с отступами — как пойдёт в .edl. Отступы в «Настройках пропуска» меняют её сразу у всех серий: «конец интро» −2 оставит последние 2 с заставки.">
+    <p class="row edl-lengths" x-show="t.have_eps && t.lengths && (t.lengths.intro || t.lengths.outro)"
+       title="Длина с отступами - как пойдёт в .edl. Отступы в «Настройках пропуска» меняют её сразу у всех серий: «конец интро» −2 оставит последние 2 с заставки.">
       <span x-show="t.lengths && t.lengths.intro"><span class="muted">Интро:</span> <span x-text="t.lengths && t.lengths.intro"></span></span>
       <span x-show="t.lengths && t.lengths.outro"><span class="muted">Титры:</span> <span x-text="t.lengths && t.lengths.outro"></span><span
         class="muted" x-show="t.lengths && t.lengths.tail" x-text="' · ' + (t.lengths && t.lengths.tail)"></span></span>
@@ -283,10 +283,10 @@
           <div class="modal-body">
             <div class="edit-grid">
               <div class="stack">
-                <p class="hint">Время: MM:SS, H:MM:SS или секунды. Пусто — сегмента нет. Отступы сезона
+                <p class="hint">Время: MM:SS, H:MM:SS или секунды. Пусто - сегмента нет. Отступы сезона
                   ложатся на интро и титры поверх этих значений.</p>
                 <div class="edit-fields">
-                  <template x-for="f in [['rc','Recap до','с начала файла'],['is','Интро: начало',''],['ie','Интро: конец','пусто — начало + длительность из «Задать вручную»'],['os','Титры: начало',''],['oe','Титры: конец','пусто — до конца файла']]" :key="f[0]">
+                  <template x-for="f in [['rc','Recap до','с начала файла'],['is','Интро: начало',''],['ie','Интро: конец','пусто - начало + длительность из «Задать вручную»'],['os','Титры: начало',''],['oe','Титры: конец','пусто - до конца файла']]" :key="f[0]">
                     <div class="edit-field">
                       <label class="form-label" x-text="f[1]"></label>
                       <input class="input input-time" x-model="edit[f[0]]" :placeholder="f[0] === 'oe' ? 'до конца' : ''">
@@ -316,7 +316,7 @@
                     <svg class="icon"><use href="#i-image"/></svg>Показать кадры
                   </button>
                   <button type="button" class="btn" @click="snapCut()" :disabled="!!fr.status"
-                          title="Поставить границу на ближайшую смену плана (±2 с) — с точностью до кадра">К ближайшей склейке</button>
+                          title="Поставить границу на ближайшую смену плана (±2 с) - с точностью до кадра">К ближайшей склейке</button>
                   <span class="small faint" x-text="fr.status"></span>
                 </div>
                 <div class="frames">
@@ -361,9 +361,9 @@
             <button type="button" class="btn btn-ghost btn-icon btn-sm" @click="online = null"><svg class="icon"><use href="#i-x"/></svg></button>
           </div>
           <div class="modal-body stack">
-            <p class="muted small">Правила сопоставления серий с онлайн-базой. Для аниме — AniSkip (ID = MyAnimeList),
-              для сериалов и фильмов — TheIntroDB (ID = TMDb-число или IMDb вида tt…). «Серии от…до» — по номеру E
-              из имени файла; «онлайн E1» — какой серии базы соответствует первая серия диапазона (для AniSkip;
+            <p class="muted small">Правила сопоставления серий с онлайн-базой. Для аниме - AniSkip (ID = MyAnimeList),
+              для сериалов и фильмов - TheIntroDB (ID = TMDb-число или IMDb вида tt…). «Серии от…до» - по номеру E
+              из имени файла; «онлайн E1» - какой серии базы соответствует первая серия диапазона (для AniSkip;
               лечит склейку двух cours).
               <span x-text="'Найденные серии: E' + String(online.emin).padStart(2, '0') + '–E' + String(online.emax).padStart(2, '0') + '.'"></span></p>
             <div class="table-wrap" style="max-height: 40vh">
@@ -393,9 +393,9 @@
             <p class="small muted" x-show="online.summary" x-text="online.summary"></p>
             <div class="notice info" x-show="online.candidates.length">
               <svg class="icon"><use href="#i-info"/></svg>
-              <div>Проверьте авто-разбивку по сезонам/cours — кандидаты MAL:
+              <div>Проверьте авто-разбивку по сезонам/cours - кандидаты MAL:
                 <template x-for="c in online.candidates" :key="c"><div x-text="'• ' + c"></div></template>
-                Если раскладка серий неверна — поправьте «Серии от…до» и ID вручную.</div>
+                Если раскладка серий неверна - поправьте «Серии от…до» и ID вручную.</div>
             </div>
           </div>
           <div class="modal-foot">

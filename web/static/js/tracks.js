@@ -42,7 +42,7 @@ document.addEventListener("alpine:init", () => {
       }
       if (this.applyNext) return nextHint("проверьте таблицу и нажмите «Применить».");
       if (this.t.audio_choice || this.t.sub_choice) {
-        return '<span class="ok-text">Всё уже так и стоит — менять нечего.</span>';
+        return '<span class="ok-text">Всё уже так и стоит - менять нечего.</span>';
       }
       return "";
     },
@@ -77,11 +77,11 @@ document.addEventListener("alpine:init", () => {
     stripTitle(o) {
       let text = o.label;
       if (o.default && o.chosen) {
-        text += " · выбрана в «Аудио» по умолчанию — её не удалить";
+        text += " · выбрана в «Аудио» по умолчанию - её не удалить";
       } else if (o.default) {
-        text += " · стоит по умолчанию — её не удалить. Чтобы удалить, выберите в «Аудио» другую озвучку";
+        text += " · стоит по умолчанию - её не удалить. Чтобы удалить, выберите в «Аудио» другую озвучку";
       } else if (o.default_note) {
-        text += ` · ${o.default_note} файлов — из них её не удалить, пока в «Аудио» не выбрана другая`;
+        text += ` · ${o.default_note} файлов - из них её не удалить, пока в «Аудио» не выбрана другая`;
       }
       if (o.size_unknown) {
         text += " · размер неизвестен: в файле нет статистики дорожек, а битрейт у этой озвучки переменный";

@@ -367,7 +367,7 @@ def cpu_hint() -> str:
     limit = cpu_limit()
     if limit is None or limit > min(4, cores) - 0.05:
         return ""
-    return (f"У контейнера лимит процессора: {limit:g} из {cores} ядер — «Определить автоматически» "
+    return (f"У контейнера лимит процессора: {limit:g} из {cores} ядер - «Определить автоматически» "
             "идёт медленнее, чем могло бы. Лимит снимается в настройках контейнера "
             "(в ZimaOS: «⋯» → Manage → Advanced → Resources → CPU → Unlimited).")
 
@@ -912,7 +912,7 @@ def detect_season(episodes, fpcalc: str, ffmpeg: str, kinds=("intro", "outro"),
             g = found[kind][2][gid]
             say(wide_share + (1 - wide_share) * num / len(jobs),
                 f"кадры {num + 1}/{len(jobs)}: {KIND_RU[kind]}, "
-                f"{'начало' if side == 'start' else 'конец'} — серий {len(g.members)}")
+                f"{'начало' if side == 'start' else 'конец'} - серий {len(g.members)}")
             # Кто подтвердил начало своей картинкой, тому на конце хватит своей склейки.
             first = refined.get((kind, gid, "start")) if side == "end" else None
             refined[(kind, gid, side)] = detect.refine_boundary(
@@ -927,7 +927,7 @@ def detect_season(episodes, fpcalc: str, ffmpeg: str, kinds=("intro", "outro"),
 
     def missing(kind: str, i: int) -> str:
         # Не нашлось — прежнее значение серии (из .edl или заданное руками) не трогаем.
-        kept = " — оставлено прежнее" if getattr(eps[i], kind) is not None else ""
+        kept = " - оставлено прежнее" if getattr(eps[i], kind) is not None else ""
         return f"{KIND_RU[kind]}: не найдено{kept}"
 
     def bounds(kind: str, gid: int, key: int, off: float, hit):
@@ -944,12 +944,12 @@ def detect_season(episodes, fpcalc: str, ffmpeg: str, kinds=("intro", "outro"),
                 # (у серии свой наплыв), а на десятки секунд — титры поверх сцены.
                 if key in rs.joined and abs(rs.times[key] - start) > 3.0:
                     out.append(f"картинка {what} началась на {abs(rs.times[key] - start):.0f} с "
-                               "позже музыки — проверьте")
+                               "позже музыки - проверьте")
                 start, exact_s = rs.times[key], True
             elif key in rs.rejected:
                 if key not in rs.dark:
-                    return None, [f"музыка {what} идёт поверх сцены — пропуск не поставлен"]
-                out.append("вместо картинки список на чёрном — границы по звуку")
+                    return None, [f"музыка {what} идёт поверх сцены - пропуск не поставлен"]
+                out.append("вместо картинки список на чёрном - границы по звуку")
         if re_ is not None and key in re_.times:
             end, exact_e = re_.times[key], True
         if exact_s and exact_e and key not in rs.joined and key not in re_.joined:
@@ -962,10 +962,10 @@ def detect_season(episodes, fpcalc: str, ffmpeg: str, kinds=("intro", "outro"),
                 end = start + length
         if not exact_s and hit is not None and hit.own_start is not None:
             out.append(f"начало на {abs(start - g.start - off):.0f} с "
-                       f"{'позже' if start > g.start + off else 'раньше'}, чем в сезоне, — проверьте")
+                       f"{'позже' if start > g.start + off else 'раньше'}, чем в сезоне, - проверьте")
         if not exact_e and hit is not None and hit.own_end is not None:
             out.append(f"конец на {abs(end - g.end - off):.0f} с "
-                       f"{'позже' if end > g.end + off else 'раньше'}, чем в сезоне, — проверьте")
+                       f"{'позже' if end > g.end + off else 'раньше'}, чем в сезоне, - проверьте")
         if video and not exact_s and not out:
             out.append("начало по звуку")
         return (start, end, exact_s, exact_e), out
@@ -1010,7 +1010,7 @@ def detect_season(episodes, fpcalc: str, ffmpeg: str, kinds=("intro", "outro"),
                     continue
                 if fixed:
                     why.append(f"после титров ещё {_clock(eps[key].duration - end)} (обычно "
-                               f"{_clock(usual)}) — оставлено, проверьте")
+                               f"{_clock(usual)}) - оставлено, проверьте")
                 if why and why != ["начало по звуку"]:
                     eps[key].check = True
                 notes[key] += [f"{ru}: {w}" for w in why]
@@ -1023,14 +1023,14 @@ def detect_season(episodes, fpcalc: str, ffmpeg: str, kinds=("intro", "outro"),
                 res, why = bounds("intro", gid, -(i + 1), off, None)
                 eps[i].check = True
                 if res is None:
-                    notes[i].append("титры: в конце серии музыка опенинга поверх сцены — "
+                    notes[i].append("титры: в конце серии музыка опенинга поверх сцены - "
                                     "пропуск не поставлен")
                 elif put(kind, i, *res):
-                    notes[i] += ["титры: в конце серии идёт опенинг — проверьте"] + [
+                    notes[i] += ["титры: в конце серии идёт опенинг - проверьте"] + [
                         f"титры: {w}" for w in why if w != "начало по звуку"]
                 continue
             if hit is not None and put(kind, i, hit.start, hit.end, False, False, to_end=hit.open_end):
-                notes[i].append(f"{ru}: с сезоном совпал только кусок — проверьте")
+                notes[i].append(f"{ru}: с сезоном совпал только кусок - проверьте")
                 eps[i].check = True
             elif wins[i] is None:
                 notes[i].append(f"{ru}: нет отпечатка")

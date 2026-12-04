@@ -61,7 +61,7 @@
 
   <div class="notice danger" style="margin: 12px var(--side) 0" x-show="!$store.app.connected">
     <svg class="icon"><use href="#i-offline"/></svg>
-    <div>Нет связи с программой. Если её выключили — запустите снова; страница подхватит её сама.</div>
+    <div>Нет связи с программой. Если её выключили - запустите снова; страница подхватит её сама.</div>
   </div>
 
   <div class="notice danger" style="margin: 12px var(--side) 0" x-show="$store.app.info.mkvtoolnix_error">
@@ -80,7 +80,7 @@
                placeholder="Вставьте сюда путь к папке сериала или фильма или нажмите «Выбрать папку…»"
                x-model="pathInput" @focus="pathFocused = true" @blur="commitPath()"
                @keydown.enter.prevent="$event.target.blur()" :disabled="$store.app.busy"
-               spellcheck="false" aria-label="Папка" title="Путь к папке — можно вставить свой">
+               spellcheck="false" aria-label="Папка" title="Путь к папке - можно вставить свой">
         <!-- Итог сканирования — там, где папку сканируют: «Медиатеке» он не нужен. -->
         <div class="ctx-sum" x-show="$store.app.workspace.path && tab !== 'library'">
           <span :class="{ 'warn-text': $store.app.workspace.summary_warn }"
@@ -91,7 +91,7 @@
             Включая вложенные папки
           </label>
           <button type="button" class="link" @click="scan()" :disabled="$store.app.busy"
-                  title="Прочитать дорожки и серии папки заново — только чтение"
+                  title="Прочитать дорожки и серии папки заново - только чтение"
                   x-text="scanned ? 'Пересканировать' : 'Сканировать'"></button>
         </div>
       </div>
@@ -176,7 +176,7 @@
   <div class="overlay" x-show="stopped" style="z-index: 90">
     <div class="modal">
       <div class="modal-head"><h3>Программа выключена</h3></div>
-      <div class="modal-body"><p class="text">Эту вкладку можно закрыть. Запустить снова — ярлыком программы.</p></div>
+      <div class="modal-body"><p class="text">Эту вкладку можно закрыть. Запустить снова - ярлыком программы.</p></div>
     </div>
   </div>
 </div>

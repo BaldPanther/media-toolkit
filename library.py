@@ -315,7 +315,7 @@ def write_ignore_marker(folder) -> Path:
     path.write_text(
         "Пока этот файл лежит здесь, «Что не обработано» пропускает эту папку.\n"
         "Удалите его, чтобы вернуть её в список.\n"
-        "Ручной прогон работает в любом случае — метка на него не влияет.\n",
+        "Ручной прогон работает в любом случае - метка на него не влияет.\n",
         encoding="utf-8")
     return path
 
@@ -808,7 +808,7 @@ def _junk_rows(scan: Scan, target_root: Path, settings) -> list[Row]:
             # Если такой файл попал в мусор — значит видео с таким именем нет,
             # и молча увозить его в Extras нельзя: пропуск заставок и субтитры
             # к серии отвяжутся незаметно.
-            note = ("спутник без своего видео — проверьте имя"
+            note = ("спутник без своего видео - проверьте имя"
                     if p.suffix.lower() in SIDECAR_EXTS else "")
             rows.append(Row(p, extras / p.name, A_JUNK, S_JUNK, "junk", note=note))
     for d in scan.junk_dirs:
@@ -864,7 +864,7 @@ def build_tv_plan(folder, info, settings, overrides=None, extra=None) -> Plan:
             season, numbers = scan.episodes_of(video)
         if season is None or not numbers:
             plan.rows.append(Row(video, None, A_SKIP, S_NOEP, "video",
-                                 note="двойной клик — задать вручную"))
+                                 note="двойной клик - задать вручную"))
             plan.unmatched.append(video)
             continue
         known = [n for n in numbers if (season, n) in info.episodes]
@@ -877,13 +877,13 @@ def build_tv_plan(folder, info, settings, overrides=None, extra=None) -> Plan:
         ep = info.episodes.get((season, numbers[0]))
         if ep:
             title = info.episode_name(ep)
-            note = "" if title else "у TMDb нет названия серии — имя без названия"
+            note = "" if title else "у TMDb нет названия серии - имя без названия"
         else:
             # У TMDb такой серии нет — сохраняем название, уже стоящее в имени,
             # вместо того чтобы его потерять.
             title = existing_episode_title(video)
-            note = ("серии нет в TMDb — название оставлено прежним" if title
-                    else "серии нет в TMDb — имя без названия")
+            note = ("серии нет в TMDb - название оставлено прежним" if title
+                    else "серии нет в TMDb - имя без названия")
         dst = show_root / season_dir_name(season) / episode_file_name(
             show, season, numbers, title, video.suffix.lower())
         _add_with_sidecars(plan.rows, video, dst, scan.sidecars.get(video, []))
@@ -1085,7 +1085,7 @@ def apply_plan(plan: Plan, delete_junk: bool = False,
         try:
             if row.action == A_JUNK and delete_junk and not owned:
                 if trash is None:
-                    raise RuntimeError("нет пакета send2trash — удаление недоступно")
+                    raise RuntimeError("нет пакета send2trash - удаление недоступно")
                 try:
                     trash(str(row.src))
                     results.append(ApplyResult(row, True, disposal=DISPOSE_TRASH))
@@ -1094,7 +1094,7 @@ def apply_plan(plan: Plan, delete_junk: bool = False,
                     # отсутствует»), и Finder там тоже удаляет сразу. Галка —
                     # это уже принятое решение удалить, так что удаляем.
                     _delete(row.src)
-                    row.note = "на этом томе нет Корзины — удалено насовсем"
+                    row.note = "на этом томе нет Корзины - удалено насовсем"
                     results.append(ApplyResult(row, True, disposal=DISPOSE_DELETE))
                 continue
             if row.dst in sources:
@@ -1123,7 +1123,7 @@ def apply_plan(plan: Plan, delete_junk: bool = False,
         late = {norm(p) for p in files.wait(stop=stop)}
         for r in results:
             if r.ok and r.row.dst is not None and norm(r.row.dst) in late:
-                r.ok, r.error = False, "qBittorrent не успел переложить файл — проверьте раздачу"
+                r.ok, r.error = False, "qBittorrent не успел переложить файл - проверьте раздачу"
 
     _cleanup_empty_dirs(plan)
     return results

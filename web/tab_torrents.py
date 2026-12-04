@@ -280,7 +280,7 @@ class TorrentsTab:
                 "status_label": (UPDATE_LABELS[i.update_step] if i.replaces
                                  else f"ищу живую ссылку (из {len(i.rivals) + 1})" if i.rivals
                                  else autopilot.STATUS_LABELS.get(i.status, i.status)
-                                 + (" — на паузе" if i.hold and i.status in (autopilot.ERROR,
+                                 + (" - на паузе" if i.hold and i.status in (autopilot.ERROR,
                                                                              autopilot.ASK) else "")),
                 "title": i.title, "root": i.root, "error": i.error,
                 "candidates": [label for _, label in i.candidates],
@@ -361,8 +361,8 @@ def _select(t: TorrentsTab, hit: metadata.SearchHit, job) -> None:
     t.releases = search.find(title, log=t.st.log.add, seasons=t.seasons)
     t.refresh_in_qbit()
     t.search_status = (f"Найдено раздач: {len(t.releases)}"
-                       + (f" — в медиатеке: {t.library_dir}" if t.library_dir else ""))
-    t.st.log.add(f"Поиск раздач: {library.title_with_year(title.title, title.year)} — "
+                       + (f" - в медиатеке: {t.library_dir}" if t.library_dir else ""))
+    t.st.log.add(f"Поиск раздач: {library.title_with_year(title.title, title.year)} - "
                  f"{t.search_status}")
     job.summary = t.search_status
 
@@ -396,9 +396,9 @@ def search_title():
         elif len(t.hits) == 1:
             _select(t, t.hits[0], job)
         elif not t.hits:
-            job.summary = t.search_status = "TMDb ничего не нашёл — поправьте название."
+            job.summary = t.search_status = "TMDb ничего не нашёл - поправьте название."
         else:
-            job.summary = f"Найдено в TMDb: {len(t.hits)} — выберите нужный"
+            job.summary = f"Найдено в TMDb: {len(t.hits)} - выберите нужный"
         return None
 
     job = t.st.jobs.start("Поиск раздач", work, tabs=TABS)
@@ -492,12 +492,12 @@ def search_download():
     free = autopilot.free_space(kind)
     if free and need > free and t.autopilot.replaced_by(pages_of(rel), rel.hash) is None:
         replies.confirm("space", "Места может не хватить",
-                        f"Раздача — {autopilot.gb(need)}, свободно на диске — "
+                        f"Раздача - {autopilot.gb(need)}, свободно на диске - "
                         f"{autopilot.gb(free)}. Всё равно скачать?", yes="Скачать")
     said = _add(t, rel.magnet, rel.hash, kind, t.title.tmdb_id, rel.title, wanted, pages_of(rel),
                 rel.seasons, search.alternatives(rel))
     label = library.title_with_year(t.title.title, t.title.year)
-    t.st.log.add(f"Поиск: в qBittorrent добавлено — {label}: {rel.title}")
+    t.st.log.add(f"Поиск: в qBittorrent добавлено - {label}: {rel.title}")
     return jsonify({"ok": True, "text": said})
 
 
@@ -520,7 +520,7 @@ def _add(t: TorrentsTab, magnet: str, h: str, kind: str, tmdb_id: int, name: str
     t.in_qbit.add(h)
     if not qs.auto:
         raise Info("Добавлено в qBittorrent",
-                   "Автоматика выключена — когда начнёт качаться, разложите раздачу на вкладке "
+                   "Автоматика выключена - когда начнёт качаться, разложите раздачу на вкладке "
                    "«Медиатека» или включите «Раскладывать новые раздачи сами».")
     return said
 
@@ -542,7 +542,7 @@ def add_link():
     if rel is not None and t.title is not None:
         said = _add(t, rel.magnet, rel.hash, t.title.kind, t.title.tmdb_id, rel.title, (),
                     pages_of(rel), rel.seasons, search.alternatives(rel))
-        t.st.log.add(f"Ссылка: в qBittorrent добавлено — {rel.title}")
+        t.st.log.add(f"Ссылка: в qBittorrent добавлено - {rel.title}")
         return jsonify({"ok": True, "text": said})
     h = search.infohash(url)
     if not h and not url.startswith(("http://", "https://")):
@@ -560,11 +560,11 @@ def add_link():
                                  else qs.movies_category)
         except qbit.QbitError as e:
             raise UserError("qBittorrent не взял ссылку", str(e)) from e
-        t.st.log.add(f"Ссылка: в qBittorrent отправлено — {url}")
+        t.st.log.add(f"Ссылка: в qBittorrent отправлено - {url}")
         return jsonify({"ok": True, "text": "Отправлено в qBittorrent"})
     name = urllib.parse.parse_qs(urllib.parse.urlparse(url).query).get("dn", [""])[0] or h
     said = _add(t, url, h, kind, 0, name)
-    t.st.log.add(f"Ссылка: в qBittorrent добавлено — {name}")
+    t.st.log.add(f"Ссылка: в qBittorrent добавлено - {name}")
     return jsonify({"ok": True, "text": said})
 
 
@@ -586,7 +586,7 @@ def watch_add():
     w = t.watcher.add(t.title.kind, t.title.tmdb_id,
                       library.title_with_year(t.title.title, t.title.year),
                       t.hit.poster_url if t.hit else "", have_seasons)
-    t.st.log.add(f"Слежение: добавлено — {w.title}")
+    t.st.log.add(f"Слежение: добавлено - {w.title}")
     t.st.touch()
     return jsonify({"ok": True})
 
@@ -653,7 +653,7 @@ def watch_pin():
                               library.title_with_year(t.title.title, t.title.year),
                               t.hit.poster_url if t.hit else "", have_seasons, pages_of(rel),
                               rel.title)
-    t.st.log.add(f"Слежение: {w.title} — слежу за раздачей «{rel.title}»")
+    t.st.log.add(f"Слежение: {w.title} - слежу за раздачей «{rel.title}»")
     t.st.touch()
     return jsonify({"ok": True})
 
@@ -694,5 +694,5 @@ def retry():
 def check_now():
     t = tab()
     t.autopilot.wake()
-    t.st.log.add("Автоматика: проверка раздач — сейчас.")
+    t.st.log.add("Автоматика: проверка раздач - сейчас.")
     return jsonify({"ok": True, "time": time.time()})

@@ -89,7 +89,7 @@ def typical_lengths(lengths) -> str:
         sec = int(round(length))
         counts[sec] = counts.get(sec, 0) + 1
     top = sorted(counts.items(), key=lambda kv: (-kv[1], kv[0]))[:2]
-    return ", ".join(f"{fmt_time(sec)} ({sec} с) — {n} {_plural(n, 'серия', 'серии', 'серий')}"
+    return ", ".join(f"{fmt_time(sec)} ({sec} с) - {n} {_plural(n, 'серия', 'серии', 'серий')}"
                      for sec, n in top)
 
 
@@ -327,13 +327,15 @@ class EdlTab:
             if seg is None:
                 continue
             outro.append(seg.length)
-            if e.duration and e.duration - seg.end > edl.END_EPS:
-                tails.append((e.duration - seg.end, stretch))
+            if e.duration:
+                tails.append((max(0.0, e.duration - seg.end), stretch))
         tail = ""
-        if tails:
-            usual = sorted(t for t, _ in tails)[len(tails) // 2]
+        # Сколько остаётся после титров у обычной серии сезона (медиана по всем): у
+        # одной-двух особых серий остаток свой, и по ним судить нельзя.
+        usual = sorted(t for t, _ in tails)[len(tails) // 2] if tails else 0.0
+        if usual > edl.END_EPS:
             skipped = sum(1 for _, s in tails if s) * 2 > len(tails)
-            tail = (f"дальше до конца файла ещё около {fmt_time(usual)} — "
+            tail = (f"дальше до конца файла ещё около {fmt_time(usual)} - "
                     + ("тоже пропускается" if skipped else "остаётся"))
         return {"intro": typical_lengths(intro), "outro": typical_lengths(outro), "tail": tail}
 
@@ -488,7 +490,7 @@ def manual():
         # (из детекта или ручной правки) — серии без начала пропускаются.
         n = parse_time(v.get("intro_dur"))
         if not n or n <= 0:
-            raise Info("Интро", "Укажите продолжительность интро в секундах (например 30) — "
+            raise Info("Интро", "Укажите продолжительность интро в секундах (например 30) - "
                                 "конец станет «начало + N» у серий с известным началом.")
         done = skipped = 0
         for ep in eps:
@@ -505,7 +507,7 @@ def manual():
         s = parse_time(v.get("outro_start"))
         if s is None:
             raise Info("Титры", "Укажите начало титров (например 20:30). "
-                                "Конец можно не указывать — тогда до конца файла.")
+                                "Конец можно не указывать - тогда до конца файла.")
         fixed = parse_time(v.get("outro_end"))
         if fixed is not None and fixed <= s:
             raise Info("Титры", "Конец титров должен быть позже начала.")
@@ -518,7 +520,7 @@ def manual():
     elif op == "outro_last":
         n = parse_time(v.get("outro_last"))
         if not n or n <= 0:
-            raise Info("Титры", "Укажите длительность титров в секундах (например 60) — "
+            raise Info("Титры", "Укажите длительность титров в секундах (например 60) - "
                                 "вырежутся последними N сек каждой серии.")
         done = 0
         for ep in eps:
@@ -530,7 +532,7 @@ def manual():
     elif op == "recap":
         x = parse_time(v.get("recap_end"))
         if not x or x <= 0:
-            raise Info("Recap", "Укажите конец recap (например 0:13) — начало с начала файла.")
+            raise Info("Recap", "Укажите конец recap (например 0:13) - начало с начала файла.")
         for ep in eps:
             ep.recap = edl.Segment(0.0, x)
         log(f"Recap задан {word}: 0:00–{fmt_time(x)}.")
@@ -567,7 +569,7 @@ def manual():
                 got = True
             n += got
         log(f"Взяты онлайн-тайминги: применены к {n} из {len(eps)} серий "
-            "(где онлайн-данные есть). Для полного удаления сегмента — «Убрать».")
+            "(где онлайн-данные есть). Для полного удаления сегмента - «Убрать».")
     elif op == "take_local":
         n = 0
         for ep in eps:
@@ -598,7 +600,7 @@ def _calc_outro_last(t: EdlTab, data: dict, v: dict):
     """
     start = parse_time(v.get("outro_from_start"))
     if start is None or start < 0:
-        raise Info("Титры", "Укажите, на какой минуте пошли титры — MM:SS или секунды "
+        raise Info("Титры", "Укажите, на какой минуте пошли титры - MM:SS или секунды "
                             "(например 56:10).")
     if not t.eps:
         raise Info("Нет данных", "Сначала просканируйте папку.")
@@ -607,7 +609,7 @@ def _calc_outro_last(t: EdlTab, data: dict, v: dict):
     pool = [e for e in t.eps if str(e.path) in wanted] or t.eps
     ref = next((e for e in pool if e.duration), None)
     if ref is None:
-        raise Info("Нет длительности", "У этих серий неизвестна длительность — считать не от чего.")
+        raise Info("Нет длительности", "У этих серий неизвестна длительность - считать не от чего.")
     if start >= ref.duration:
         raise Info("Титры", f"Титры не могут начинаться позже конца серии: у «{ref.path.name}» "
                             f"длительность {fmt_time(ref.duration)}.")
@@ -615,7 +617,7 @@ def _calc_outro_last(t: EdlTab, data: dict, v: dict):
     text = (f"{fmt_time(ref.duration)} − {fmt_time(start)} = {fmt_time(length)} → "
             f"{length:.0f} сек")
     t.st.log.add(f"Продолжительность титров по «{ref.path.name}»: {fmt_time(ref.duration)} − "
-                 f"{fmt_time(start)} = {length:.0f} сек. Подставлено в «последние» — "
+                 f"{fmt_time(start)} = {length:.0f} сек. Подставлено в «последние» - "
                  "нажмите «Задать».")
     return jsonify({"outro_last": f"{length:.0f}", "calc": text})
 
@@ -682,7 +684,7 @@ def shift():
     name = Path(str(data.get("path", ""))).name
     label = {"intro_start": "начало интро", "intro_end": "конец интро",
              "outro_start": "начало титров", "outro_end": "конец титров"}[key]
-    t.st.log.add(f"Отступ «{label}» сдвинут на {delta:+.2f} с (теперь {new:+.2f} с) — "
+    t.st.log.add(f"Отступ «{label}» сдвинут на {delta:+.2f} с (теперь {new:+.2f} с) - "
                  f"по кадрам серии «{name}».")
     t.st.touch()
     return jsonify({"ok": True, "pad": t.pad[key]})
@@ -769,7 +771,7 @@ def player():
     """Открыть серию в плеере на секунде — только на своей машине."""
     t = tab()
     if t.st.mode != "desktop":
-        raise UserError("Плеер недоступен", "Программа работает на сервере — плеера рядом нет.")
+        raise UserError("Плеер недоступен", "Программа работает на сервере - плеера рядом нет.")
     data = replies.body()
     ep = t.by_path(data.get("path"))
     try:
@@ -795,7 +797,7 @@ def detect():
     # Детект ищет то, что повторяется между сериями, поэтому по выделению он
     # сравнивает серии ТОЛЬКО внутри выделенного. Одной серии для этого мало.
     if len(scope) < 2:
-        raise Info("Мало серий", "Детект сравнивает серии между собой — нужно хотя бы две.\n"
+        raise Info("Мало серий", "Детект сравнивает серии между собой - нужно хотя бы две.\n"
                                  "Выделите больше строк или переключите «Применять к: ко всем сериям».")
     fpcalc, ffmpeg = edl.find_fpcalc(), edl.find_ffmpeg()
     # Свежий прогон — свежие заметки: detect_season дописывает через «; ».
@@ -896,13 +898,13 @@ def write_chapters():
     propedit, plan, skipped = _chapters_plan(t, scope)
     if not plan:
         raise Info("Нечего размечать",
-                   "Нет ни интро, ни титров, ни recap — главы строить не из чего."
+                   "Нет ни интро, ни титров, ни recap - главы строить не из чего."
                    if not skipped else
                    f"У всех серий ({len(skipped)}) свои главы, они не тронуты.\n"
                    "Чтобы заменить их, включите «перезаписывать чужие главы».")
     tail = f"\nПропущено с чужими главами: {len(skipped)}." if skipped else ""
     replies.confirm("go", "Запись глав",
-                    f"Записать главы в {len(plan)} файлов — по {t.scope_phrase(data)}?\n"
+                    f"Записать главы в {len(plan)} файлов - по {t.scope_phrase(data)}?\n"
                     "Правится только заголовок MKV, видео не перекодируется." + tail,
                     yes="Записать")
 
@@ -969,7 +971,7 @@ def delete_edl():
     if not existing:
         raise Info("Нет .edl", f"Рядом с этими сериями ({t.scope_phrase(data)}) нет .edl файлов.")
     replies.confirm("go", "Удаление .edl",
-                    f"Удалить {len(existing)} файлов .edl — по {t.scope_phrase(data)}?",
+                    f"Удалить {len(existing)} файлов .edl - по {t.scope_phrase(data)}?",
                     yes="Удалить", danger=True)
     n = sum(1 for e in existing if edl.delete_edl(e.path))
     t.st.log.add(f"Удалено .edl: {n}.")
@@ -1011,12 +1013,12 @@ def write_edl():
             extra += f" Пропущено с чужими главами: {len(skipped)}."
     if to_trim:
         longest = max(e.tail for e in to_trim)
-        extra += (f"\n\nУ {len(to_trim)} файлов звук идёт дальше картинки (до {longest:.0f} с) — "
+        extra += (f"\n\nУ {len(to_trim)} файлов звук идёт дальше картинки (до {longest:.0f} с) - "
                   "перед записью их .edl хвост обрезается. Без перекодирования, но каждый файл "
-                  "переписывается целиком — несколько минут на серию. Оригинал заменяется только "
+                  "переписывается целиком - несколько минут на серию. Оригинал заменяется только "
                   "после сверки с ним.")
     replies.confirm("go", "Запись .edl",
-                    f"Записать {len(to_write)} файлов .edl — по {t.scope_phrase(data)}?\n"
+                    f"Записать {len(to_write)} файлов .edl - по {t.scope_phrase(data)}?\n"
                     "Существующие .edl будут перезаписаны."
                     + ("" if to_trim else " Видео не трогается.") + extra,
                     yes="Записать")
@@ -1053,7 +1055,7 @@ def _run_edl(t: EdlTab, scope, pad, keep, to_end, tools, to_trim, prepared):
             done = (sum(weights[:n]) + frac * weights[n]) / total
             text = f"Серия {n + 1}/{len(scope)}"
             if offline:
-                text += f" · {offline} · нет доступа к файлу — жду сеть"
+                text += f" · {offline} · нет доступа к файлу - жду сеть"
             elif str(scope[n].path) in trim_set and frac < 1:
                 stage = "перепаковка" if frac < trim.REMUX_SHARE else "проверка"
                 text += f" · обрезка хвоста · {stage} · {frac * 100:.0f}%"
@@ -1071,8 +1073,8 @@ def _run_edl(t: EdlTab, scope, pad, keep, to_end, tools, to_trim, prepared):
             if on:
                 clock["offline_since"] = time.monotonic()
                 show(n, 0.0, offline=what)
-                log(f"  ⚠ {ep.path.name}: пропал доступ к файлу ({what}) — похоже, отвалилась "
-                    f"сеть. {note}Жду связь и повторю. Не ждать — «Отмена».")
+                log(f"  ⚠ {ep.path.name}: пропал доступ к файлу ({what}) - похоже, отвалилась "
+                    f"сеть. {note}Жду связь и повторю. Не ждать - «Отмена».")
             else:
                 if clock["offline_since"] is not None:
                     clock["started"] += time.monotonic() - clock["offline_since"]
@@ -1094,10 +1096,10 @@ def _run_edl(t: EdlTab, scope, pad, keep, to_end, tools, to_trim, prepared):
                 log(f"  ✓ {name}: {res.message}, {fmt_time(res.old_duration)} → "
                     f"{fmt_time(res.new_duration)}")
             elif res.ok or res.cancelled:
-                log(f"  — {name}: {res.message}")
+                log(f"  - {name}: {res.message}")
             else:
                 tally["trim_failed"] += 1
-                log(f"  ✗ {name}: {res.message} — оригинал не тронут")
+                log(f"  ✗ {name}: {res.message} - оригинал не тронут")
             st.touch()
 
         for n, ep in enumerate(scope):
@@ -1149,7 +1151,7 @@ def _run_edl(t: EdlTab, scope, pad, keep, to_end, tools, to_trim, prepared):
         text = ("Отменено: " if cancelled else "Готово: ") + text
         log(text + ".")
         if tally["edl_failed"]:
-            log("Не записанные .edl — проверьте доступ к папке и запишите ещё раз.")
+            log("Не записанные .edl - проверьте доступ к папке и запишите ещё раз.")
         job.summary = text
         t.save_settings()
 
@@ -1161,7 +1163,7 @@ def _episode_range(t: EdlTab):
     eps_se = [e for e in t.eps if e.episode is not None]
     if not eps_se:
         raise Info("Нет номеров серий",
-                   "У файлов не распознаны S/E (SxxEyy) — онлайн-сопоставление невозможно.")
+                   "У файлов не распознаны S/E (SxxEyy) - онлайн-сопоставление невозможно.")
     return eps_se, min(e.episode for e in eps_se), max(e.episode for e in eps_se)
 
 
@@ -1233,7 +1235,7 @@ def online_suggest():
         raise Info("Не найдено",
                    "Не удалось подобрать ID ни из tvshow.nfo, ни по названию.\n"
                    "Введите ID вручную: TMDb со страницы themoviedb.org/tv/<id>, "
-                   "MAL — с myanimelist.net.")
+                   "MAL - с myanimelist.net.")
     rules = []
     if idb_id:
         rules.append({"source": "TheIntroDB", "id": str(idb_id), "from": emin, "to": emax, "first": 1})

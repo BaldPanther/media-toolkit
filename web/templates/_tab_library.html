@@ -28,7 +28,7 @@
         </select>
       </div>
       <button type="button" class="btn" x-show="collapsed" @click="editing = true" :disabled="busy"
-              title="Другое название, год или тип — и «Найти» заново">Изменить…</button>
+              title="Другое название, год или тип - и «Найти» заново">Изменить…</button>
       <button type="button" class="btn btn-ghost" x-show="t.hit && editing" @click="editing = false">Свернуть</button>
     </div>
 
@@ -95,12 +95,12 @@
       <span class="stepn" :class="step(2)">2</span>
       <h2>Картинки</h2>
       <span class="sub" x-show="!t.hit && !hasLocalArt">подставятся сами после «Найти»</span>
-      <span class="sub" x-show="!t.hit && hasLocalArt">уже лежат в папке — после «Найти» можно выбрать другие</span>
+      <span class="sub" x-show="!t.hit && hasLocalArt">уже лежат в папке - после «Найти» можно выбрать другие</span>
       <div class="spacer"></div>
       <label class="small muted" for="l-artlang" x-show="t.hit"
-             title="Язык картинок — приоритет, а не фильтр: если на этом языке нет, берётся следующий из настроек">Язык картинок</label>
+             title="Язык картинок - приоритет, а не фильтр: если на этом языке нет, берётся следующий из настроек">Язык картинок</label>
       <select id="l-artlang" class="input" style="width: 200px" :disabled="busy || !t.info" x-show="t.hit"
-              title="Язык картинок — приоритет, а не фильтр: если на этом языке нет, берётся следующий из настроек"
+              title="Язык картинок - приоритет, а не фильтр: если на этом языке нет, берётся следующий из настроек"
               @change="artLanguage($event.target.value)">
         <template x-for="c in t.art_lang_choices || []" :key="c[0]">
           <option :value="c[0]" x-text="c[1]" :selected="c[0] === t.art_lang"></option>
@@ -141,7 +141,7 @@
     <div class="card-head">
       <span class="stepn" :class="step(3)">3</span>
       <h2>План</h2>
-      <span class="sub" x-show="!t.hit">«Сейчас → Станет» построится сам после «Найти» — ничего не меняя на диске</span>
+      <span class="sub" x-show="!t.hit">«Сейчас → Станет» построится сам после «Найти» - ничего не меняя на диске</span>
       <span class="plan-sum" x-show="t.hit && changed.length > 0" x-text="t.plan_status"></span>
     </div>
     <div x-show="t.hit">
@@ -178,7 +178,7 @@
           <tbody>
             <template x-for="(r, n) in shown" :key="n">
               <tr :class="{ dim: r.kind === 'nochange', clickable: r.video }" @dblclick="editEpisode(r)"
-                  :title="r.video ? 'Двойной клик — задать сезон и номер серии вручную' : ''">
+                  :title="r.video ? 'Двойной клик - задать сезон и номер серии вручную' : ''">
                 <td class="check-cell">
                   <label class="check" x-show="r.junk" title="Мусор: в Extras или удалить">
                     <input type="checkbox" :checked="r.sel" :disabled="busy" @change="toggleJunk(r)">
@@ -292,7 +292,7 @@
         <button type="button" class="btn btn-ghost btn-icon btn-sm" @click="pendingOpen = false"><svg class="icon"><use href="#i-x"/></svg></button>
       </div>
       <div class="modal-body stack">
-        <p class="muted">Список составлен по самим файлам: базы программа не ведёт. Выберите строку — путь
+        <p class="muted">Список составлен по самим файлам: базы программа не ведёт. Выберите строку - путь
           подставится наверх, дальше обычный прогон.</p>
         <div class="table-wrap" style="max-height: 52vh">
           <table class="table">
@@ -326,10 +326,10 @@
       <template x-if="episode">
         <div class="modal-body stack">
           <p class="muted small mono" x-text="episode.name"></p>
-          <p class="muted">Номер из имени файла определить не удалось или он неверный. Задайте вручную — план
+          <p class="muted">Номер из имени файла определить не удалось или он неверный. Задайте вручную - план
             пересоберётся.</p>
           <div class="row">
-            <div class="field"><label>Сезон (0 — спецвыпуск)</label>
+            <div class="field"><label>Сезон (0 - спецвыпуск)</label>
               <input class="input input-num" type="text" inputmode="numeric" x-model="episode.season"
                      @keydown.enter.prevent="saveEpisode()"></div>
             <div class="field"><label>Серия</label>

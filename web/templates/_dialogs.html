@@ -15,7 +15,7 @@
           <svg class="icon"><use href="#i-parent"/></svg>
         </button>
         <input class="input grow mono" type="text" x-model="$store.browser.typed" spellcheck="false"
-               placeholder="Путь — можно вставить" @keydown.enter.prevent.stop="$store.browser.go($store.browser.typed)">
+               placeholder="Путь - можно вставить" @keydown.enter.prevent.stop="$store.browser.go($store.browser.typed)">
         <button type="button" class="btn" @click="$store.browser.go($store.browser.typed)">Перейти</button>
       </div>
       <div class="crumbs" x-show="$store.browser.path">

@@ -481,11 +481,11 @@ def scan_report(files, target: Path, recursive: bool = True) -> tuple[str, bool]
     errs = len(files) - len(ok)
     msg = f"Найдено MKV: {len(files)} (ошибок: {errs}). Раскладок аудио: {len(groups)}."
     if len(groups) > 1:
-        msg += "  ⚠ Раскладки различаются между файлами — выбирайте дорожку по названию."
+        msg += "  ⚠ Раскладки различаются между файлами - выбирайте дорожку по названию."
     if not files and target.is_file():
         # Указан одиночный файл не того формата: mkvpropedit работает
         # только с MKV, но вкладка «Медиатека» такой файл всё равно разложит.
-        msg = (f"«{target.name}» — не MKV, дорожки в нём менять нечем. "
+        msg = (f"«{target.name}» - не MKV, дорожки в нём менять нечем. "
                "Разложить его по папкам можно на вкладке «Медиатека».")
         warn = True
     elif not files and target.is_dir():
@@ -494,7 +494,7 @@ def scan_report(files, target: Path, recursive: bool = True) -> tuple[str, bool]
         other = other_videos(target, recursive)
         if other:
             names = ", ".join(f"«{n}»" for n in other[:2]) + (f" и ещё {len(other) - 2}" if len(other) > 2 else "")
-            msg = (f"MKV в папке нет. Есть {names} — не MKV: дорожки и заставки программа "
+            msg = (f"MKV в папке нет. Есть {names} - не MKV: дорожки и заставки программа "
                    "правит только в MKV.")
             warn = True
         else:

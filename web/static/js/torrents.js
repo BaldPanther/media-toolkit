@@ -26,7 +26,7 @@ document.addEventListener("alpine:init", () => {
     // Подсказка в нижней панели.
     get hint() {
       if (this.view === "search") {
-        if (!this.q.trim()) return nextHint("введите название фильма или сериала — или вставьте magnet-ссылку.");
+        if (!this.q.trim()) return nextHint("введите название фильма или сериала - или вставьте magnet-ссылку.");
         if (this.isLink) return nextHint("нажмите «В qBittorrent».");
         if (this.findNext) return nextHint("нажмите «Найти».");
         if ((this.s.hits || []).length > 1 && (!this.s.title || this.choosing)) {
@@ -39,7 +39,7 @@ document.addEventListener("alpine:init", () => {
         return "";
       }
       if (this.view === "auto" && this.asking() > 0) {
-        return nextHint("ответьте, куда разложить раздачу, — в таблице «Раздачи в qBittorrent».");
+        return nextHint("ответьте, куда разложить раздачу, - в таблице «Раздачи в qBittorrent».");
       }
       return "";
     },
@@ -136,13 +136,13 @@ document.addEventListener("alpine:init", () => {
       return `Серий: ${se.episodes || "?"}`
         + (se.state === "running" ? ` (вышло ${se.aired})` : "")
         + `, год: ${se.year || "?"}, в медиатеке: ${se.have}`
-        + (se.tmdb ? `; в TMDb — ${se.tmdb}` : "") + ". Ctrl+клик — выбрать несколько сезонов";
+        + (se.tmdb ? `; в TMDb - ${se.tmdb}` : "") + ". Ctrl+клик - выбрать несколько сезонов";
     },
     // all — «Всю раздачу»: сборник целиком, а не только выбранные сезоны из него.
     async download(r, all = false) {
       const res = await api.post("/api/torrents/search/download", { hash: r.hash, all });
       if (res && res.ok) {
-        this.$store.ui.toast(res.text === "Скачиваю" || !res.text ? "Добавлено в qBittorrent — разложу сам" : res.text);
+        this.$store.ui.toast(res.text === "Скачиваю" || !res.text ? "Добавлено в qBittorrent - разложу сам" : res.text);
         await this.$store.app.loadState();
       }
     },
@@ -175,11 +175,11 @@ document.addEventListener("alpine:init", () => {
     },
     seedsHint(r) {
       let text = r.seeds_live
-        ? "Сиды — у трекеров прямо сейчас (rutor, nnm-club, открытые). Раздачи rutracker и kinozal так не посчитать: там может быть больше"
-        : "Сиды — на момент, когда источник последний раз смотрел трекер: " + (r.seeds_at || r.updated || "?")
-          + (r.alive ? ". Ссылка живая — проверено у трекеров сейчас" : "");
+        ? "Сиды - у трекеров прямо сейчас (rutor, nnm-club, открытые). Раздачи rutracker и kinozal так не посчитать: там может быть больше"
+        : "Сиды - на момент, когда источник последний раз смотрел трекер: " + (r.seeds_at || r.updated || "?")
+          + (r.alive ? ". Ссылка живая - проверено у трекеров сейчас" : "");
       if (r.rutracker_peers != null) {
-        text += `. У трекера rutracker сейчас участников: ${this.peersText(r)} — сиды и качающие вместе`
+        text += `. У трекера rutracker сейчас участников: ${this.peersText(r)} - сиды и качающие вместе`
           + " (больше 30 он не показывает). Сидов не бывает больше, чем участников";
       }
       return text;
@@ -187,22 +187,22 @@ document.addEventListener("alpine:init", () => {
     // Участники у rutracker: больше 30 он не присылает — 30 значит «30 и больше».
     peersText(r) { return r.rutracker_peers >= 30 ? "30+" : String(r.rutracker_peers); },
     voiceLabel(v) {
-      return { "Дубляж": "дубляж (любой студии)", "Любая русская": "любая русская (дубляж — первым)" }[v] || v;
+      return { "Дубляж": "дубляж (любой студии)", "Любая русская": "любая русская (дубляж - первым)" }[v] || v;
     },
     codecHint(codec) {
       return {
         HEVC: "H.265 / x265: при том же качестве примерно на треть мельче AVC",
         AVC: "H.264 / x264: самый обычный, играет везде",
-        AV1: "AV1: самый экономный — при том же качестве примерно вдвое мельче AVC; старые приставки его не тянут, новые умеют",
+        AV1: "AV1: самый экономный - при том же качестве примерно вдвое мельче AVC; старые приставки его не тянут, новые умеют",
       }[codec] || "";
     },
     vsText(r) {
       return r.vs_library >= 0.8 && r.vs_library <= 1.25 ? "≈ как ваша" : `×${r.vs_library} к вашей`;
     },
     vsHint(r) {
-      const base = "Сравнение с тем, что лежит в медиатеке (у сериала — на серию)";
+      const base = "Сравнение с тем, что лежит в медиатеке (у сериала - на серию)";
       return r.vs_codec
-        ? `${base}. По размеру ×${r.vs_raw}, но кодеки разные (HEVC экономнее AVC примерно на треть, AV1 — вдвое) — с поправкой ×${r.vs_library}`
+        ? `${base}. По размеру ×${r.vs_raw}, но кодеки разные (HEVC экономнее AVC примерно на треть, AV1 - вдвое) - с поправкой ×${r.vs_library}`
         : `${base}: по размеру ×${r.vs_raw}`;
     },
     size(bytes) {
@@ -214,7 +214,7 @@ document.addEventListener("alpine:init", () => {
     // --------------------------------------------------------- слежение --
     async watch() {
       if (await api.post("/api/torrents/watch/add")) {
-        this.$store.ui.toast("В слежении — проверю сейчас и дальше раз в день");
+        this.$store.ui.toast("В слежении - проверю сейчас и дальше раз в день");
         await this.$store.app.loadState();
       }
     },
@@ -224,13 +224,13 @@ document.addEventListener("alpine:init", () => {
     },
     async watchFilter(id, change) {
       if (await api.post("/api/torrents/watch/filter", { id, ...change })) {
-        this.$store.ui.toast("Условия сохранены — проверю сейчас");
+        this.$store.ui.toast("Условия сохранены - проверю сейчас");
         await this.$store.app.loadState();
       }
     },
     async pin(r) {
       if (await api.post("/api/torrents/watch/pin", { hash: r.hash })) {
-        this.$store.ui.toast("Слежу за раздачей — сообщу, когда прибавятся серии");
+        this.$store.ui.toast("Слежу за раздачей - сообщу, когда прибавятся серии");
         await this.$store.app.loadState();
       }
     },
@@ -253,13 +253,13 @@ document.addEventListener("alpine:init", () => {
     },
     async watchDownload(id, hash) {
       const res = await api.post("/api/torrents/watch/download", { id, hash });
-      if (res) this.$store.ui.toast(res.text === "Скачиваю." || !res.text ? "Добавлено в qBittorrent — разложу сам" : res.text);
+      if (res) this.$store.ui.toast(res.text === "Скачиваю." || !res.text ? "Добавлено в qBittorrent - разложу сам" : res.text);
     },
 
     // ------------------------------------------------------- автоматика --
     lastCheck() {
       if (!this.t.last_check) return "Проверок ещё не было.";
-      return `Последняя проверка — ${fmt.clock(this.t.last_check)}, дальше раз в полминуты.`;
+      return `Последняя проверка - ${fmt.clock(this.t.last_check)}, дальше раз в полминуты.`;
     },
     badge(status) {
       return { done: "ok", ask: "warn", error: "danger", new: "change" }[status] || "";

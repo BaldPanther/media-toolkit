@@ -1148,10 +1148,10 @@ def test_season_state_and_status_line():
     assert search.status_text(t, today) == "Сезон 3 выходит 10.01.2027"
     assert search.announce_date(t, 3, today) == "10.01.2027"
     assert search.status_text(_airing(last=(2, 19), nxt=(0, 0, ""))) == \
-        "Продлён: сезон 3 — дата пока неизвестна"
+        "Продлён: сезон 3 - дата пока неизвестна"
     ended = _airing("Ended", (2, 19), (0, 0, ""))
     # TMDb «Ended», а сезон 3 анонсирован (TVmaze завёл) — продлён, не завершён.
-    assert search.status_text(ended) == "Продлён: сезон 3 — дата пока неизвестна"
+    assert search.status_text(ended) == "Продлён: сезон 3 - дата пока неизвестна"
     ended.seasons = ended.seasons[:2]
     assert search.status_text(ended) == "Завершён"
     # TMDb «Ended», а TVmaze — «Running» и нового сезона нет (как у «Re:Zero»).
@@ -1172,14 +1172,14 @@ def test_voice_lag_by_studio():
                            episodes=[1, 7, 19], voices=["Мёртвая"], dead=True),
             search.Release("d" * 40, "Show S02E07 1080p", "m", seasons=[2], episodes=[7, 7, 19])]
     assert search.voice_lag(t, rels, [2]) == (
-        "Сезон 2 идёт: в оригинале вышло 7 из 19, в русских раздачах — до 5 (AniLibria 5, Dream Cast 4)")
+        "Сезон 2 идёт: в оригинале вышло 7 из 19, в русских раздачах - до 5 (AniLibria 5, Dream Cast 4)")
     assert search.voice_lag(t, rels, [3]) == ""                  # анонс — нечего сравнивать
     assert search.voice_lag(t, [], [2]) == "Сезон 2 идёт: в оригинале вышло 7 из 19, русских раздач с ним пока нет"
     # Сезон вышел целиком, а русские раздачи отстают — тоже сказать; догнали — молчать.
     full = [search.Release("e" * 40, "Сериал [01x01-08 из 10]", "m", seasons=[1],
                            episodes=[1, 8, 10], voices=["LostFilm"])]
     assert search.voice_lag(t, full, [1]) == \
-        "Сезон 1 вышел целиком (10 сер.), в русских раздачах — до 8 (LostFilm 8)"
+        "Сезон 1 вышел целиком (10 сер.), в русских раздачах - до 8 (LostFilm 8)"
     full[0].episodes = [1, 10, 10]
     assert search.voice_lag(t, full, [1]) == ""
 

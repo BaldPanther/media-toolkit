@@ -38,11 +38,11 @@ document.addEventListener("alpine:init", () => {
       if ((this.t.tools_missing || []).length) return "";       // чего не хватает — плашка наверху
       if (!this.t.have_eps) return summaryHint(this.$store.app.workspace);
       if (this.detectNext) {
-        return nextHint("нажмите «Определить автоматически».", "Программа сама найдёт заставки и титры — только чтение.");
+        return nextHint("нажмите «Определить автоматически».", "Программа сама найдёт заставки и титры - только чтение.");
       }
       if (this.writeNext) return nextHint("проверьте тайминги в таблице и нажмите «Записать .edl».");
       return '<span class="ok-text">У всех серий с таймингами .edl уже записан.</span>'
-        + ' <span class="muted">Поправите тайминги — снова «Записать .edl».</span>';
+        + ' <span class="muted">Поправите тайминги - снова «Записать .edl».</span>';
     },
 
     init() {
@@ -152,7 +152,7 @@ document.addEventListener("alpine:init", () => {
     async showFrames() {
       const center = this.effective(this.fr.bound);
       if (center === null) {
-        await this.$store.ui.info("Нет границы", `У этой серии не задана граница «${this.boundLabel(this.fr.bound)}» — `
+        await this.$store.ui.info("Нет границы", `У этой серии не задана граница «${this.boundLabel(this.fr.bound)}» - `
           + "показывать нечего вокруг пустого значения.");
         return;
       }
@@ -189,7 +189,7 @@ document.addEventListener("alpine:init", () => {
     async snapCut() {
       const b = this.fr.bound, center = this.effective(b);
       if (center === null) {
-        await this.$store.ui.info("Нет границы", `У этой серии не задана граница «${this.boundLabel(b)}» — `
+        await this.$store.ui.info("Нет границы", `У этой серии не задана граница «${this.boundLabel(b)}» - `
           + "искать склейку не от чего.");
         return;
       }
@@ -202,11 +202,11 @@ document.addEventListener("alpine:init", () => {
       }
       if (!res || !this.fr) return;
       if (res.at === null) {
-        this.fr.note = `Рядом с ${fmt.exact(center)} (±2 с) склейки нет — граница стоит на наплыве или затемнении.`;
+        this.fr.note = `Рядом с ${fmt.exact(center)} (±2 с) склейки нет - граница стоит на наплыве или затемнении.`;
         return;
       }
       this.edit[b] = fmt.exact(res.at - this.padOf(b));
-      this.fr.note = `Граница «${this.boundLabel(b)}» этой серии — на склейке ${res.text} `
+      this.fr.note = `Граница «${this.boundLabel(b)}» этой серии - на склейке ${res.text} `
         + `(сдвиг ${fmt.delta(res.delta)} с). Не забудьте «Сохранить».`;
     },
     delta() { return this.fr && this.fr.pick !== null ? this.fr.pick - this.fr.center : 0; },
@@ -214,7 +214,7 @@ document.addEventListener("alpine:init", () => {
       // В поле живёт «сырое» значение, отступ сезона ляжет на него сверху.
       const b = this.fr.bound;
       this.edit[b] = fmt.exact(this.fr.pick - this.padOf(b));
-      this.fr.note = `Граница «${this.boundLabel(b)}» этой серии — ${fmt.exact(this.fr.pick)}. `
+      this.fr.note = `Граница «${this.boundLabel(b)}» этой серии - ${fmt.exact(this.fr.pick)}. `
         + "Не забудьте «Сохранить».";
     },
     async toSeason() {
@@ -222,12 +222,12 @@ document.addEventListener("alpine:init", () => {
         { bound: this.fr.bound, delta: this.delta(), path: this.edit.path });
       if (!res) return;
       await this.$store.app.loadState();
-      this.fr.note = `Отступ «${this.boundLabel(this.fr.bound)}» теперь ${res.pad} с — применён ко всем сериям.`;
+      this.fr.note = `Отступ «${this.boundLabel(this.fr.bound)}» теперь ${res.pad} с - применён ко всем сериям.`;
     },
     async inPlayer() {
       const at = this.fr.pick !== null ? this.fr.pick : this.effective(this.fr.bound);
       if (at === null) {
-        await this.$store.ui.info("Нет границы", `У этой серии не задана граница «${this.boundLabel(this.fr.bound)}» — открывать не на чем.`);
+        await this.$store.ui.info("Нет границы", `У этой серии не задана граница «${this.boundLabel(this.fr.bound)}» - открывать не на чем.`);
         return;
       }
       const res = await api.post("/api/edl/player", { path: this.edit.path, at });

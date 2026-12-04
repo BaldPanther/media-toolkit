@@ -9,7 +9,7 @@
           <select id="t-audio" class="input" :class="{ 'is-next': chooseNext }"
                   :disabled="$store.app.busy || !t.audio_options"
                   :value="t.audio_choice" @change="choose($event.target.value, t.sub_choice)">
-            <option value="">— не трогать —</option>
+            <option value="">- не трогать -</option>
             <template x-for="o in t.audio_options || []" :key="o.id">
               <option :value="o.id" x-text="o.label" :selected="o.id === t.audio_choice"></option>
             </template>
@@ -20,8 +20,8 @@
           <select id="t-sub" class="input" :class="{ 'is-next': chooseNext }"
                   :disabled="$store.app.busy || !t.sub_options"
                   :value="t.sub_choice" @change="choose(t.audio_choice, $event.target.value)">
-            <option value="">— не трогать —</option>
-            <option value="off" :selected="t.sub_choice === 'off'">— выключить субтитры —</option>
+            <option value="">- не трогать -</option>
+            <option value="off" :selected="t.sub_choice === 'off'">- выключить субтитры -</option>
             <template x-for="o in t.sub_options || []" :key="o.id">
               <option :value="o.id" x-text="o.label" :selected="o.id === t.sub_choice"></option>
             </template>
@@ -33,7 +33,7 @@
         <span class="small muted">
           К изменению: <b :class="count('change') > 0 ? 'change-text' : ''" x-text="count('change')"></b>,
           предупреждений: <b :class="count('warn') > 0 ? 'warn-text' : ''" x-text="count('warn')"></b><span
-            x-show="scope === 'sel'"> — по выделенным</span>
+            x-show="scope === 'sel'"> - по выделенным</span>
         </span>
       </div>
     </section>
@@ -63,7 +63,7 @@
   <section class="card strip-bar">
     <h2>Удалить озвучки</h2>
     <span class="small muted" x-show="!hasFiles()"
-          x-text="scanned ? '— в папке нет MKV' : '— озвучки появятся после сканирования'"></span>
+          x-text="scanned ? '- в папке нет MKV' : '- озвучки появятся после сканирования'"></span>
     <template x-for="o in t.strip_options || []" :key="o.id">
       <!-- Озвучка по умолчанию — оранжевая (chip-default): удалить её нельзя. -->
       <button type="button" class="btn btn-sm btn-chip"
@@ -78,15 +78,15 @@
       </button>
     </template>
     <div class="spacer"></div>
-    <span class="small muted" x-show="hasFiles() && !stripOn">файл пересобирается без них — видео не перекодируется</span>
+    <span class="small muted" x-show="hasFiles() && !stripOn">файл пересобирается без них - видео не перекодируется</span>
     <span class="small muted" x-show="stripOn">
       Файлов: <b class="change-text" x-text="stripCount('change')"></b><span x-show="stripSize()">,
         освободится <b x-text="stripSize()"></b></span><span x-show="stripCount('change') > 0 && !stripSize()"
-        title="В файле нет статистики дорожек, а битрейт у этих озвучек переменный — размер заранее не узнать">,
-        сколько освободится — неизвестно</span><span x-show="stripCount('warn') > 0">,
+        title="В файле нет статистики дорожек, а битрейт у этих озвучек переменный - размер заранее не узнать">,
+        сколько освободится - неизвестно</span><span x-show="stripCount('warn') > 0">,
         предупреждений: <b class="warn-text" x-text="stripCount('warn')"></b></span><span
-        x-show="count('change') > 0">, заодно по умолчанию — в <b class="change-text"
-        x-text="count('change')"></b></span><span x-show="scope === 'sel'"> — по выделенным</span>
+        x-show="count('change') > 0">, заодно по умолчанию - в <b class="change-text"
+        x-text="count('change')"></b></span><span x-show="scope === 'sel'"> - по выделенным</span>
     </span>
     <button type="button" class="btn" @click="strip()" :class="{ 'btn-primary btn-next': stripNext }"
             :disabled="$store.app.busy || !stripOn">
@@ -111,7 +111,7 @@
     </div>
     <div class="empty" x-show="!hasFiles() && !$store.app.workspace.summary_warn">
       <svg class="icon"><use href="#i-film"/></svg>
-      <div x-show="!scanned">Выберите папку сериала или фильма — она просканируется сама, и здесь
+      <div x-show="!scanned">Выберите папку сериала или фильма - она просканируется сама, и здесь
         появятся её MKV и что в них поменяется.</div>
       <div x-show="scanned" x-text="$store.app.workspace.summary"></div>
     </div>

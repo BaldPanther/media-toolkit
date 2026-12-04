@@ -156,7 +156,7 @@ class LibraryTab:
     def need_key(self) -> None:
         if not self.settings.has_tmdb():
             raise UserError("Нет ключа TMDb",
-                            "Метаданные берутся с themoviedb.org — нужен бесплатный ключ.\n"
+                            "Метаданные берутся с themoviedb.org - нужен бесплатный ключ.\n"
                             "Впишите его в «Настройках» → «Ключи API».")
 
     def kind(self) -> str:
@@ -326,7 +326,7 @@ class LibraryTab:
             self.st.log.add(f"⚠ {e}")
             return
         if self.torrents is not None and not quiet:
-            self.st.log.add(f"Раздача qBittorrent: {self.torrents.describe()} — её файлы "
+            self.st.log.add(f"Раздача qBittorrent: {self.torrents.describe()} - её файлы "
                             "переименует qBittorrent, загрузка продолжится.")
 
     def owned(self, path) -> bool:
@@ -338,11 +338,11 @@ class LibraryTab:
             if not row.changes or not self.owned(row.src):
                 continue
             if row.what == "junk":
-                note = "из раздачи — только в Extras"
+                note = "из раздачи - только в Extras"
             elif row.src.exists():
                 note = "через qBittorrent"
             else:
-                note = "ещё не скачан — переименует qBittorrent"
+                note = "ещё не скачан - переименует qBittorrent"
             row.note = f"{row.note} · {note}" if row.note else note
 
     # --------------------------------------------------------------- план --
@@ -389,7 +389,7 @@ class LibraryTab:
         if not exists:
             return ("", _rel(dest, base), "запишется", "change")
         if policy == metaconf.POLICY_MISSING:
-            return ("есть", _rel(dest, base), "уже есть — пропуск", "nochange")
+            return ("есть", _rel(dest, base), "уже есть - пропуск", "nochange")
         if policy == metaconf.POLICY_ASK:
             return ("есть", _rel(dest, base), "спросит при применении", "warn")
         return ("есть", _rel(dest, base), "перезапишется", "change")
@@ -404,7 +404,7 @@ class LibraryTab:
             return (now, label, f"запишется {missing}", "change")
         if policy == metaconf.POLICY_MISSING:
             if not missing:
-                return (now, label, "уже есть — пропуск", "nochange")
+                return (now, label, "уже есть - пропуск", "nochange")
             return (now, label, f"допишется {missing}", "change")
         if policy == metaconf.POLICY_ASK:
             return (now, label, "спросит при применении", "warn")
@@ -435,7 +435,7 @@ class LibraryTab:
             if task.backup is not None:
                 current = self.local_art_file(task.kind, task.season) or task.dest
                 rows.append((_rel(current, base), _rel(task.backup, base),
-                             "прежняя — в Extras", "change"))
+                             "прежняя - в Extras", "change"))
             rows.append(self._write_row(task.dest, base,
                                         metaconf.POLICY_OVERWRITE if forced else policy,
                                         exists=task.action != artwork.DO_DOWNLOAD))
@@ -630,14 +630,14 @@ def find():
             hits = metadata.search(kind, query, t.settings, year=year)
         t.hits = hits
         if not hits:
-            t.st.log.add("Ничего не найдено — поправьте название или вставьте IMDb-ID (tt…).")
+            t.st.log.add("Ничего не найдено - поправьте название или вставьте IMDb-ID (tt…).")
             job.summary = "TMDb ничего не нашёл"
             return None
         if len(hits) == 1:
             _start_fetch(t, hits[0], job=job)
             job.summary = f"Выбрано: {hits[0].label()}"
         else:
-            job.summary = f"Найдено вариантов: {len(hits)} — выберите нужный"
+            job.summary = f"Найдено вариантов: {len(hits)} - выберите нужный"
         return None
 
     job = t.st.jobs.start("Поиск в TMDb", work, tabs=TABS)
@@ -733,7 +733,7 @@ def art_choose():
         raise UserError("Нет такого варианта", "Откройте выбор заново.")
     t.chosen[(kind, season)] = candidate
     t.picked.add((kind, season))
-    t.st.log.add(f"Выбрана картинка: {ART_TITLES[kind]} — {candidate.label()}")
+    t.st.log.add(f"Выбрана картинка: {ART_TITLES[kind]} - {candidate.label()}")
     return _ok()
 
 
@@ -835,7 +835,7 @@ def apply():
     t = _idle()
     st = t.st
     if t.plan is None or t.info is None:
-        raise Info("Нет плана", "Сначала найдите тайтл — план построится сам.")
+        raise Info("Нет плана", "Сначала найдите тайтл - план построится сам.")
     t.need_folder()
     if t.is_collection():
         raise UserError("Папка-сборник", t.plan_status)
@@ -846,15 +846,15 @@ def apply():
     junk = [r for r in changed if r.what == "junk" and r.selected
             and not (delete and t.owned(r.src))]
     via = sum(1 for r in changed if t.owned(r.src))
-    action = ("удалены — в Корзину, а если у тома её нет, то насовсем"
+    action = ("удалены - в Корзину, а если у тома её нет, то насовсем"
               if delete else "перенесены в Extras")
     text = (f"Файлов будет переименовано: {len(changed) - len(junk)}\n"
-            + (f"Из них через qBittorrent: {via} — раздача продолжит качаться\n" if via else "")
+            + (f"Из них через qBittorrent: {via} - раздача продолжит качаться\n" if via else "")
             + f"Посторонних файлов ({action}): {len(junk)}\n"
             f"Папка тайтла: {t.plan.root}\n\n"
             "Плюс будут записаны .nfo и скачаны картинки.")
     if t.plan.conflicts():
-        text = f"⚠ Конфликтных строк: {len(t.plan.conflicts())} — они будут пропущены.\n\n" + text
+        text = f"⚠ Конфликтных строк: {len(t.plan.conflicts())} - они будут пропущены.\n\n" + text
     replies.confirm("apply", "Применить план?", text, yes="Применить")
     if t.torrent_error:
         replies.confirm("qbit", "qBittorrent не ответил",
@@ -968,7 +968,7 @@ def _need_roots(t: LibraryTab, what: str) -> None:
     if not (t.settings.movies_roots or t.settings.tv_roots):
         raise Info("Не заданы корни",
                    "Укажите папки с фильмами и сериалами в «Настройках» → «Корни "
-                   f"библиотеки» — по ним {what}.")
+                   f"библиотеки» - по ним {what}.")
 
 
 @bp.post("/api/library/pending")
@@ -1015,7 +1015,7 @@ def pending_ignore():
     item = _pending_item(t)
     if not item.path.is_dir():
         raise Info("Нечего пометить",
-                   "Это отдельный файл, а не папка — метку положить некуда.\n"
+                   "Это отдельный файл, а не папка - метку положить некуда.\n"
                    "Обработайте его: папка вокруг него создастся сама.")
     marker = library.write_ignore_marker(item.path)
     t.pending = [p for p in t.pending if p is not item]
@@ -1074,12 +1074,12 @@ def system_junk_delete():
         except OSError:
             pass
     st.log.add(f"Служебных файлов найдено: {len(items)} ({size / 1048576:.1f} МБ)")
-    lines = [f"  {name} — {count}" for name, count in sorted(groups.items(), key=lambda kv: -kv[1])]
+    lines = [f"  {name} - {count}" for name, count in sorted(groups.items(), key=lambda kv: -kv[1])]
     text = (f"Найдено файлов: {len(items)} ({size / 1048576:.1f} МБ)\n\n"
             + "\n".join(lines[:8]) + ("\n  …" if len(lines) > 8 else "")
             + "\n\nЭто кэши превью и настройки папок: содержимого в них нет, "
               "системы создают их заново сами.\n\n"
-              "Уйдут в Корзину, а на сетевом томе — сразу и безвозвратно: Корзины у него нет. "
+              "Уйдут в Корзину, а на сетевом томе - сразу и безвозвратно: Корзины у него нет. "
               "Папки, которые после этого останутся пустыми, тоже уберутся.")
     replies.confirm("delete", "Убрать служебные файлы?", text, yes="Убрать", danger=True)
     t.system_junk = []

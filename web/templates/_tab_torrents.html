@@ -20,7 +20,7 @@
     <!-- Поле не на всю ширину: «Найти» — сразу за ним, а не у правого края. -->
     <div class="row nowrap">
       <input class="input grow search-q" type="text" x-model="q" @keydown.enter.prevent="find()"
-             placeholder="Фильм или сериал — например, Тёмная материя — или magnet-ссылка"
+             placeholder="Фильм или сериал - например, Тёмная материя - или magnet-ссылка"
              spellcheck="false" :disabled="busy">
       <div class="seg" x-show="isLink" title="Куда положить: категория qBittorrent и папка медиатеки">
         <button type="button" :class="{ on: linkKind === 'tv' }" @click="linkKind = 'tv'">сериал</button>
@@ -59,12 +59,12 @@
           <span class="badge ok" x-show="s.title && s.title.watching">в слежении</span></div>
         <div class="small" :class="{ 'ok-text': s.title && s.title.status_done }"
              x-show="s.title && s.title.status_text" x-text="s.title && s.title.status_text"
-             :title="s.title && s.title.status_done ? 'Новых сезонов не будет — по TMDb' : ''"></div>
+             :title="s.title && s.title.status_done ? 'Новых сезонов не будет - по TMDb' : ''"></div>
         <div class="small faint"
              x-text="s.title ? 'Ищу по: ' + s.title.names.join(' · ')
                      + (s.title.names_other.length ? ' · ещё названий: ' + s.title.names_other.length : '') : ''"
              :title="s.title && s.title.names_other.length
-                     ? 'Ещё названия тайтла в TMDb (по ним не ищу: японскими и корейскими буквами jac.red не ищет, остальные — сверх лимита запросов):\n' + s.title.names_other.join('\n') : ''"></div>
+                     ? 'Ещё названия тайтла в TMDb (по ним не ищу: японскими и корейскими буквами jac.red не ищет, остальные - сверх лимита запросов):\n' + s.title.names_other.join('\n') : ''"></div>
         <div class="small" :class="s.title && s.title.library ? 'ok-text' : 'faint'"
              x-text="s.title ? (s.title.library ? 'В медиатеке: ' + s.title.library : 'В медиатеке нет') : ''"></div>
         <div class="small" x-show="s.title && s.title.owned" x-text="s.title && 'У вас: ' + s.title.owned"></div>
@@ -90,7 +90,7 @@
         </template>
       </div>
       <div class="small" x-show="s.lag" x-text="s.lag"
-           title="Серии в оригинале — по TMDb, в русских раздачах — по их названиям («1-5 из 19»)"></div>
+           title="Серии в оригинале - по TMDb, в русских раздачах - по их названиям («1-5 из 19»)"></div>
       <div class="row">
         <span class="small muted">Качество:</span>
         <div class="seg">
@@ -100,16 +100,16 @@
               <span x-text="qualityLabel(qq[0])"></span><span class="count" x-text="qq[1]"></span></button>
           </template>
         </div>
-        <label class="check" title="Показывать раздачи с HDR — если телевизор его умеет"><input type="checkbox"
+        <label class="check" title="Показывать раздачи с HDR - если телевизор его умеет"><input type="checkbox"
                :checked="s.prefs && s.prefs.hdr" @change="opt({ hdr: $event.target.checked })">HDR</label>
-        <label class="check" title="Показывать раздачи с Dolby Vision — если телевизор его умеет"><input type="checkbox"
+        <label class="check" title="Показывать раздачи с Dolby Vision - если телевизор его умеет"><input type="checkbox"
                :checked="s.prefs && s.prefs.dv" @change="opt({ dv: $event.target.checked })">Dolby Vision</label>
-        <label class="check" title="Раздачи с The Pirate Bay, 1337x, Nyaa (через Knaben) — обычно без русской озвучки"><input type="checkbox"
+        <label class="check" title="Раздачи с The Pirate Bay, 1337x, Nyaa (через Knaben) - обычно без русской озвучки"><input type="checkbox"
                :checked="s.prefs && s.prefs.english" @change="opt({ english: $event.target.checked })">и английские</label>
         <label class="check"><input type="checkbox" :checked="s.any_year"
                @change="opt({ any_year: $event.target.checked })">и с другим годом</label>
         <label class="check" x-show="s.title && s.title.kind === 'tv'"
-               title="Короткие спецвыпуски в сборниках — сценки по 2–5 минут, заставки без титров: всё, что меньше четверти обычной серии раздачи. Без галки — «не загружать». OVA и фильмы качаются всегда"><input type="checkbox"
+               title="Короткие спецвыпуски в сборниках - сценки по 2–5 минут, заставки без титров: всё, что меньше четверти обычной серии раздачи. Без галки - «не загружать». OVA и фильмы качаются всегда"><input type="checkbox"
                :checked="s.prefs && s.prefs.minis" @change="opt({ minis: $event.target.checked })">и мини-спецвыпуски</label>
       </div>
       <div class="row" x-show="(s.codecs || []).some((c) => c[1] > 0)">
@@ -125,10 +125,10 @@
       <div class="row" x-show="(s.versions || []).length">
         <span class="small muted">Версия:</span>
         <button type="button" class="btn btn-sm btn-chip" :class="{ 'btn-on': !s.version }" @click="opt({ version: '' })"
-                title="Все раздачи — и без пометки версии (обычно это театральная)">все</button>
+                title="Все раздачи - и без пометки версии (обычно это театральная)">все</button>
         <template x-for="v in s.versions || []" :key="v[0]">
           <button type="button" class="btn btn-sm btn-chip" :class="{ 'btn-on': s.version === v[0] }"
-                  title="Версия — по названию раздачи"
+                  title="Версия - по названию раздачи"
                   @click="opt({ version: s.version === v[0] ? '' : v[0] })">
             <span x-text="v[0]"></span> <span class="faint" x-text="v[1]"></span></button>
         </template>
@@ -156,7 +156,7 @@
     </div>
 
     <div class="empty" x-show="!(s.releases || []).length">
-      <div>Ничего не подходит<span x-show="s.total"> — смените качество, снимите фильтры или отметьте «и с другим годом»</span>.</div>
+      <div>Ничего не подходит<span x-show="s.total"> - смените качество, снимите фильтры или отметьте «и с другим годом»</span>.</div>
       <div class="row" style="justify-content: center; margin-top: 10px">
         <template x-for="l in s.links || []" :key="l[0]">
           <a class="btn btn-sm" :href="l[1]" target="_blank" rel="noopener">
@@ -184,10 +184,10 @@
                   <span class="badge ok plain" x-show="r.in_library">уже в медиатеке</span>
                   <template x-for="v in r.versions || []" :key="v"><span class="badge strong plain" x-text="v"></span></template>
                   <span class="badge warn plain" x-show="r.voice_unknown"
-                        title="В названии раздачи студий нет (rutracker пишет их в описании темы) — может быть и выбранная. Откройте страницу раздачи по ссылке трекера">озвучки не указаны — см. страницу</span>
+                        title="В названии раздачи студий нет (rutracker пишет их в описании темы) - может быть и выбранная. Откройте страницу раздачи по ссылке трекера">озвучки не указаны - см. страницу</span>
                   <span class="badge plain" x-show="r.links > 1"
-                        title="Те же файлы под разными хешами (тот же размер, сезоны, серии, качество): раздачу перезаливали, или трекер завёл свой торрент. «Скачать» добавит их разом — качаться будет та ссылка, что первой получит список файлов, остальные уберутся"
-                        x-text="'ссылок: ' + r.links + ' — возьму живую'"></span>
+                        title="Те же файлы под разными хешами (тот же размер, сезоны, серии, качество): раздачу перезаливали, или трекер завёл свой торрент. «Скачать» добавит их разом - качаться будет та ссылка, что первой получит список файлов, остальные уберутся"
+                        x-text="'ссылок: ' + r.links + ' - возьму живую'"></span>
                   <span class="badge danger plain" x-show="s.free && r.size > s.free">не хватит места</span>
                   <template x-for="n in r.notes" :key="n"><span class="badge warn plain" x-text="n"></span></template>
                   <template x-for="tr in r.trackers" :key="tr[0] + tr[1]">
@@ -199,7 +199,7 @@
               <td class="nowrap">
                 <span class="badge plain" :class="{ strong: r.quality >= 2160 }" x-text="qualityLabel(r.quality)"></span>
                 <span class="badge plain" x-show="r.source" x-text="r.source"
-                      title="Источник: Remux и BDRip — с Blu-ray, WEB-DL — поток сервиса как есть, WEBRip — пережатый"></span>
+                      title="Источник: Remux и BDRip - с Blu-ray, WEB-DL - поток сервиса как есть, WEBRip - пережатый"></span>
                 <span class="badge plain" x-show="r.codec === 'HEVC' || r.codec === 'AV1'" x-text="r.codec"
                       :title="codecHint(r.codec)"></span>
                 <span class="badge plain" x-show="r.hdr && !r.dv_only">HDR</span>
@@ -223,8 +223,8 @@
               <td class="nowrap">
                 <button type="button" class="btn btn-sm" :class="{ 'btn-primary': (r.recommended || r.update) && !r.in_qbit }"
                         @click="download(r)" :disabled="!t.qbit || r.in_qbit || r.stale"
-                        :title="r.stale ? 'У источника старый magnet этой раздачи — скачайте её со страницы трекера'
-                                : r.dead ? 'Трекер эту ссылку больше не знает, сидов нет — скорее всего, не скачается; надёжнее со страницы трекера'
+                        :title="r.stale ? 'У источника старый magnet этой раздачи - скачайте её со страницы трекера'
+                                : r.dead ? 'Трекер эту ссылку больше не знает, сидов нет - скорее всего, не скачается; надёжнее со страницы трекера'
                                 : r.picked.length ? 'Только выбранные сезоны' : ''">
                   <svg class="icon" x-show="!r.in_qbit"><use href="#i-download"/></svg>
                   <svg class="icon" x-show="r.in_qbit"><use href="#i-check"/></svg>
@@ -250,7 +250,7 @@
   <!-- =================================================== слежение ===== -->
   <section class="card" x-show="view === 'watch'">
     <div class="card-head">
-      <h2>Слежение</h2><span class="sub">раз в день: что вышло и появилось ли на трекерах; новости — в Telegram</span>
+      <h2>Слежение</h2><span class="sub">раз в день: что вышло и появилось ли на трекерах; новости - в Telegram</span>
       <span class="badge" :class="t.telegram_bound ? 'ok' : (t.telegram ? 'warn' : '')"
             x-text="t.telegram_bound ? 'Telegram: на связи' : (t.telegram ? 'Telegram: напишите боту /start' : 'Telegram: не настроен')"></span>
       <button type="button" class="btn btn-sm btn-ghost" @click="$dispatch('open-settings', { section: 'telegram' })">Telegram…</button>
@@ -298,9 +298,9 @@
                         </template>
                       </select>
                       <label :for="'w-size-' + w.id"
-                             title="«Заметно крупнее моей» — в полтора раза и больше того, что лежит в медиатеке (у сериала — на серию)">Размер</label>
+                             title="«Заметно крупнее моей» - в полтора раза и больше того, что лежит в медиатеке (у сериала - на серию)">Размер</label>
                       <select class="input" :id="'w-size-' + w.id"
-                              title="«Заметно крупнее моей» — в полтора раза и больше того, что лежит в медиатеке (у сериала — на серию)"
+                              title="«Заметно крупнее моей» - в полтора раза и больше того, что лежит в медиатеке (у сериала - на серию)"
                               @change="watchFilter(w.id, { bigger: $event.target.value === '1' })">
                         <option value="" :selected="!w.bigger">любой</option>
                         <option value="1" :selected="w.bigger">заметно крупнее моей</option>

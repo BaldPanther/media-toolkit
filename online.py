@@ -145,7 +145,7 @@ class MalCandidate:
         if self.year:
             parts.append(f"({self.year})")
         if self.episodes:
-            parts.append(f"— {self.episodes} эп.")
+            parts.append(f"- {self.episodes} эп.")
         return " ".join(parts) + f"  [MAL {self.mal_id}]"
 
 

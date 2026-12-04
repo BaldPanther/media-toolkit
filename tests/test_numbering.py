@@ -215,12 +215,12 @@ def test_numbering_note_says_how_seasons_map(tmp_path, monkeypatch):
     note = search.numbering_note(title)
     # Номера — как в именах файлов; деление — из TMDb, не из раздач.
     assert note == ("Нумерация разная: в TMDb один сезон из 60 серий, а раздачи делят на сезоны "
-                    "(группа TMDb «Seasons»): S1 — E01–24 · S2 — E25–48 · S3 — E49–60. "
-                    "В медиатеку — по сезонам: S02E01…")          # тайтла в медиатеке нет
+                    "(группа TMDb «Seasons»): S1 - E01–24 · S2 - E25–48 · S3 - E49–60. "
+                    "В медиатеку - по сезонам: S02E01…")          # тайтла в медиатеке нет
     show = tmp_path / "Show"
     (show / "Season 01").mkdir(parents=True)
     (show / "Season 01" / "Show - S01E01 - x.mkv").write_bytes(b"")
-    assert "В медиатеку — по сезонам" in search.numbering_note(title, str(show))
+    assert "В медиатеку - по сезонам" in search.numbering_note(title, str(show))
     (show / "Season 01" / "Show - S01E25 - x.mkv").write_bytes(b"")
     assert "S3 ложится как S01E49" in search.numbering_note(title, str(show))
     assert search.tmdb_range(title, 3) == "S01E49–60"
