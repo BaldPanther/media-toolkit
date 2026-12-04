@@ -53,6 +53,9 @@ document.addEventListener("alpine:init", () => {
       });
     },
 
+    // Длина интро ("intro") или титров ("outro") для строки над таблицей.
+    lens(kind) { return (this.t.lengths || {})[kind] || []; },
+
     // ----------------------------------------------------- настройки --
     async settings(patch) {
       await api.post("/api/edl/settings", patch);

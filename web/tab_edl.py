@@ -78,19 +78,20 @@ def _plural(n: int, one: str, few: str, many: str) -> str:
     return one if b == 1 else few if 1 < b < 5 else many
 
 
-def typical_lengths(lengths) -> str:
-    """Какой длины кусок у серий: «1:30 (90 с) — 23 серии, 1:31 (91 с) — 1 серия».
+def typical_lengths(lengths) -> list[dict]:
+    """Какой длины кусок у серий: [{«1:30 (90 с)», «23 серии»}, {«1:31 (91 с)», «1 серия»}].
 
     Длины сведены к целым секундам; показаны две самые частые — у сезона с двумя
-    опенингами или с титрами до конца файла их бывает больше одной.
+    опенингами их бывает больше одной. Время и число серий — врозь: страница
+    выделяет цветом только время.
     """
     counts: dict[int, int] = {}
     for length in lengths:
         sec = int(round(length))
         counts[sec] = counts.get(sec, 0) + 1
     top = sorted(counts.items(), key=lambda kv: (-kv[1], kv[0]))[:2]
-    return ", ".join(f"{fmt_time(sec)} ({sec} с) - {n} {_plural(n, 'серия', 'серии', 'серий')}"
-                     for sec, n in top)
+    return [{"time": f"{fmt_time(sec)} ({sec} с)",
+             "count": f"{n} {_plural(n, 'серия', 'серии', 'серий')}"} for sec, n in top]
 
 
 def parse_time(txt):
