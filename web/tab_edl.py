@@ -45,7 +45,7 @@ _NET_STEPS = {"trim": ("обрезка хвоста", "Оригинал цел. 
 
 def fmt_time(s) -> str:
     if s is None:
-        return "—"
+        return "-"
     s = max(0, int(round(s)))
     h, rem = divmod(s, 3600)
     m, sec = divmod(rem, 60)
@@ -68,7 +68,7 @@ def _seg_tip(seg) -> str:
     """Подсказка у ячейки: точные границы и длина куска."""
     if not seg:
         return ""
-    return f"{fmt_exact(seg.start)}–{fmt_exact(seg.end)} · {seg.length:.1f} с"
+    return f"{fmt_exact(seg.start)}-{fmt_exact(seg.end)} · {seg.length:.1f} с"
 
 
 def _plural(n: int, one: str, few: str, many: str) -> str:
@@ -109,7 +109,7 @@ def parse_time(txt):
 
 
 def _seg_txt(seg) -> str:
-    return f"{fmt_time(seg.start)}–{fmt_time(seg.end)}" if seg else "—"
+    return f"{fmt_time(seg.start)}-{fmt_time(seg.end)}" if seg else "-"
 
 
 # Ключи сортировки таблицы — по одному на колонку. Сортируется сам список
@@ -344,14 +344,14 @@ class EdlTab:
         out = []
         for e in self.eps:
             se = (f"S{e.season:02d}E{e.episode:02d}"
-                  if e.season is not None and e.episode is not None else "—")
+                  if e.season is not None and e.episode is not None else "-")
             intro_eff = edl.apply_padding(edl.effective_intro(e, keep),
                                           pad.intro_start, pad.intro_end, e.duration)
             outro_eff = edl.final_outro(e, pad, to_end)
             first = keep and edl.is_first_of_season(e) and e.intro is not None
             out.append({
                 "path": str(e.path), "file": e.path.name, "se": se,
-                "recap": f"0:00–{fmt_time(e.recap.end)}" if e.recap else "—",
+                "recap": f"0:00-{fmt_time(e.recap.end)}" if e.recap else "-",
                 "intro": "показ (1-я серия)" if first else _seg_txt(intro_eff),
                 "intro_tip": _seg_tip(e.intro if first else intro_eff),
                 "first": first,
@@ -484,7 +484,7 @@ def manual():
             raise Info("Интро", "Укажите начало и конец интро (например 0:00 и 0:13).")
         for ep in eps:
             ep.intro = edl.Segment(s, e_)
-        log(f"Интро задано {word}: {fmt_time(s)}–{fmt_time(e_)}.")
+        log(f"Интро задано {word}: {fmt_time(s)}-{fmt_time(e_)}.")
     elif op == "intro_dur":
         # Конец интро = его начало + N сек. Начало у каждой серии остаётся своё
         # (из детекта или ручной правки) — серии без начала пропускаются.
@@ -535,7 +535,7 @@ def manual():
             raise Info("Recap", "Укажите конец recap (например 0:13) - начало с начала файла.")
         for ep in eps:
             ep.recap = edl.Segment(0.0, x)
-        log(f"Recap задан {word}: 0:00–{fmt_time(x)}.")
+        log(f"Recap задан {word}: 0:00-{fmt_time(x)}.")
     elif op in ("clear_intro", "clear_outro", "clear_recap"):
         kind = op[len("clear_"):]
         label = {"intro": "интро", "outro": "титры", "recap": "recap"}[kind]
@@ -1246,7 +1246,7 @@ def online_suggest():
         summary.append(f"TheIntroDB {idb_id} [{idb_src}]")
     if len(aniskip_rules) > 1:
         summary.append("AniSkip " + ", ".join(
-            f"E{a:02d}–E{b:02d}→MAL {mid}" for mid, a, b, _ in aniskip_rules) + f" [{mal_src}]")
+            f"E{a:02d}-E{b:02d}→MAL {mid}" for mid, a, b, _ in aniskip_rules) + f" [{mal_src}]")
     elif aniskip_rules:
         summary.append(f"AniSkip MAL {aniskip_rules[0][0]} [{mal_src}]")
     t.online_status = "Подобрано (проверьте): " + "; ".join(summary)

@@ -24,7 +24,7 @@ document.addEventListener("alpine:init", () => {
     get rows() { return this.t.rows || []; },
     // Следующий шаг: серии есть, а таймингов нет — «Определить автоматически»;
     // тайминги есть, а .edl у серии ещё нет — «Записать .edl».
-    timed(r) { return r.intro !== "—" || r.outro !== "—"; },
+    timed(r) { return r.intro !== "-" || r.outro !== "-"; },
     get detectNext() {
       return !!this.t.have_eps && !(this.t.tools_missing || []).length && !this.rows.some((r) => this.timed(r));
     },

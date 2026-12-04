@@ -184,7 +184,7 @@ class TracksTab:
         первую) — называем все: иначе «Дубляж → Дубляж, будет изменён» не понять.
         Через « + »: запятые есть в самих названиях («русские, форсированные»)."""
         d = [t.label() for t in tracks if t.default]
-        return " + ".join(d) if d else "—"
+        return " + ".join(d) if d else "-"
 
     @staticmethod
     def _strip_cell(sp: strip.StripPlan) -> dict:
@@ -513,7 +513,7 @@ def strip_apply():
     st.log.add(f"УДАЛЕНИЕ ОЗВУЧЕК {_quoted(t.strip_names())}: {len(todo)} файл(ов)"
                + (f", по умолчанию - {t.default_text()}: {n_default}" if n_default else ""))
     for f in seeding:
-        st.log.add(f"  – {f.path.name}: ещё в раздаче «{owners[str(f.path)]}» - пропущен")
+        st.log.add(f"  - {f.path.name}: ещё в раздаче «{owners[str(f.path)]}» - пропущен")
 
     def work(job):
         # Перепаковка — секунды и минуты на файл, смена по умолчанию — доли секунды.
@@ -544,7 +544,7 @@ def strip_apply():
                     st.log.add(f"  ✗ {name}: дорожки по умолчанию: {res.output}")
                     # Удаляется прежняя по умолчанию, а новая не встала — не удаляем.
                     if sp is not None and any(t.default for t in sp.drop):
-                        st.log.add(f"  – {name}: озвучка по умолчанию не сменилась - "
+                        st.log.add(f"  - {name}: озвучка по умолчанию не сменилась - "
                                    "удаление пропущено")
                         continue
             if sp is None:
@@ -643,7 +643,7 @@ def download_subs():
             if r.status == "downloaded":
                 st.log.add(f"  ✓ {r.path.name}  ({r.provider})")
             elif r.status == "notfound":
-                st.log.add(f"  – {r.path.name}: нет русских")
+                st.log.add(f"  - {r.path.name}: нет русских")
             else:
                 st.log.add(f"  ✗ {r.path.name}: {r.detail}")
         msg = f"Субтитры: скачано {dl}, не найдено {nf}, ошибок {errs}."

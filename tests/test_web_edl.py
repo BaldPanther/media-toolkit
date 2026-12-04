@@ -49,7 +49,7 @@ def test_scan_reads_existing_edl(env):
     t = _tab(c)
     assert [r["se"] for r in t["rows"]] == ["S01E01", "S01E02", "S01E03"]
     row = t["rows"][1]
-    assert row["intro"] == "1:30–3:00" and row["edl"] is True and row["note"] == "из .edl"
+    assert row["intro"] == "1:30-3:00" and row["edl"] is True and row["note"] == "из .edl"
     # Титры не доходят до конца файла — значит, конец задан руками.
     assert _ep(st, 1).outro_fixed_end is True
     assert t["outro_end_active"] is True
@@ -157,8 +157,8 @@ def test_detect_runs_by_season_and_snapshots(env, monkeypatch):
     assert _ep(st, 0).local_intro == edl.Segment(60.04, 150.05)
     rows = _tab(c)["rows"]
     assert rows[1]["warn"] is True and rows[0]["warn"] is False
-    assert rows[1]["intro"] == "1:00–2:30"                       # в таблице — целые секунды
-    assert rows[1]["intro_tip"] == "1:00.04–2:30.05 · 90.0 с"    # точные — в подсказке
+    assert rows[1]["intro"] == "1:00-2:30"                       # в таблице — целые секунды
+    assert rows[1]["intro_tip"] == "1:00.04-2:30.05 · 90.0 с"    # точные — в подсказке
     # Окно правки показывает границу как есть: «Сохранить» не должно её округлить.
     got = c.post("/api/edl/episode/get", json={"path": str(files[1].path)}).get_json()
     assert got["is"] == "1:00.04" and got["ie"] == "2:30.05"
@@ -198,10 +198,10 @@ def test_lengths_line_shows_what_will_be_skipped(env):
     got = _tab(c)["lengths"]
     assert got["outro"] == "1:30 (90 с) - 3 серии"
     assert got["tail"] == "дальше до конца файла ещё около 0:15 - тоже пропускается"
-    assert _tab(c)["rows"][0]["outro"] == "21:35–23:20"          # в .edl пропуск пойдёт до конца
+    assert _tab(c)["rows"][0]["outro"] == "21:35-23:20"          # в .edl пропуск пойдёт до конца
     c.post("/api/edl/settings", json={"outro_to_end": False})
     assert _tab(c)["lengths"]["tail"] == "дальше до конца файла ещё около 0:15 - остаётся"
-    assert _tab(c)["rows"][0]["outro"] == "21:35–23:05"
+    assert _tab(c)["rows"][0]["outro"] == "21:35-23:05"
     # У большинства серий титры идут до самого конца файла - про остаток у одной особой
     # серии строка молчит.
     for ep in st.tabs["edl"].eps[:2]:

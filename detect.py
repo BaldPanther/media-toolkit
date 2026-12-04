@@ -629,7 +629,7 @@ def refine_boundary(members: dict, tau: float, side: str, frames_fn, stop=None,
                 j = int(np.flatnonzero(~c)[-1]) + 1
                 tau_c = float(grid[j]) if start else float(grid[len(grid) - 1 - j]) + GRID
         if debug:
-            debug(f"окно {lo:.2f}–{hi:.2f}, общая картинка {'с' if start else 'до'} {tau_c:.2f}; "
+            debug(f"окно {lo:.2f}-{hi:.2f}, общая картинка {'с' if start else 'до'} {tau_c:.2f}; "
                   f"поправки {[round(tracks[i].shift, 2) for i in probe]}")
         break
 

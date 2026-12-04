@@ -109,7 +109,7 @@
         <label class="check"><input type="checkbox" :checked="s.any_year"
                @change="opt({ any_year: $event.target.checked })">и с другим годом</label>
         <label class="check" x-show="s.title && s.title.kind === 'tv'"
-               title="Короткие спецвыпуски в сборниках - сценки по 2–5 минут, заставки без титров: всё, что меньше четверти обычной серии раздачи. Без галки - «не загружать». OVA и фильмы качаются всегда"><input type="checkbox"
+               title="Короткие спецвыпуски в сборниках - сценки по 2-5 минут, заставки без титров: всё, что меньше четверти обычной серии раздачи. Без галки - «не загружать». OVA и фильмы качаются всегда"><input type="checkbox"
                :checked="s.prefs && s.prefs.minis" @change="opt({ minis: $event.target.checked })">и мини-спецвыпуски</label>
       </div>
       <div class="row" x-show="(s.codecs || []).some((c) => c[1] > 0)">
@@ -389,7 +389,7 @@
                 <div class="small faint" x-text="i.kind"></div>
               </td>
               <td class="file">
-                <div x-text="i.title || '—'"></div>
+                <div x-text="i.title || '-'"></div>
                 <div class="small faint mono" x-show="i.root" x-text="i.root"></div>
               </td>
               <td>

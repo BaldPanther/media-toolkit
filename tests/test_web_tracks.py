@@ -73,7 +73,7 @@ def test_current_default_names_every_flagged_track(env):
     c.post("/api/tracks/choice", json={"audio": _tab(c)["audio_options"][0]["id"], "sub": ""})
     [row] = _tab(c)["rows"]
     assert (row["acur"], row["anew"], row["status"]) == ("LostFilm + Original", "LostFilm", "будет изменён")
-    assert row["scur"] == "—"
+    assert row["scur"] == "-"
 
 
 def test_strip_option_has_short_name_and_keeps_language(env):

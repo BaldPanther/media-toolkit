@@ -6,7 +6,7 @@
 const fmt = {
   // Секунды → «1:02:03» / «2:03», без долей секунды — как пишет сервер.
   time(s) {
-    if (s === null || s === undefined || Number.isNaN(s)) return "—";
+    if (s === null || s === undefined || Number.isNaN(s)) return "-";
     s = Math.max(0, Math.round(s));
     const h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60), sec = s % 60;
     const mm = String(m).padStart(h ? 2 : 1, "0"), ss = String(sec).padStart(2, "0");
@@ -15,7 +15,7 @@ const fmt = {
   // То же с сотыми долями, если они есть: «2:21.14». Граница, выставленная по
   // кадру, лежит не на целой секунде — округлять её нельзя.
   exact(s) {
-    if (s === null || s === undefined || Number.isNaN(s)) return "—";
+    if (s === null || s === undefined || Number.isNaN(s)) return "-";
     const cs = Math.round(Math.max(0, s) * 100), frac = cs % 100;
     return fmt.time((cs - frac) / 100) + (frac ? "." + String(frac).padStart(2, "0").replace(/0$/, "") : "");
   },
@@ -89,7 +89,7 @@ function summaryHint(ws) {
 function diffHtml(now, next) {
   const split = (t) => String(t ?? "").split(/(\/| - |\.(?=[A-Za-z0-9]+$))/);
   const a = split(now), b = split(next);
-  if (!String(now ?? "").trim() || now === "—") return `<span class="chg">${esc(next)}</span>`;
+  if (!String(now ?? "").trim() || now === "-") return `<span class="chg">${esc(next)}</span>`;
   if (a.length === b.length) {
     return b.map((tok, i) => (tok === a[i] ? esc(tok) : `<span class="chg">${esc(tok)}</span>`)).join("");
   }

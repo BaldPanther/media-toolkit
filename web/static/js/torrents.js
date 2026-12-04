@@ -151,13 +151,13 @@ document.addEventListener("alpine:init", () => {
     episodes(r) {
       const season = r.seasons.length ? `сез. ${r.seasons[r.seasons.length - 1]}: ` : "";
       if (!r.episodes || !r.episodes.length) {
-        if (r.seasons.length > 1) return `сез. ${r.seasons[0]}–${r.seasons[r.seasons.length - 1]}`;
-        return r.pack ? (season ? `сез. ${r.seasons[0]}` : "сезон") : "—";
+        if (r.seasons.length > 1) return `сез. ${r.seasons[0]}-${r.seasons[r.seasons.length - 1]}`;
+        return r.pack ? (season ? `сез. ${r.seasons[0]}` : "сезон") : "-";
       }
       const [first, last, total] = r.episodes;
-      if (!total) return season + (first < last ? `${first}–${last}` : `серия ${last}`);   // «S01E07»: всего не знаем
+      if (!total) return season + (first < last ? `${first}-${last}` : `серия ${last}`);   // «S01E07»: всего не знаем
       // У сборника серии посчитаны в его последнем сезоне.
-      return season + (first > 1 ? `${first}–${last}/${total}` : `${last}/${total}`);
+      return season + (first > 1 ? `${first}-${last}/${total}` : `${last}/${total}`);
     },
     // Заметно крупнее вашей — скорее всего, качество лучше; заметно мельче — хуже.
     // Отношение — с поправкой на кодек (HEVC мельче при том же качестве).
@@ -206,7 +206,7 @@ document.addEventListener("alpine:init", () => {
         : `${base}: по размеру ×${r.vs_raw}`;
     },
     size(bytes) {
-      if (!bytes) return "—";
+      if (!bytes) return "-";
       const gb = bytes / 1024 ** 3;
       return gb >= 1 ? `${gb.toFixed(gb >= 100 ? 0 : 1)} ГБ` : `${Math.round(bytes / 1024 ** 2)} МБ`;
     },

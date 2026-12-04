@@ -110,7 +110,7 @@
             <span class="label">Начало и конец</span>
             <div class="row nowrap">
               <input class="input input-time" placeholder="начало" x-model="manual.intro_start" :disabled="busy">
-              <span class="faint">–</span>
+              <span class="faint">-</span>
               <input class="input input-time" placeholder="конец" x-model="manual.intro_end" :disabled="busy">
               <button type="button" class="btn" @click="manualOp('intro')" :disabled="busy">Задать</button>
             </div>
@@ -131,7 +131,7 @@
             <span class="label">Начало и конец</span>
             <div class="row nowrap">
               <input class="input input-time" placeholder="начало" x-model="manual.outro_start" :disabled="busy">
-              <span class="faint">–</span>
+              <span class="faint">-</span>
               <input class="input input-time" placeholder="конец" x-model="manual.outro_end" :disabled="busy">
               <button type="button" class="btn" @click="manualOp('outro')" :disabled="busy">Задать</button>
             </div>
@@ -234,9 +234,11 @@
     <!-- Сколько длится пропуск: видно, одна ли длина у серий и что дали отступы. -->
     <p class="row edl-lengths" x-show="t.have_eps && t.lengths && (t.lengths.intro || t.lengths.outro)"
        title="Длина с отступами - как пойдёт в .edl. Отступы в «Настройках пропуска» меняют её сразу у всех серий: «конец интро» −2 оставит последние 2 с заставки.">
-      <span x-show="t.lengths && t.lengths.intro"><span class="muted">Интро:</span> <span x-text="t.lengths && t.lengths.intro"></span></span>
-      <span x-show="t.lengths && t.lengths.outro"><span class="muted">Титры:</span> <span x-text="t.lengths && t.lengths.outro"></span><span
-        class="muted" x-show="t.lengths && t.lengths.tail" x-text="' · ' + (t.lengths && t.lengths.tail)"></span></span>
+      <span class="len" x-show="t.lengths && t.lengths.intro"><span class="len-k">Интро</span><span
+        class="len-v" x-text="t.lengths && t.lengths.intro"></span></span>
+      <span class="len" x-show="t.lengths && t.lengths.outro"><span class="len-k">Титры</span><span
+        class="len-v" x-text="t.lengths && t.lengths.outro"></span><span
+        class="len-more" x-show="t.lengths && t.lengths.tail" x-text="t.lengths && t.lengths.tail"></span></span>
     </p>
     <div class="table-wrap edl-table" x-show="t.have_eps">
       <table class="table">
@@ -261,7 +263,7 @@
               <td class="time" x-text="r.outro" :title="r.outro_tip"></td>
               <td class="time faint" x-text="r.outro_on"></td>
               <td><span class="badge ok" x-show="r.edl">есть</span></td>
-              <td class="num" x-text="r.ch || '—'"></td>
+              <td class="num" x-text="r.ch || '-'"></td>
               <td class="num warn-text" x-text="r.tail"></td>
               <td class="small" :class="r.warn ? 'warn-text' : 'muted'" x-text="r.note"></td>
             </tr>
@@ -327,7 +329,7 @@
                         <img x-show="tm !== null && fr.ready[i]" :src="tm !== null ? frameSrc(i) : ''" alt="">
                         <span x-show="tm !== null && fr.ready[i] === false" class="small faint">нет кадра</span>
                       </div>
-                      <span class="small muted" x-text="tm === null ? '—' : fmt.exact(tm)"></span>
+                      <span class="small muted" x-text="tm === null ? '-' : fmt.exact(tm)"></span>
                     </button>
                   </template>
                 </div>
@@ -365,7 +367,7 @@
               для сериалов и фильмов - TheIntroDB (ID = TMDb-число или IMDb вида tt…). «Серии от…до» - по номеру E
               из имени файла; «онлайн E1» - какой серии базы соответствует первая серия диапазона (для AniSkip;
               лечит склейку двух cours).
-              <span x-text="'Найденные серии: E' + String(online.emin).padStart(2, '0') + '–E' + String(online.emax).padStart(2, '0') + '.'"></span></p>
+              <span x-text="'Найденные серии: E' + String(online.emin).padStart(2, '0') + '-E' + String(online.emax).padStart(2, '0') + '.'"></span></p>
             <div class="table-wrap" style="max-height: 40vh">
               <table class="table">
                 <thead><tr><th>Источник</th><th>ID</th><th>Серии от</th><th>до</th><th>онлайн E1</th><th></th></tr></thead>

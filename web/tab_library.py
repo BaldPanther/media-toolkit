@@ -68,7 +68,7 @@ _ROW_KIND = {
 
 def _rel(path: Path | None, base: Path) -> str:
     if path is None:
-        return "—"
+        return "-"
     try:
         return str(path.relative_to(base))
     except ValueError:

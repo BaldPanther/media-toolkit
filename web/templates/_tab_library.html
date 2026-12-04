@@ -121,7 +121,7 @@
           </div>
           <div class="art-box" :class="artClass(cell.kind)">
             <img x-show="artSrc(cell)" :src="artSrc(cell)" alt="" loading="lazy">
-            <span x-show="!artSrc(cell)" class="faint" x-text="t.info ? 'нет' : '—'"></span>
+            <span x-show="!artSrc(cell)" class="faint" x-text="t.info ? 'нет' : '-'"></span>
           </div>
           <div class="small art-label" :class="artWillChange(cell) ? 'change-text' : 'faint'"
                :title="artHint(cell)" x-text="artNote(cell)"></div>

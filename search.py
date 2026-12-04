@@ -1394,7 +1394,7 @@ def _episodes_text(rel: Release) -> str:
     first, last, total = rel.episodes
     if first <= 1 and total:
         return f"{last} из {total}"
-    text = f"серия {last}" if first >= last else f"серии {first}–{last}"
+    text = f"серия {last}" if first >= last else f"серии {first}-{last}"
     return text + (f" из {total}" if total else "")
 
 
@@ -1445,7 +1445,7 @@ def rank(releases: list[Release], title: Title, prefs: Prefs, seasons=()) -> lis
 
 def _ranges(nums) -> str:
     nums = sorted(set(nums))
-    return f"{nums[0]}–{nums[-1]}" if len(nums) > 1 else str(nums[0])
+    return f"{nums[0]}-{nums[-1]}" if len(nums) > 1 else str(nums[0])
 
 
 def _why(r: Release, prefs: Prefs) -> str:
@@ -1495,7 +1495,7 @@ def tmdb_range(title: Title, season: int, short: bool = False) -> str:
     if span is None or not title.numbering.grouped:
         return ""
     last = span.first + span.count - 1
-    return ("" if short else f"S{span.tmdb_season:02d}") + f"E{span.first:02d}–{last:02d}"
+    return ("" if short else f"S{span.tmdb_season:02d}") + f"E{span.first:02d}-{last:02d}"
 
 
 def numbering_note(title: Title, folder: str = "") -> str:
@@ -1648,11 +1648,11 @@ def specials_note(title: Title, have: int = 0) -> tuple[str, str]:
     text = f"Спецвыпуски в TMDb: {len(title.specials)}"
     times = sorted(s.runtime for s in title.specials if s.runtime)
     if times:
-        span = f"{times[0]} мин" if times[0] == times[-1] else f"{times[0]}–{times[-1]} мин"
+        span = f"{times[0]} мин" if times[0] == times[-1] else f"{times[0]}-{times[-1]} мин"
         text += f" ({'короткие, ' if times[-1] <= SHORT_SPECIAL else ''}{span})"
     if have:
         text += f", у вас: {have}"
-    hint = "\n".join(f"{s.number}. {s.name or '—'}" + (f" ({s.year})" if s.year else "")
+    hint = "\n".join(f"{s.number}. {s.name or '-'}" + (f" ({s.year})" if s.year else "")
                      + (f", {s.runtime} мин" if s.runtime else "") for s in title.specials[:40])
     if len(title.specials) > 40:
         hint += f"\n… и ещё {len(title.specials) - 40}"

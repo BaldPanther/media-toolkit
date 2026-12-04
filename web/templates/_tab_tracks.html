@@ -136,9 +136,9 @@
                 @click="rowClick($event, r, i)">
               <td class="check-cell" @click.stop><label class="check"><input type="checkbox" :checked="sel[r.path]" @change="toggleRow(r, i)"></label></td>
               <td class="file" x-text="r.file" :title="r.path"></td>
-              <td :class="{ quiet: r.acur === '—' }" x-text="r.acur"></td>
+              <td :class="{ quiet: r.acur === '-' }" x-text="r.acur"></td>
               <td :class="{ 'change-text': r.kind === 'change' && r.anew !== '(не трогаем)', quiet: r.anew === '(не трогаем)' }" x-text="r.anew"></td>
-              <td :class="{ quiet: r.scur === '—' }" x-text="r.scur"></td>
+              <td :class="{ quiet: r.scur === '-' }" x-text="r.scur"></td>
               <td :class="{ 'change-text': r.kind === 'change' && r.snew !== '(не трогаем)', quiet: r.snew === '(не трогаем)' }" x-text="r.snew"></td>
               <td x-show="stripOn" :class="{ 'change-text': r.strip_kind === 'change', 'warn-text': r.strip_kind === 'warn' }"
                   :title="r.strip_title" x-text="r.strip"></td>

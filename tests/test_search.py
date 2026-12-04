@@ -208,7 +208,7 @@ def test_pack_with_extra_seasons_is_noted():
     t = _title()
     pack = _releases([_item("a", "Тёмная материя [S01-02]", seasons=[1, 2])])
     ranked = search.rank(pack, t, search.Prefs(), [2])
-    assert "сборник: сезоны 1–2" in ranked[0].notes
+    assert "сборник: сезоны 1-2" in ranked[0].notes
 
 
 def test_find_uses_sources_and_reports_failures(monkeypatch):
@@ -514,7 +514,7 @@ def test_search_flow_select_filter_download(web):
     c.post("/api/torrents/search/options", json={"seasons": [2]})
     s = _search(c)
     assert [r["hash"] for r in s["releases"]] == ["2" * 40]
-    assert "сборник: сезоны 1–2" in s["releases"][0]["notes"]
+    assert "сборник: сезоны 1-2" in s["releases"][0]["notes"]
     assert s["prefs"]["quality"] == 1080 and s["prefs"]["hdr"] is True
     # Скачать: в qBittorrent с категорией сериалов, автоматика ждёт раздачу с тайтлом.
     assert c.post("/api/torrents/search/download", json={"hash": "2" * 40}).get_json()["ok"]
@@ -632,7 +632,7 @@ def test_episodes_text_for_partial_releases():
     mk = lambda eps: search.Release(hash="a", title="x", magnet="m", episodes=eps)   # noqa: E731
     assert search._episodes_text(mk([1, 5, 9])) == "5 из 9"
     assert search._episodes_text(mk([9, 9, 9])) == "серия 9 из 9"
-    assert search._episodes_text(mk([6, 9, 9])) == "серии 6–9 из 9"
+    assert search._episodes_text(mk([6, 9, 9])) == "серии 6-9 из 9"
     assert search._episodes_text(mk([7, 7, 0])) == "серия 7"
 
 
@@ -1189,10 +1189,10 @@ def test_specials_note_count_and_length():
     t.specials = [search.Special(1, "Break Time 1-1", 2016, 2), search.Special(2, "Break Time 1-4", 2016, 3),
                   search.Special(3, "Memory Snow: Manner Movie", 2018, 3)]
     text, hint = search.specials_note(t, have=1)
-    assert text == "Спецвыпуски в TMDb: 3 (короткие, 2–3 мин), у вас: 1"
+    assert text == "Спецвыпуски в TMDb: 3 (короткие, 2-3 мин), у вас: 1"
     assert hint.splitlines()[2] == "3. Memory Snow: Manner Movie (2018), 3 мин"
     t.specials.append(search.Special(4, "Making of", 2019, 60))
-    assert search.specials_note(t)[0] == "Спецвыпуски в TMDb: 4 (2–60 мин)"
+    assert search.specials_note(t)[0] == "Спецвыпуски в TMDb: 4 (2-60 мин)"
     assert search.specials_note(_title()) == ("", "")
 
 
