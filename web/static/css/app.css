@@ -665,9 +665,9 @@ select.input option { background: var(--surface-2); color: var(--text); }
            padding: 14px; display: flex; flex-direction: column; gap: 10px; }
 .subcard h3 { font-size: 14.5px; }
 /* Сколько длятся интро и титры — строкой над таблицей серий. Обычный текст, без плашек:
-   плашка читается как кнопка. Оранжевым — только «Интро», «Титры» и само время. */
+   плашка читается как кнопка. Жёлтым — только «Интро», «Титры» и само время. */
 .edl-lengths { margin: 0 0 12px; column-gap: 28px; color: var(--text-2); }
-.edl-lengths .len-v { color: var(--warn); font-variant-numeric: tabular-nums; }
+.edl-lengths .len-v { color: var(--change); font-variant-numeric: tabular-nums; }
 .edl-lengths .len-more { color: var(--text-3); }
 .edl-table table { min-width: 1080px; }
 .edl-table td.file { min-width: 220px; }
