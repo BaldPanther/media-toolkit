@@ -136,7 +136,7 @@ def test_detect_runs_by_season_and_snapshots(env, monkeypatch):
 
     def fake_detect(eps, fpcalc, ffmpeg, prefer_lang=None, progress=None, stop=None, **kw):
         seen["n"] = len(eps)
-        seen["outro_end"] = kw["outro_end"]
+        seen["outro_end"], seen["video"] = kw["outro_end"], kw["video"]
         for e in eps:
             e.intro = edl.Segment(60.04, 150.05)
             progress(0.5, f"звук начала: {e.path.name}")
@@ -151,6 +151,7 @@ def test_detect_runs_by_season_and_snapshots(env, monkeypatch):
     assert st.jobs.last.status == "done", st.jobs.last.error
     assert seen["n"] == 3
     assert seen["outro_end"] is False            # титры до конца файла — точный конец не нужен
+    assert seen["video"] is True                 # сверка по кадрам включена, пока её не сняли
     assert "интро 3/3" in st.jobs.last.summary
     assert "По кадрам сверено границ: 5 из 6" in st.jobs.last.summary
     assert "Посмотрите глазами: 1" in st.jobs.last.summary
@@ -167,10 +168,30 @@ def test_detect_runs_by_season_and_snapshots(env, monkeypatch):
     assert _ep(st, 1).intro == edl.Segment(60.04, 150.05)
     assert _ep(st, 1).check is False                             # серию посмотрели руками
     # Снята галка «титры до конца файла» — детекту нужен и точный конец титров.
-    c.post("/api/edl/settings", json={"outro_to_end": False})
+    c.post("/api/edl/settings", json={"outro_to_end": False, "video": False})
     c.post("/api/edl/detect", json={"scope": "all"})
     assert st.jobs.wait()
     assert seen["outro_end"] is True
+    assert seen["video"] is False and load_app_settings()["edl"]["video"] is False
+    assert "По кадрам сверено" not in st.jobs.last.summary
+
+
+def test_lengths_line_shows_what_will_be_skipped(env):
+    """Над таблицей — длина пропуска: одна ли она у серий и что с ней делают отступы."""
+    from web.tab_edl import typical_lengths
+    assert typical_lengths([89.96, 90.05, 90.01, 91.0]) == "1:30 (90 с) — 3 серии, 1:31 (91 с) — 1 серия"
+    assert typical_lengths([105.2] * 21) == "1:45 (105 с) — 21 серия"
+    assert typical_lengths([]) == ""
+    st, c, show, files = env
+    st.apply_scan(files)
+    c.post("/api/edl/settings", json={"keep_first": False})
+    c.post("/api/edl/manual", json={"op": "intro", "values": {"intro_start": "1:00", "intro_end": "2:30"},
+                                    "scope": "all"})
+    c.post("/api/edl/manual", json={"op": "outro_last", "values": {"outro_last": "105"}, "scope": "all"})
+    assert _tab(c)["lengths"] == {"intro": "1:30 (90 с) — 3 серии", "outro": "1:45 (105 с) — 3 серии"}
+    # Отступ «конец интро» −2 оставляет последние две секунды заставки — сразу у всех.
+    c.post("/api/edl/settings", json={"pad": {"intro_end": "-2"}})
+    assert _tab(c)["lengths"]["intro"] == "1:28 (88 с) — 3 серии"
 
 
 def test_write_runs_pipeline_per_episode(env, monkeypatch):

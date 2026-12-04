@@ -71,6 +71,28 @@ def _seg_tip(seg) -> str:
     return f"{fmt_exact(seg.start)}–{fmt_exact(seg.end)} · {seg.length:.1f} с"
 
 
+def _plural(n: int, one: str, few: str, many: str) -> str:
+    a, b = abs(n) % 100, abs(n) % 10
+    if 10 < a < 20:
+        return many
+    return one if b == 1 else few if 1 < b < 5 else many
+
+
+def typical_lengths(lengths) -> str:
+    """Какой длины кусок у серий: «1:30 (90 с) — 23 серии, 1:31 (91 с) — 1 серия».
+
+    Длины сведены к целым секундам; показаны две самые частые — у сезона с двумя
+    опенингами или с титрами до конца файла их бывает больше одной.
+    """
+    counts: dict[int, int] = {}
+    for length in lengths:
+        sec = int(round(length))
+        counts[sec] = counts.get(sec, 0) + 1
+    top = sorted(counts.items(), key=lambda kv: (-kv[1], kv[0]))[:2]
+    return ", ".join(f"{fmt_time(sec)} ({sec} с) — {n} {_plural(n, 'серия', 'серии', 'серий')}"
+                     for sec, n in top)
+
+
 def parse_time(txt):
     txt = str(txt or "").strip().replace(",", ".")
     if not txt:
@@ -117,6 +139,8 @@ class EdlTab:
         self.keep_first = True
         self.outro_to_end = True
         self.trim_tail = True
+        # Сверять границы по кадрам: точнее, но сезон определяется на минуту-две дольше.
+        self.video = True
         self.track = EDL_TRACK_AUTO
         self.pad = {k: "0" for k in PAD_KEYS}
         self.window = {"intro": f"{edl.INTRO_WINDOW:.0f}", "outro": f"{edl.OUTRO_WINDOW:.0f}"}
@@ -135,6 +159,7 @@ class EdlTab:
         self.keep_first = bool(data.get("keep_first", True))
         self.outro_to_end = bool(data.get("outro_to_end", True))
         self.trim_tail = bool(data.get("trim_tail", True))
+        self.video = bool(data.get("video", True))
         track = data.get("track")
         if isinstance(track, str) and track:
             # Языка может не оказаться в новой папке — скан вернёт «Оригинал (авто)».
@@ -149,7 +174,7 @@ class EdlTab:
     def save_settings(self) -> None:
         update_app_settings(edl={
             "keep_first": self.keep_first, "outro_to_end": self.outro_to_end,
-            "trim_tail": self.trim_tail, "track": self.track,
+            "trim_tail": self.trim_tail, "track": self.track, "video": self.video,
             "pad": dict(self.pad), "window": dict(self.window),
         })
 
@@ -282,6 +307,15 @@ class EdlTab:
             self.status = (f"Серий: {len(self.eps)}. К пропуску интро: {n_intro}, титры: {n_outro}."
                            + (f" Звук дольше видео: {n_tail}." if n_tail else ""))
 
+    def lengths(self) -> dict:
+        """Длина того, что будет пропущено, — с отступами, как пойдёт в .edl."""
+        keep, to_end, pad = self.keep_first, self.outro_to_end, self.padding()
+        intro = [seg.length for e in self.eps
+                 if (seg := edl.apply_padding(edl.effective_intro(e, keep), pad.intro_start,
+                                              pad.intro_end, e.duration))]
+        outro = [seg.length for e in self.eps if (seg := edl.final_outro(e, pad, to_end))]
+        return {"intro": typical_lengths(intro), "outro": typical_lengths(outro)}
+
     def rows(self) -> list[dict]:
         keep, to_end, pad = self.keep_first, self.outro_to_end, self.padding()
         out = []
@@ -320,6 +354,7 @@ class EdlTab:
             "rows": rows,
             "sort": list(self.sort),
             "status": self.status,
+            "lengths": self.lengths(),
             "have_eps": bool(self.eps),
             "have_files": sum(1 for r in rows if r["edl"]),
             "have_online": sum(1 for e in self.eps
@@ -331,6 +366,7 @@ class EdlTab:
             "keep_first": self.keep_first,
             "outro_to_end": self.outro_to_end,
             "trim_tail": self.trim_tail,
+            "video": self.video,
             "trim_min": trim.TAIL_MIN_S,
             "track": self.track,
             "tracks": [EDL_TRACK_AUTO] + self.langs,
@@ -370,7 +406,8 @@ def _ok():
 def settings():
     t = _idle()
     data = replies.body()
-    for key in ("keep_first", "outro_to_end", "trim_tail", "chapters_with_edl", "chapters_force"):
+    for key in ("keep_first", "outro_to_end", "trim_tail", "video", "chapters_with_edl",
+                "chapters_force"):
         if key in data:
             setattr(t, key, bool(data[key]))
     if data.get("track") in [EDL_TRACK_AUTO] + t.langs:
@@ -749,8 +786,10 @@ def detect():
     win_in, win_out = t.window_val("intro"), t.window_val("outro")
     # Точный конец титров нужен, только когда пропуск на нём и закончится.
     outro_end = not t.outro_to_end
+    video = t.video
     st.log.add(f"АВТОДЕТЕКТ по {t.scope_word(data, len(scope))}: сезонов {len(seasons)}, "
-               f"дорожка: {t.track}, окно {win_in:.0f}/{win_out:.0f} с…")
+               f"дорожка: {t.track}, окно {win_in:.0f}/{win_out:.0f} с, "
+               f"сверка по кадрам: {'да' if video else 'нет'}…")
     # Отпечатки переживают прогон: повторный детект идёт из кэша, не вычитывая
     # гигабайты с диска или сетевой шары заново.
     cache = paths.cache_dir() / "fingerprints"
@@ -772,7 +811,7 @@ def detect():
 
             edl.detect_season(eps, fpcalc, ffmpeg, prefer_lang=prefer, progress=progress,
                               stop=job.cancelled, intro_window=win_in, outro_window=win_out,
-                              cache_dir=cache, stats=stats, outro_end=outro_end)
+                              cache_dir=cache, stats=stats, outro_end=outro_end, video=video)
 
     def done(job, _):
         fi = sum(1 for e in scope if e.intro)
@@ -782,7 +821,7 @@ def detect():
         cached = (f" Отпечатков из кэша: {stats.get('cached', 0)} из {stats['total']}."
                   if stats.get("total") else "")
         exact = (f" По кадрам сверено границ: {stats.get('exact', 0)} из {stats['bounds']}."
-                 if stats.get("bounds") else "")
+                 if video and stats.get("bounds") else "")
         if job.cancelled():
             msg = f"Детект отменён. Найдено до отмены: интро {fi}/{n}, титры {fo}/{n}.{cached}"
         else:

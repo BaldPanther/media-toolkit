@@ -56,6 +56,12 @@
         <span class="small muted" x-text="t.track_info"></span>
       </div>
 
+      <div></div>
+      <label class="check" :class="{ disabled: busy }">
+        <input type="checkbox" :checked="t.video" :disabled="busy" @change="settings({ video: $event.target.checked })">
+        Сверять границы по кадрам — до кадра вместо ±1–2 с по звуку, но на 1–2 минуты на сезон дольше
+      </label>
+
       <span class="form-label">Окно поиска, сек</span>
       <div class="row">
         <span class="small muted">с начала</span>
@@ -225,6 +231,12 @@
       <svg class="icon"><use href="#i-alert"/></svg>
       <div x-text="$store.app.workspace.summary"></div>
     </div>
+    <!-- Сколько длится пропуск: видно, одна ли длина у серий и что дали отступы. -->
+    <p class="small muted" x-show="t.have_eps && t.lengths && (t.lengths.intro || t.lengths.outro)"
+       title="Длина с отступами — как пойдёт в .edl. Отступы в «Настройках пропуска» меняют её сразу у всех серий: «конец интро» −2 оставит последние 2 с заставки.">
+      <span x-show="t.lengths && t.lengths.intro">Интро: <span x-text="t.lengths && t.lengths.intro"></span>.</span>
+      <span x-show="t.lengths && t.lengths.outro">Титры: <span x-text="t.lengths && t.lengths.outro"></span>.</span>
+    </p>
     <div class="table-wrap edl-table" x-show="t.have_eps">
       <table class="table">
         <thead>
