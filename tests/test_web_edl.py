@@ -136,7 +136,7 @@ def test_detect_runs_by_season_and_snapshots(env, monkeypatch):
 
     def fake_detect(eps, fpcalc, ffmpeg, prefer_lang=None, progress=None, stop=None, **kw):
         seen["n"] = len(eps)
-        seen["outro_end"], seen["video"] = kw["outro_end"], kw["video"]
+        seen["video"] = kw["video"]
         for e in eps:
             e.intro = edl.Segment(60.04, 150.05)
             progress(0.5, f"звук начала: {e.path.name}")
@@ -150,7 +150,6 @@ def test_detect_runs_by_season_and_snapshots(env, monkeypatch):
     assert st.jobs.wait()
     assert st.jobs.last.status == "done", st.jobs.last.error
     assert seen["n"] == 3
-    assert seen["outro_end"] is False            # титры до конца файла — точный конец не нужен
     assert seen["video"] is True                 # сверка по кадрам включена, пока её не сняли
     assert "интро 3/3" in st.jobs.last.summary
     assert "По кадрам сверено границ: 5 из 6" in st.jobs.last.summary
@@ -167,11 +166,10 @@ def test_detect_runs_by_season_and_snapshots(env, monkeypatch):
                                      "os": "", "oe": "", "rc": ""})
     assert _ep(st, 1).intro == edl.Segment(60.04, 150.05)
     assert _ep(st, 1).check is False                             # серию посмотрели руками
-    # Снята галка «титры до конца файла» — детекту нужен и точный конец титров.
-    c.post("/api/edl/settings", json={"outro_to_end": False, "video": False})
+    # Сняли галку сверки по кадрам — определение идёт по одному звуку.
+    c.post("/api/edl/settings", json={"video": False})
     c.post("/api/edl/detect", json={"scope": "all"})
     assert st.jobs.wait()
-    assert seen["outro_end"] is True
     assert seen["video"] is False and load_app_settings()["edl"]["video"] is False
     assert "По кадрам сверено" not in st.jobs.last.summary
 
@@ -188,10 +186,22 @@ def test_lengths_line_shows_what_will_be_skipped(env):
     c.post("/api/edl/manual", json={"op": "intro", "values": {"intro_start": "1:00", "intro_end": "2:30"},
                                     "scope": "all"})
     c.post("/api/edl/manual", json={"op": "outro_last", "values": {"outro_last": "105"}, "scope": "all"})
-    assert _tab(c)["lengths"] == {"intro": "1:30 (90 с) — 3 серии", "outro": "1:45 (105 с) — 3 серии"}
+    assert _tab(c)["lengths"] == {"intro": "1:30 (90 с) — 3 серии", "outro": "1:45 (105 с) — 3 серии",
+                                  "tail": ""}
     # Отступ «конец интро» −2 оставляет последние две секунды заставки — сразу у всех.
     c.post("/api/edl/settings", json={"pad": {"intro_end": "-2"}})
     assert _tab(c)["lengths"]["intro"] == "1:28 (88 с) — 3 серии"
+    # Детект кладёт сами титры (90 с), а после них до конца файла ещё превью: длина
+    # титров — их собственная, про остаток сказано отдельно.
+    for ep in st.tabs["edl"].eps:
+        ep.outro, ep.outro_fixed_end = edl.Segment(1295.0, 1385.0), False
+    got = _tab(c)["lengths"]
+    assert got["outro"] == "1:30 (90 с) — 3 серии"
+    assert got["tail"] == "дальше до конца файла ещё около 0:15 — тоже пропускается"
+    assert _tab(c)["rows"][0]["outro"] == "21:35–23:20"          # в .edl пропуск пойдёт до конца
+    c.post("/api/edl/settings", json={"outro_to_end": False})
+    assert _tab(c)["lengths"]["tail"] == "дальше до конца файла ещё около 0:15 — остаётся"
+    assert _tab(c)["rows"][0]["outro"] == "21:35–23:05"
 
 
 def test_write_runs_pipeline_per_episode(env, monkeypatch):

@@ -439,7 +439,6 @@ INTRO_WINDOW = 240.0          # сек от начала, где ищем инт
 OUTRO_WINDOW = 240.0          # сек от конца, где ищем титры
 WIDE_INTRO = 600.0            # окно для серий, где заставка в обычном не нашлась
 WIDE_OUTRO = 420.0
-SNAP_END_S = 20.0             # если титры кончаются ближе к концу файла — тянем до конца
 TAIL_EXTRA_S = 20.0           # после титров осталось на столько больше обычного — там, похоже, сцена
 
 
@@ -755,7 +754,7 @@ def _long_tails(group, eps) -> tuple[dict, float]:
 def detect_season(episodes, fpcalc: str, ffmpeg: str, kinds=("intro", "outro"),
                   intro_window=INTRO_WINDOW, outro_window=OUTRO_WINDOW,
                   prefer_lang: str | None = None, progress=None, stop=None,
-                  cache_dir=None, stats=None, video: bool = True, outro_end: bool = False,
+                  cache_dir=None, stats=None, video: bool = True,
                   fingerprint=None, frames=None):
     """Проставляет intro/outro для серий ОДНОГО сезона.
 
@@ -765,8 +764,11 @@ def detect_season(episodes, fpcalc: str, ffmpeg: str, kinds=("intro", "outro"),
     остаётся как был. Заполняет ep.intro/ep.outro, ep.note и ep.check; возвращает
     тот же список.
 
-    video — сверять границы по кадрам; outro_end — нужен точный конец титров (галка
-    «титры до конца файла» снята), а не только их начало.
+    В ep.outro кладутся сами титры — от их начала до их конца. До конца файла пропуск
+    тянет final_outro (галка «титры до конца файла»), а не детект: так видно, сколько
+    длятся титры и сколько после них осталось.
+
+    video — сверять границы по кадрам.
 
     cache_dir — куда складывать отпечатки (None = считать всё заново). stats —
     словарь, в который дописываются «cached» и «total» (сколько окон звука взято из
@@ -903,10 +905,7 @@ def detect_season(episodes, fpcalc: str, ffmpeg: str, kinds=("intro", "outro"),
                 if len(g.members) < 2:
                     continue
                 jobs.append((kind, gid, "start"))
-                # Конец титров нужен, только когда пропуск на нём и кончится: галка
-                # «до конца файла» снята или после титров у какой-то серии сцена.
-                if kind == "intro" or (not g.open_end and (outro_end or tails[gid][0])):
-                    jobs.append((kind, gid, "end"))
+                jobs.append((kind, gid, "end"))
         for num, (kind, gid, side) in enumerate(jobs):
             if stopped():
                 return eps
@@ -914,9 +913,12 @@ def detect_season(episodes, fpcalc: str, ffmpeg: str, kinds=("intro", "outro"),
             say(wide_share + (1 - wide_share) * num / len(jobs),
                 f"кадры {num + 1}/{len(jobs)}: {KIND_RU[kind]}, "
                 f"{'начало' if side == 'start' else 'конец'} — серий {len(g.members)}")
+            # Кто подтвердил начало своей картинкой, тому на конце хватит своей склейки.
+            first = refined.get((kind, gid, "start")) if side == "end" else None
             refined[(kind, gid, side)] = detect.refine_boundary(
                 g.members, g.start if side == "start" else g.end, side, frames_fn, stop=stop,
-                inner_limit=max(10.0, min(80.0, g.length - 5.0)))
+                inner_limit=max(10.0, min(80.0, g.length - 5.0)),
+                trusted=set(first.times) - first.joined if first else ())
     if stopped():
         return eps
 
@@ -974,8 +976,8 @@ def detect_season(episodes, fpcalc: str, ffmpeg: str, kinds=("intro", "outro"),
         start = 0.0 if start < 0.3 else start
         if e.duration:
             end = min(end, e.duration)
-            if kind == "outro" and not fixed_end and (
-                    to_end or (not outro_end and e.duration - end < SNAP_END_S)):
+            # Общий звук идёт до самого края окна — титры кончаются вместе с файлом.
+            if kind == "outro" and to_end and not fixed_end and e.duration - end < 5.0:
                 end, exact_e = e.duration, True
         if end - start < 1.0:
             return False

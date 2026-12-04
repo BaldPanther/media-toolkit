@@ -529,7 +529,7 @@ def _consensus(tracks: dict, grid):
 
 
 def refine_boundary(members: dict, tau: float, side: str, frames_fn, stop=None,
-                    debug=None, inner_limit: float = 80.0) -> Refined | None:
+                    debug=None, inner_limit: float = 80.0, trusted=()) -> Refined | None:
     """Сверяет границу группы по кадрам.
 
     members — серия → сдвиг к эталону; tau — граница по звуку во времени эталона;
@@ -539,6 +539,11 @@ def refine_boundary(members: dict, tau: float, side: str, frames_fn, stop=None,
 
     inner_limit — как далеко внутрь заставки искать, где картинка серии сходится с
     остальными, если у самой границы она своя (титры поверх сцены).
+
+    trusted — серии, у которых эта заставка уже подтверждена на другой границе: им,
+    чтобы подтвердить и эту, хватает собственной склейки на том же месте. Так
+    узнаётся конец заставки в другой раскраске, уходящей в ровный цвет: картинку
+    там сравнить не с чем.
     """
     import numpy as np
     if len(members) < 2:
@@ -699,6 +704,12 @@ def refine_boundary(members: dict, tau: float, side: str, frames_fn, stop=None,
                     out.snapped.add(i)
             out.times[i] = t + tr.shift + members[i]
             continue
+        if on_cut and i in trusted:
+            own = [c for c in cuts[i] if abs(c - tau_b) <= 0.25]
+            if own:
+                out.times[i] = min(own, key=lambda c: abs(c - tau_b)) + tr.shift + members[i]
+                out.snapped.add(i)
+                continue
         pending.append(i)
     if len(out.times) < 2:
         return None

@@ -308,13 +308,34 @@ class EdlTab:
                            + (f" Звук дольше видео: {n_tail}." if n_tail else ""))
 
     def lengths(self) -> dict:
-        """Длина того, что будет пропущено, — с отступами, как пойдёт в .edl."""
+        """Сколько длятся интро и титры — с отступами, как пойдёт в .edl.
+
+        У титров это длина их самих: она, как и у интро, от серии к серии одна. Что
+        пропуск идёт дальше, до конца файла, сказано отдельно — «tail», сколько там
+        обычно остаётся.
+        """
         keep, to_end, pad = self.keep_first, self.outro_to_end, self.padding()
         intro = [seg.length for e in self.eps
                  if (seg := edl.apply_padding(edl.effective_intro(e, keep), pad.intro_start,
                                               pad.intro_end, e.duration))]
-        outro = [seg.length for e in self.eps if (seg := edl.final_outro(e, pad, to_end))]
-        return {"intro": typical_lengths(intro), "outro": typical_lengths(outro)}
+        outro, tails = [], []
+        for e in self.eps:
+            # Отступ конца действует, только когда пропуск на конце титров и кончается.
+            stretch = to_end and not e.outro_fixed_end
+            seg = edl.apply_padding(e.outro, pad.outro_start, 0.0 if stretch else pad.outro_end,
+                                    e.duration)
+            if seg is None:
+                continue
+            outro.append(seg.length)
+            if e.duration and e.duration - seg.end > edl.END_EPS:
+                tails.append((e.duration - seg.end, stretch))
+        tail = ""
+        if tails:
+            usual = sorted(t for t, _ in tails)[len(tails) // 2]
+            skipped = sum(1 for _, s in tails if s) * 2 > len(tails)
+            tail = (f"дальше до конца файла ещё около {fmt_time(usual)} — "
+                    + ("тоже пропускается" if skipped else "остаётся"))
+        return {"intro": typical_lengths(intro), "outro": typical_lengths(outro), "tail": tail}
 
     def rows(self) -> list[dict]:
         keep, to_end, pad = self.keep_first, self.outro_to_end, self.padding()
@@ -784,8 +805,6 @@ def detect():
     by_path = {str(e.path): e for e in scope}
     prefer = t.prefer_lang()
     win_in, win_out = t.window_val("intro"), t.window_val("outro")
-    # Точный конец титров нужен, только когда пропуск на нём и закончится.
-    outro_end = not t.outro_to_end
     video = t.video
     st.log.add(f"АВТОДЕТЕКТ по {t.scope_word(data, len(scope))}: сезонов {len(seasons)}, "
                f"дорожка: {t.track}, окно {win_in:.0f}/{win_out:.0f} с, "
@@ -811,7 +830,7 @@ def detect():
 
             edl.detect_season(eps, fpcalc, ffmpeg, prefer_lang=prefer, progress=progress,
                               stop=job.cancelled, intro_window=win_in, outro_window=win_out,
-                              cache_dir=cache, stats=stats, outro_end=outro_end, video=video)
+                              cache_dir=cache, stats=stats, video=video)
 
     def done(job, _):
         fi = sum(1 for e in scope if e.intro)

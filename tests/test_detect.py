@@ -245,6 +245,26 @@ def test_same_intro_in_another_palette_is_recognised():
     assert 2 in r.times and 2 not in r.joined and 0 <= r.times[2] - 95.0 < 0.045
 
 
+def test_end_of_intro_in_another_palette_fading_to_flat_colour():
+    """Заставка в другой раскраске кончается ровным цветом — сравнить картинку не с
+    чем. Серию, подтвердившую начало, на конце узнают по её склейке на том же месте."""
+    season = Season([100.0, 110.0, 95.0, 130.0, 104.0])
+
+    def tinted(i, t, tau):
+        if 86.0 <= tau < 90.0:
+            return np.full((detect.FRAME_H, detect.FRAME_W), 200, dtype=np.uint8)   # ушла в белое
+        return (_shot("intro", int(tau // 2.0)) * 0.4 + 90).astype(np.uint8) if 0 <= tau < 86.0 else None
+
+    season.special[2] = tinted
+    start = detect.refine_boundary(season.members(), 99.2, "start", season.frames_fn)
+    assert 2 in start.times and 2 not in start.joined
+    lone = detect.refine_boundary(season.members(), 190.6, "end", season.frames_fn)
+    assert lone.times[2] < 95.0 + 87.0                          # без подсказки конец уехал внутрь
+    end = detect.refine_boundary(season.members(), 190.6, "end", season.frames_fn,
+                                 trusted=set(start.times) - start.joined)
+    assert 0 <= end.times[2] - (95.0 + 90.0) < 0.045
+
+
 def test_no_shared_picture_means_no_refinement():
     season = Season([100.0, 110.0, 95.0, 130.0])
     for i in range(4):
@@ -312,12 +332,17 @@ def test_detect_season_end_to_end():
         assert abs(ep.outro.start - credits) < 0.05, ep.path.name
     # Заставка второй серии — на 5-й минуте, за обычным окном: нашлась в широком.
     assert abs(show.eps[1].intro.start - 300.0) < 0.05
-    # Титры тянутся до конца файла, кроме серии, где после них ещё минута с лишним.
+    # В ep.outro — сами титры, одной длины у всех; до конца файла их тянет галка
+    # (final_outro), кроме серии, где после титров ещё минута с лишним.
+    for ep, (d, intro, credits) in zip(show.eps, show.spec):
+        assert abs(ep.outro.end - (credits + 60.0)) < 0.05, ep.path.name
     long_tail = show.eps[3]
     assert long_tail.outro_fixed_end and abs(long_tail.outro.end - 630.0) < 0.05
     assert long_tail.check and "после титров ещё 1:10" in long_tail.note
+    assert edl.final_outro(long_tail, edl.Padding(), outro_to_end=True).end == long_tail.outro.end
     for ep in show.eps[:3] + show.eps[4:]:
-        assert ep.outro.end == ep.duration and not ep.outro_fixed_end and not ep.check
+        assert not ep.outro_fixed_end and not ep.check
+        assert edl.final_outro(ep, edl.Padding(), outro_to_end=True).end == ep.duration
     assert stats["bounds"] == 20 and stats["exact"] == 20
     assert seen[0][0] <= seen[-1][0] <= 1.0 and any("кадры" in text for _, text in seen)
 

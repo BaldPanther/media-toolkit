@@ -235,7 +235,8 @@
     <p class="row" x-show="t.have_eps && t.lengths && (t.lengths.intro || t.lengths.outro)"
        title="Длина с отступами — как пойдёт в .edl. Отступы в «Настройках пропуска» меняют её сразу у всех серий: «конец интро» −2 оставит последние 2 с заставки.">
       <span x-show="t.lengths && t.lengths.intro"><span class="muted">Интро:</span> <span x-text="t.lengths && t.lengths.intro"></span></span>
-      <span x-show="t.lengths && t.lengths.outro"><span class="muted">Титры:</span> <span x-text="t.lengths && t.lengths.outro"></span></span>
+      <span x-show="t.lengths && t.lengths.outro"><span class="muted">Титры:</span> <span x-text="t.lengths && t.lengths.outro"></span><span
+        class="muted" x-show="t.lengths && t.lengths.tail" x-text="' · ' + (t.lengths && t.lengths.tail)"></span></span>
     </p>
     <div class="table-wrap edl-table" x-show="t.have_eps">
       <table class="table">
