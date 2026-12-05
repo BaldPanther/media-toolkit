@@ -173,6 +173,7 @@ def test_read_edl_skips_garbage_lines(tmp_path):
 @pytest.mark.parametrize("langs, prefer, expected", [
     (["rus", "eng"], None, 1),          # авто: первая не-дубляж
     (["rus", "jpn", "eng"], None, 1),
+    (["rus", "ukr", "eng"], None, 2),   # украинская — тоже озвучка
     (["eng", "rus"], "rus", 1),         # явный выбор языка
     (["rus", "eng"], "fre", 1),         # запрошенного нет — авто-логика
     (["rus", "und"], None, 1),          # запасной: любая не-дубляж

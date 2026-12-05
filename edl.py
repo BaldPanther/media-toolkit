@@ -395,8 +395,9 @@ def install_hint(names) -> str:
 
 # Языки дубляжа, которые пропускаем при авто-выборе «оригинала»: на них поверх
 # заставки часто проговаривают название серии, что сбивает детект. Оригинал (eng
-# для западного, jpn для аниме) — чистая музыка.
-_DUB_LANGS = {"rus", "ru"}
+# для западного, jpn для аниме) — чистая музыка. Украинская дорожка в раздачах —
+# тоже озвучка, и стоит она обычно перед оригиналом.
+_DUB_LANGS = {"rus", "ru", "ukr", "uk"}
 
 
 def pick_audio_index(langs, prefer_lang: str | None = None) -> int:
@@ -788,7 +789,7 @@ def _grab_gray(ffmpeg: str, path, t0: float, t1: float, device: str | None,
         return None
     times = np.array([float(x) for x in _PTS_TIME.findall(cp.stderr)])
     n = min(len(cp.stdout) // (w * h), len(times))
-    if n < 2:
+    if n < (1 if keyframes else 2):      # ключевой кадр и один что-то говорит
         return None
     frames = np.frombuffer(cp.stdout, dtype=np.uint8)[:n * w * h].reshape(n, h, w)
     return times[:n], frames
@@ -978,6 +979,7 @@ def detect_season(episodes, fpcalc: str, ffmpeg: str, kinds=("intro", "outro"),
              if "outro" in found else {})
     refined: dict = {}
     listed: dict = {}
+    earlier: dict = {}             # серия → начало титров на чёрном раньше общего звука
     if video:
         def frames_fn(reqs):
             def one(req):
@@ -1005,7 +1007,12 @@ def detect_season(episodes, fpcalc: str, ffmpeg: str, kinds=("intro", "outro"),
         listing = [] if "outro" not in found else [
             i for i in range(n) if eps[i].duration and i not in cross
             and (found["outro"][1][i] is None or found["outro"][1][i].group < 0)]
-        steps = max(1, len(jobs) + len(listing))
+        # Общий звук нашёл только хвост титров (логотипы, списки дубляжа) — о том, что
+        # и раньше идёт текст на чёрном, узнаем после сверки кадров: сколько серий
+        # проверять, пока неизвестно, поэтому в шагах — все серии групп титров.
+        tail_only = [] if "outro" not in found else [
+            (gid, key) for gid, g in enumerate(found["outro"][2]) for key in g.members if key >= 0]
+        steps = max(1, len(jobs) + len(listing) + len(tail_only))
         for num, (kind, gid, side) in enumerate(jobs):
             if stopped():
                 return eps
@@ -1020,13 +1027,17 @@ def detect_season(episodes, fpcalc: str, ffmpeg: str, kinds=("intro", "outro"),
                 inner_limit=max(10.0, min(80.0, g.length - 5.0)),
                 trusted=set(first.times) - first.joined if first else ())
 
+        def keyframes_fn(e, t0, t1):
+            t0 = max(0.0, t0)
+            return frames(e, t0, t1) if frames else grab_keyframes(ffmpeg, e.path, t0, t1)
+
         def list_credits(i):
             """Титры списком на чёрном в конце серии → (начало, конец, сверено, сверено) или None."""
             e = eps[i]
             if stopped():
                 return None
             t0 = max(0.0, e.duration - outro_window)
-            got = frames(e, t0, e.duration) if frames else grab_keyframes(ffmpeg, e.path, t0, e.duration)
+            got = keyframes_fn(e, t0, e.duration)
             run = detect.list_run(*got) if got is not None else None
             if run is None:
                 return None
@@ -1055,6 +1066,40 @@ def detect_season(episodes, fpcalc: str, ffmpeg: str, kinds=("intro", "outro"),
                     f"титры по картинке {done}/{len(listing)}: {eps[i].path.name}")
                 if fut.result() is not None:
                     listed[i] = fut.result()
+
+        def earlier_start(gid, key):
+            """Титры на чёрном идут и до общего звука → их настоящее начало или None."""
+            g = found["outro"][2][gid]
+            rs = refined.get(("outro", gid, "start"))
+            at = rs.times[key] if rs is not None and key in rs.times else g.start + g.members[key]
+            e = eps[key]
+            if stopped():
+                return None
+            # Сначала пара ключевых кадров перед началом: там сцена или затемнение перед
+            # эндингом — дальше не смотрим.
+            probe = keyframes_fn(e, at - 20.0, at + 0.5)
+            if (probe is None or detect.list_before(*probe, at, min_len=0.0) is None
+                    or not detect.has_text_on_black(probe[1][probe[0] <= at])):
+                return None
+            got = keyframes_fn(e, at - detect.LIST_BACK_S, at + 0.5)
+            k0 = detect.list_before(*got, at) if got is not None else None
+            if k0 is None:
+                return None
+            times = got[0]
+            if k0 > 0:
+                near = frames_fn([(key, float(times[k0 - 1]), float(times[k0]) + 0.05)])[0]
+                edge = detect.list_edge(*near, "start") if near is not None else None
+                if edge is not None:
+                    return edge
+            return float(times[k0])
+
+        with ThreadPoolExecutor(max_workers=workers) as ex:
+            futures = {ex.submit(earlier_start, gid, key): key for gid, key in tail_only}
+            for done, fut in enumerate(as_completed(futures), 1):
+                say(wide_share + (1 - wide_share) * (len(jobs) + len(listing) + done) / steps,
+                    f"титры на чёрном {done}/{len(tail_only)}: {eps[futures[fut]].path.name}")
+                if fut.result() is not None:
+                    earlier[futures[fut]] = fut.result()
     if stopped():
         return eps
 
@@ -1157,6 +1202,9 @@ def detect_season(episodes, fpcalc: str, ffmpeg: str, kinds=("intro", "outro"),
                     eps[key].check = True
                     continue
                 start, end, exact_s, exact_e = res
+                moved = kind == "outro" and key in earlier and earlier[key] < start - 1.0
+                if moved:
+                    start, exact_s, why = earlier[key], True, []
                 fixed = key in long_tail
                 if not put(kind, key, start, end, exact_s, exact_e, fixed_end=fixed, to_end=g.open_end):
                     notes[key].append(missing(kind, key))
@@ -1166,6 +1214,8 @@ def detect_season(episodes, fpcalc: str, ffmpeg: str, kinds=("intro", "outro"),
                                f"{_clock(usual)}) - оставлено, проверьте")
                 if why and why != ["начало по звуку"]:
                     eps[key].check = True
+                if moved:
+                    why.insert(0, "начало по картинке - текст на чёрном идёт раньше общего звука")
                 notes[key] += [f"{ru}: {w}" for w in why]
         for i in range(n):
             hit = hits[i]

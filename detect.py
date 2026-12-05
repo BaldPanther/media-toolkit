@@ -15,7 +15,8 @@
    на склейку, общую для серий, с точностью до кадра.
 
 Титры, у которых песня в каждой серии своя, звуком не найти — их узнаёт картинка:
-текст на нарисованном чёрном фоне (list_run, list_edge). Заставка канала в самом
+текст на нарисованном чёрном фоне (list_run, list_edge). Если общий звук есть только
+у хвоста титров, начало ведёт назад та же картинка (list_before). Заставка канала в самом
 начале файла ищется отдельно от интро (find_ident) и идёт в recap.
 
 Модуль не знает ни про файлы, ни про ffmpeg: на вход — отпечатки и функция,
@@ -63,8 +64,12 @@ SEARCH_IN_END_S = 20.0         # … и внутрь: конец
 BLACK_PIXEL = 4                # яркость не выше — чистый чёрный (фон, нарисованный программой)
 BLACK_SHARE = 0.8              # доля чистого чёрного в кадре — «текст на чёрном»; у тёмных сцен её
                                # не бывает: зерно и цвет держат их выше нуля, чистый — разве что полосы
+LIST_WEAK = 0.6                # плотная страница титров (список в две колонки) — от 0,76: внутри
+                               # титров такой кадр их не рвёт, но начинать и кончать их не может
+LIST_TEXT = 0.99               # чёрного больше — пустой кадр (затемнение), текста на нём нет
 LIST_MIN_S = 20.0              # текст на чёрном короче — не титры (затемнение, надпись между сценами)
 LIST_GAP_S = 8.0               # светлое между кадрами титров (логотип студии) их не рвёт
+LIST_BACK_S = 300.0            # на сколько назад от общего звука титров могут идти титры на чёрном
 
 
 # --------------------------------------------------------------------------- #
@@ -874,10 +879,14 @@ def list_run(times, frames, min_len: float = LIST_MIN_S, gap: float = LIST_GAP_S
     import numpy as np
     if frames is None or len(frames) < 2:
         return None
-    on = np.flatnonzero(black_share(frames) >= BLACK_SHARE)
+    share = black_share(frames)
+    weak = share >= LIST_WEAK
     runs: list[list[int]] = []
-    for k in on:
-        if runs and times[k] - times[runs[-1][1]] <= gap:
+    for k in np.flatnonzero(share >= BLACK_SHARE):
+        # Соседние кадры титров — одни титры, как бы редко ни шли ключевые кадры (на
+        # неподвижном тексте кодировщик ставит их и раз в 9 с); рвёт только светлое
+        # между ними дольше gap.
+        if runs and (weak[runs[-1][1] + 1:k].all() or times[k] - times[runs[-1][1]] <= gap):
             runs[-1][1] = int(k)
         else:
             runs.append([int(k), int(k)])
@@ -906,3 +915,45 @@ def list_edge(times, frames, side: str) -> float | None:
         return None
     off = np.flatnonzero(~on[first[0]:])
     return float(times[first[0] + off[0]]) if len(off) else None
+
+
+def has_text_on_black(frames) -> bool:
+    """Есть ли среди кадров текст на чёрном — не пустое затемнение."""
+    if frames is None or not len(frames):
+        return False
+    share = black_share(frames)
+    return bool(((share >= BLACK_SHARE) & (share < LIST_TEXT)).any())
+
+
+def list_before(times, frames, at: float, min_len: float = LIST_MIN_S,
+                gap: float = LIST_GAP_S) -> int | None:
+    """Титры на чёрном шли и до момента at → номер первого их кадра или None.
+
+    Общий звук бывает только у хвоста титров (логотипы студий, списки дубляжа), а
+    основные титры со своей песней в каждой серии — раньше. Тогда кадры перед at —
+    тот же текст на чёрном; идём от at назад, пока он не кончится.
+    """
+    import numpy as np
+    if frames is None or not len(frames):
+        return None
+    share = black_share(frames)
+    on, weak = share >= BLACK_SHARE, share >= LIST_WEAK
+    before = np.flatnonzero(np.asarray(times) <= at)
+    if not len(before):
+        return None
+    last = k = int(before[-1])
+    while k >= 0 and not on[k] and (weak[k] or at - times[k] <= gap):
+        k -= 1
+    # Кадр прямо перед at — титры, как бы далеко он ни был; через светлое — не дальше gap.
+    if k < 0 or not on[k] or (not weak[k + 1:last + 1].all() and at - times[k] > gap):
+        return None
+    first = k
+    for j in range(k - 1, -1, -1):
+        if on[j]:
+            if weak[j + 1:first].all() or times[first] - times[j] <= gap:
+                first = j
+                continue
+            break
+        if not weak[j] and times[first] - times[j] > gap:
+            break
+    return first if at - times[first] >= min_len else None

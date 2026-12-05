@@ -324,6 +324,27 @@ def test_list_credits_on_black_are_told_from_a_dark_scene():
     assert abs(detect.list_edge(fine, near, "end") - 232.2) < 0.05
 
 
+def test_text_on_black_before_the_shared_tail_of_credits():
+    times = np.arange(0.0, 240.0, 3.0)
+    frames = np.stack([_night(k) if t < 100 else _card(k) for k, t in enumerate(times)])
+    frames[40] = _shot("logo")                                  # логотип студии посреди титров
+    assert times[detect.list_before(times, frames, 200.0)] == 102.0
+    assert detect.list_before(times, frames, 99.5) is None      # перед моментом — сцена
+    assert detect.list_before(times, frames, 110.0) is None     # текста перед ним меньше 20 с
+    assert times[detect.list_before(times, frames, 110.0, min_len=0.0)] == 102.0
+    assert detect.has_text_on_black(frames[34:37])
+    assert not detect.has_text_on_black(np.zeros((3, detect.FRAME_H, detect.FRAME_W), np.uint8))
+    # Плотная страница (список в две колонки) чёрного меньше, но титры не рвёт; ключевые
+    # кадры на неподвижных титрах редкие — раз в 9 с.
+    sparse = np.arange(0.0, 240.0, 9.0)
+    pages = np.stack([_night(k) if t < 100 else _card(k) for k, t in enumerate(sparse)])
+    pages[15, :, 4:10] = 120                                    # доля чёрного ~0,76
+    assert 0.6 < detect.black_share(pages[15:16])[0] < 0.8
+    assert sparse[detect.list_before(sparse, pages, 200.0)] == 108.0
+    k0, k1 = detect.list_run(sparse, pages)
+    assert sparse[k0] == 108.0 and sparse[k1] == 234.0
+
+
 def test_no_shared_picture_means_no_refinement():
     season = Season([100.0, 110.0, 95.0, 130.0])
     for i in range(4):
@@ -338,12 +359,13 @@ class FakeShow:
 
     INTRO, CREDITS = 90.0, 60.0
 
-    def __init__(self, ident=0.0, list_credits=False):
+    def __init__(self, ident=0.0, list_credits=False, cards_before=0.0):
         """ident — столько секунд заставки канала в начале каждой серии; list_credits —
-        титры списком на чёрном, а музыка в них у каждой серии своя."""
+        титры списком на чёрном, а музыка в них у каждой серии своя; cards_before — до
+        титров с общим звуком столько секунд текста на чёрном со своей музыкой."""
         rng = np.random.default_rng(11)
         self.intro_fp, self.credits_fp = _noise(rng, int(self.INTRO * IPS)), _noise(rng, int(self.CREDITS * IPS))
-        self.ident, self.list_credits = ident, list_credits
+        self.ident, self.list_credits, self.cards_before = ident, list_credits, cards_before
         ident_fp = _noise(rng, int(ident * IPS))
         # (длительность, начало заставки, начало титров)
         self.spec = [(640.0, 60.0, 570.0), (650.0, 300.0, 580.0), (630.0, 35.5, 560.0),
@@ -376,6 +398,8 @@ class FakeShow:
                 return _shot("ident", int((t + 1e-6) // 5.0))
             if intro <= t + 1e-6 < intro + self.INTRO:
                 return _shot("intro", int((t + 1e-6 - intro) // 2.0))
+            if credits - self.cards_before <= t + 1e-6 < credits:
+                return _card(f"{i}:{int(t // 4.0)}")             # у каждой серии свои карточки
             if credits <= t + 1e-6 < credits + self.CREDITS:
                 if self.list_credits:
                     return _card(int((t + 1e-6 - credits) // 4.0))
@@ -496,3 +520,15 @@ def test_detect_season_finds_credits_on_black_by_picture():
     edl.detect_season(plain.eps, "fpcalc", "ffmpeg", fingerprint=plain.fingerprint, frames=plain.frames,
                       video=False)
     assert all(ep.outro is None for ep in plain.eps)
+
+
+def test_detect_season_leads_credits_back_over_text_on_black():
+    """Общий звук только у хвоста титров (логотипы, списки дубляжа), а основные титры со
+    своей песней в каждой серии идут раньше — текстом на чёрном."""
+    show = FakeShow(cards_before=45.0)
+    edl.detect_season(show.eps, "fpcalc", "ffmpeg", fingerprint=show.fingerprint, frames=show.frames)
+    for k, (ep, (d, intro, credits)) in enumerate(zip(show.eps, show.spec)):
+        assert abs(ep.outro.start - (credits - 45.0)) < 0.05, ep.path.name
+        assert abs(ep.outro.end - (credits + 60.0)) < 0.05, ep.path.name
+        assert "титры: начало по картинке - текст на чёрном идёт раньше общего звука" in ep.note
+        assert ep.check == (k == 3)                             # у E04 - сцена после титров
