@@ -862,7 +862,9 @@ def detect():
         if job.cancelled():
             msg = f"Детект отменён. Найдено до отмены: интро {fi}/{n}, титры {fo}/{n}.{cached}"
         else:
-            msg = f"Детект готов: интро {fi}/{n}, титры {fo}/{n}.{exact}{cached}"
+            # Recap детект ставит сам, только когда нашёл заставку канала в начале файла.
+            rc = f", recap {stats['recap']}/{n}" if stats.get("recap") else ""
+            msg = f"Детект готов: интро {fi}/{n}, титры {fo}/{n}{rc}.{exact}{cached}"
             if look:
                 msg += f" Посмотрите глазами: {look} (заметка оранжевым)."
         st.log.add(msg + ("" if job.cancelled() or look else " Проверьте таблицу и при нужде поправьте."))

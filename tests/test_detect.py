@@ -122,6 +122,35 @@ def test_own_bound_is_kept_when_it_differs_from_the_season():
     assert hits[0].own_start is None
 
 
+def test_after_drops_what_goes_before_the_moment():
+    rng = np.random.default_rng(21)
+    win = Window(_noise(rng, 1900), 0.0, 600.0)
+    cut = detect.after(win, 15.0)
+    assert 15.0 <= cut.base < 15.0 + 1 / IPS and cut.duration == 600.0
+    assert np.array_equal(cut.fp, win.fp[len(win) - len(cut):])
+    assert detect.after(win, 0.0) is win and detect.after(None, 5.0) is None
+
+
+def test_channel_ident_at_the_start_of_file_is_found_apart_from_intro():
+    """У всех серий в начале 15 с заставки канала, у части её первые секунды звучат
+    иначе; интро у одной серии — за окном."""
+    rng = np.random.default_rng(22)
+    ident, intro = _noise(rng, int(15 * IPS)), _noise(rng, 727)
+    wins = []
+    for k, at in enumerate((300, 150, 2500, 610, 400)):
+        w = _window(rng, intro, at)
+        w.fp[:len(ident)] = _worn(rng, ident)
+        if k == 3:
+            w.fp[:int(7 * IPS)] = _noise(rng, int(7 * IPS))        # своё начало звука
+        wins.append(w)
+    g = detect.find_ident(wins)
+    assert g is not None and set(g.members) == set(range(5))
+    assert all(abs(g.end + off - 15.0) < 0.5 for off in g.members.values())
+    # Интро с начала файла — не заставка канала: длинное.
+    long = [_window(rng, intro, 0) for _ in range(4)]
+    assert detect.find_ident(long) is None
+
+
 def test_template_finds_late_intro_in_wide_window():
     rng = np.random.default_rng(9)
     intro = _noise(rng, 727)
@@ -265,6 +294,36 @@ def test_end_of_intro_in_another_palette_fading_to_flat_colour():
     assert 0 <= end.times[2] - (95.0 + 90.0) < 0.045
 
 
+def _card(seed):
+    """Кадр титров списком: чистый чёрный и столбик мелкого текста."""
+    f = np.zeros((detect.FRAME_H, detect.FRAME_W), dtype=np.uint8)
+    rng = np.random.default_rng(zlib.crc32(f"card{seed}".encode()))
+    f[3:15, 12:20] = rng.integers(0, 2, (12, 8)) * 200
+    return f
+
+
+def _night(seed):
+    """Тёмная сцена: почти чёрная, но не нарисованный чёрный — зерно держит её выше нуля."""
+    rng = np.random.default_rng(zlib.crc32(f"night{seed}".encode()))
+    return rng.integers(5, 40, (detect.FRAME_H, detect.FRAME_W)).astype(np.uint8)
+
+
+def test_list_credits_on_black_are_told_from_a_dark_scene():
+    times = np.arange(0.0, 240.0, 3.0)
+    frames = np.stack([_night(k) if t < 170 else (_card(k) if t < 232 else _shot("logo"))
+                       for k, t in enumerate(times)])
+    frames[10:13] = 0                                           # затемнение между сценами - короткое
+    k0, k1 = detect.list_run(times, frames)
+    assert times[k0] == 171.0 and times[k1] == 231.0
+    assert detect.list_run(times[:50], frames[:50]) is None    # только тёмная сцена
+    fine = np.arange(168.0, 171.0, 0.04)
+    near = np.stack([_night(0) if t < 169.5 else _card(0) for t in fine])
+    assert abs(detect.list_edge(fine, near, "start") - 169.5) < 0.05
+    fine = np.arange(231.0, 234.0, 0.04)
+    near = np.stack([_card(1) if t < 232.2 else _shot("logo") for t in fine])
+    assert abs(detect.list_edge(fine, near, "end") - 232.2) < 0.05
+
+
 def test_no_shared_picture_means_no_refinement():
     season = Season([100.0, 110.0, 95.0, 130.0])
     for i in range(4):
@@ -279,9 +338,13 @@ class FakeShow:
 
     INTRO, CREDITS = 90.0, 60.0
 
-    def __init__(self):
+    def __init__(self, ident=0.0, list_credits=False):
+        """ident — столько секунд заставки канала в начале каждой серии; list_credits —
+        титры списком на чёрном, а музыка в них у каждой серии своя."""
         rng = np.random.default_rng(11)
         self.intro_fp, self.credits_fp = _noise(rng, int(self.INTRO * IPS)), _noise(rng, int(self.CREDITS * IPS))
+        self.ident, self.list_credits = ident, list_credits
+        ident_fp = _noise(rng, int(ident * IPS))
         # (длительность, начало заставки, начало титров)
         self.spec = [(640.0, 60.0, 570.0), (650.0, 300.0, 580.0), (630.0, 35.5, 560.0),
                      (700.0, 80.0, 570.0), (640.0, 110.25, 570.0)]
@@ -291,8 +354,10 @@ class FakeShow:
         for d, intro, credits in self.spec:
             fp = _noise(rng, int(d * IPS))
             a, b = int(round(intro * IPS)), int(round(credits * IPS))
+            fp[:len(ident_fp)] = _worn(rng, ident_fp)
             fp[a:a + len(self.intro_fp)] = _worn(rng, self.intro_fp)
-            fp[b:b + len(self.credits_fp)] = _worn(rng, self.credits_fp)
+            if not list_credits:
+                fp[b:b + len(self.credits_fp)] = _worn(rng, self.credits_fp)
             self.audio.append(fp)
 
     def index(self, ep):
@@ -307,9 +372,13 @@ class FakeShow:
         d, intro, credits = self.spec[i]
 
         def picture(t):
+            if t + 1e-6 < self.ident:
+                return _shot("ident", int((t + 1e-6) // 5.0))
             if intro <= t + 1e-6 < intro + self.INTRO:
                 return _shot("intro", int((t + 1e-6 - intro) // 2.0))
             if credits <= t + 1e-6 < credits + self.CREDITS:
+                if self.list_credits:
+                    return _card(int((t + 1e-6 - credits) // 4.0))
                 return _shot("credits", int((t + 1e-6 - credits) // 2.0))
             return _shot(f"ep{i}", int(t // 3.0))
 
@@ -382,3 +451,48 @@ def test_detect_season_needs_two_episodes():
     ep = edl.EpisodeEdl.from_path("Show.S01E01.mkv", duration=600.0)
     edl.detect_season([ep], "fpcalc", "ffmpeg")
     assert ep.note == "нужно ≥2 серий в сезоне"
+
+
+def test_detect_season_puts_channel_ident_into_recap():
+    """В начале каждой серии заставка канала: она уходит в recap, интро ищется после неё
+    и у серии, где оно за окном, находится широким окном."""
+    show = FakeShow(ident=15.0)
+    stats = {}
+    edl.detect_season(show.eps, "fpcalc", "ffmpeg", fingerprint=show.fingerprint, frames=show.frames,
+                      stats=stats)
+    for ep, (d, intro, credits) in zip(show.eps, show.spec):
+        assert ep.recap.start == 0.0 and abs(ep.recap.end - 15.0) < 0.05, ep.path.name
+        assert abs(ep.intro.start - intro) < 0.05 and abs(ep.intro.end - (intro + 90.0)) < 0.05, ep.path.name
+    assert stats["recap"] == 5
+
+
+def test_detect_season_does_not_look_for_intro_inside_hand_set_recap():
+    show = FakeShow(ident=15.0)
+    for ep in show.eps:
+        ep.recap = edl.Segment(0.0, 15.0)
+    stats = {}
+    edl.detect_season(show.eps, "fpcalc", "ffmpeg", fingerprint=show.fingerprint, frames=show.frames,
+                      stats=stats)
+    for ep, (d, intro, credits) in zip(show.eps, show.spec):
+        assert ep.recap == edl.Segment(0.0, 15.0)                # заданный руками не трогаем
+        assert abs(ep.intro.start - intro) < 0.05, ep.path.name
+    assert "recap" not in stats
+
+
+def test_detect_season_finds_credits_on_black_by_picture():
+    """Музыка титров у каждой серии своя — звук их не находит, находит картинка."""
+    show = FakeShow(list_credits=True)
+    edl.detect_season(show.eps, "fpcalc", "ffmpeg", fingerprint=show.fingerprint, frames=show.frames)
+    for ep, (d, intro, credits) in zip(show.eps, show.spec):
+        assert abs(ep.outro.start - credits) < 0.05, ep.path.name
+        assert abs(ep.outro.end - (credits + 60.0)) < 0.05, ep.path.name
+        assert "титры: по картинке - текст на чёрном" in ep.note
+    long_tail = show.eps[3]                                     # после титров ещё 1:10
+    assert long_tail.outro_fixed_end and long_tail.check
+    assert "после титров ещё 1:10 (обычно 0:10)" in long_tail.note
+    assert not any(ep.check for k, ep in enumerate(show.eps) if k != 3)
+    # Без сверки по кадрам картинку не смотрим вовсе.
+    plain = FakeShow(list_credits=True)
+    edl.detect_season(plain.eps, "fpcalc", "ffmpeg", fingerprint=plain.fingerprint, frames=plain.frames,
+                      video=False)
+    assert all(ep.outro is None for ep in plain.eps)

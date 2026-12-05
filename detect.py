@@ -14,11 +14,16 @@
    где они у серий одни и те же — заставка, где разные — серия. Граница ставится
    на склейку, общую для серий, с точностью до кадра.
 
+Титры, у которых песня в каждой серии своя, звуком не найти — их узнаёт картинка:
+текст на нарисованном чёрном фоне (list_run, list_edge). Заставка канала в самом
+начале файла ищется отдельно от интро (find_ident) и идёт в recap.
+
 Модуль не знает ни про файлы, ни про ffmpeg: на вход — отпечатки и функция,
 отдающая кадры. Поэтому он целиком проверяется тестами на придуманных данных.
 """
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass, field
 
 # Chromaprint считает отпечаток по звуку 11025 Гц с шагом 1365 отсчётов (треть
@@ -33,6 +38,10 @@ MIN_DENSITY = 2.5              # средний вклад отпечатка в
 SNAP_TOL_S = 3.0               # своя граница серии ближе этого к общей — берётся общая
 MAX_ANCHORS = 8                # со сколькими сериями сезона сравнивается каждая
 EDGE = 3                       # ближе стольких отпечатков к краю окна — кусок обрезан окном
+IDENT_MAX_S = 30.0             # общий кусок с самого начала файла не длиннее — заставка канала, а не интро
+START_EPS_S = 1.5              # «с самого начала файла» — кусок начинается не позже этого
+IDENT_MIN_S = 5.0              # столько заставки канала на своём месте хватает, чтобы узнать её у серии
+HEAD_S = IDENT_MAX_S + 10.0    # в скольких первых секундах серий её ищем
 
 # Кадры
 GRID = 0.04                    # шаг сетки, на которую кладутся кадры серий, с
@@ -49,6 +58,13 @@ DARK_LUMA = 32.0               # средняя яркость кадра ниж
 SEARCH_OUT_S = 100.0           # на сколько картинка может увести границу наружу от звука
 SEARCH_IN_START_S = 40.0       # … и внутрь: начало
 SEARCH_IN_END_S = 20.0         # … и внутрь: конец
+
+# Титры списком на чёрном
+BLACK_PIXEL = 4                # яркость не выше — чистый чёрный (фон, нарисованный программой)
+BLACK_SHARE = 0.8              # доля чистого чёрного в кадре — «текст на чёрном»; у тёмных сцен её
+                               # не бывает: зерно и цвет держат их выше нуля, чистый — разве что полосы
+LIST_MIN_S = 20.0              # текст на чёрном короче — не титры (затемнение, надпись между сценами)
+LIST_GAP_S = 8.0               # светлое между кадрами титров (логотип студии) их не рвёт
 
 
 # --------------------------------------------------------------------------- #
@@ -371,6 +387,64 @@ def match_template(window: Window, group: Group, ref: Window, gid: int = -1,
     off = -p.shift
     return Hit(start=group.start + off, end=group.end + off, group=gid,
                open_end=group.open_end), off
+
+
+def after(window: Window | None, t: float) -> Window | None:
+    """Окно без того, что идёт до секунды t файла (recap, заставка канала): заставку
+    ищем после него."""
+    if window is None:
+        return None
+    k = math.ceil((t - window.base) * IPS)
+    if k <= 0:
+        return window
+    return Window(window.fp[k:], window.base + k / IPS, window.duration)
+
+
+def is_ident(group: Group) -> bool:
+    """Короткий общий кусок с самого начала файла у всех серий группы — заставка
+    канала или студии. Сама заставка сериала, если она идёт следом, — отдельный кусок."""
+    starts = [group.start + off for key, off in group.members.items() if key >= 0]
+    return (bool(starts) and not group.open_end and group.length <= IDENT_MAX_S
+            and max(starts) <= START_EPS_S)
+
+
+def find_ident(windows) -> Group | None:
+    """Заставка канала — общий короткий кусок с самого начала файла → группа или None.
+
+    Ищется в первых секундах окон отдельно: в целом окне серия достаётся группе
+    самого длинного общего куска, и заставка канала проигрывает интро. Окна, начатые
+    не с начала файла (там recap), не смотрим.
+    """
+    head = [Window(w.fp[:int(HEAD_S * IPS)], w.base, w.duration)
+            if w is not None and w.base <= START_EPS_S else None for w in windows]
+    _, groups = match_season(head)
+    ident = next((g for g in groups if is_ident(g)), None)
+    if ident is not None:
+        extend_ident(ident, head)
+    return ident
+
+
+def extend_ident(group: Group, windows, min_len_s: float = IDENT_MIN_S) -> None:
+    """Дописывает в группу заставки канала серии, у которых она тоже в начале файла:
+    серию, у которой нашлась и сама заставка сериала, её группа уже забрала.
+
+    Хватает куска заставки на том же месте файла: картинка у неё одна, а звук в
+    первые секунды у части серий бывает свой (или тишина).
+    """
+    ref = windows[group.ref]
+    hi = min(len(ref), int((group.end - ref.base) * IPS) + 1)
+    if hi < min_len_s * IPS:
+        return
+    tmpl = Window(ref.fp[:hi], ref.base, ref.duration)
+    for i, win in enumerate(windows):
+        if i in group.members or win is None or len(win) < 40:
+            continue
+        m = best_match(win.fp, tmpl.fp)
+        if m is None or m.length < min_len_s * IPS:
+            continue
+        off = -_pair(m, win, tmpl).shift              # t_серии = t_эталона + off
+        if abs(off) <= START_EPS_S:
+            group.members[i] = off
 
 
 # --------------------------------------------------------------------------- #
@@ -777,3 +851,58 @@ def _join(ref: _Track, track: _Track, tau_b: float, start: bool, limit: float, f
         else:
             fetch(lo - 12.0, lo)
             lo -= 12.0
+
+
+# --------------------------------------------------------------------------- #
+# Картинка: титры списком на чёрном
+# --------------------------------------------------------------------------- #
+
+def black_share(frames):
+    """Доля чистого чёрного в каждом кадре: (n, H, W) → (n,)."""
+    import numpy as np
+    return (np.asarray(frames) <= BLACK_PIXEL).mean(axis=(1, 2))
+
+
+def list_run(times, frames, min_len: float = LIST_MIN_S, gap: float = LIST_GAP_S):
+    """Последний кусок «текст на чёрном» длиннее min_len → (первый, последний) номер
+    его кадра или None.
+
+    Для титров, у которых музыка в каждой серии своя: звуком их не найти, а
+    картинка у них одна — мелкий текст на чёрном фоне. Кадры — редкие (ключевые),
+    точную границу ставит list_edge.
+    """
+    import numpy as np
+    if frames is None or len(frames) < 2:
+        return None
+    on = np.flatnonzero(black_share(frames) >= BLACK_SHARE)
+    runs: list[list[int]] = []
+    for k in on:
+        if runs and times[k] - times[runs[-1][1]] <= gap:
+            runs[-1][1] = int(k)
+        else:
+            runs.append([int(k), int(k)])
+    runs = [r for r in runs if times[r[1]] - times[r[0]] >= min_len]
+    return tuple(runs[-1]) if runs else None
+
+
+def list_edge(times, frames, side: str) -> float | None:
+    """Точная граница титров на чёрном по всем кадрам промежутка между редкими.
+
+    side "start" — первый кадр, с которого до конца промежутка всё на чёрном
+    (затемнение сцены сюда тоже входит); "end" — первый кадр не на чёрном.
+    """
+    import numpy as np
+    if frames is None or not len(frames):
+        return None
+    on = black_share(frames) >= BLACK_SHARE
+    if side == "start":
+        off = np.flatnonzero(~on)
+        if not len(off):
+            return float(times[0])
+        k = int(off[-1]) + 1
+        return float(times[k]) if k < len(times) else None
+    first = np.flatnonzero(on)
+    if not len(first):
+        return None
+    off = np.flatnonzero(~on[first[0]:])
+    return float(times[first[0] + off[0]]) if len(off) else None

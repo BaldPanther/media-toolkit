@@ -752,7 +752,20 @@ def _count(stats, name: str, key: str) -> None:
             stats.setdefault(name, set()).add(key)
 
 
-def _grab_gray(ffmpeg: str, path, t0: float, t1: float, device: str | None):
+def grab_keyframes(ffmpeg: str, path, t0: float, t1: float):
+    """Только ключевые кадры куска (у сериалов — раз в 2-5 с) → (времена, кадры) или None.
+
+    Чтобы окинуть взглядом минуты видео: декодер пропускает остальные кадры, поэтому
+    это быстро и на процессоре.
+    """
+    t0 = max(0.0, t0)
+    if t1 - t0 < 0.1:
+        return None
+    return _grab_gray(ffmpeg, path, t0, t1, None, keyframes=True)
+
+
+def _grab_gray(ffmpeg: str, path, t0: float, t1: float, device: str | None,
+               keyframes: bool = False):
     import numpy as np
     w, h = detect.FRAME_W, detect.FRAME_H
     if device:
@@ -764,7 +777,7 @@ def _grab_gray(ffmpeg: str, path, t0: float, t1: float, device: str | None):
     else:
         # Кадр ужимается до 32×18 — сглаживание блоков декодеру ни к чему, а без него
         # (-skip_loop_filter) он заметно быстрее.
-        head = ["-skip_loop_filter", "all"]
+        head = ["-skip_loop_filter", "all"] + (["-skip_frame", "nokey"] if keyframes else [])
         chain = ""
     cp = _run([ffmpeg, "-hide_banner", "-nostats", "-loglevel", "info", *head,
                "-ss", f"{t0:.3f}", "-copyts", "-i", str(path), "-to", f"{t1:.3f}",
@@ -794,7 +807,7 @@ def nearest_cut(ffmpeg: str, path, at: float, radius: float = 2.0) -> float | No
 # Детект сезона
 # --------------------------------------------------------------------------- #
 
-KIND_RU = {"intro": "интро", "outro": "титры"}
+KIND_RU = {"intro": "интро", "outro": "титры", "recap": "recap"}
 
 
 def _clock(s: float) -> str:
@@ -891,8 +904,11 @@ def detect_season(episodes, fpcalc: str, ffmpeg: str, kinds=("intro", "outro"),
                 say(f0 + (f1 - f0) * done / len(who), f"{label} {done}/{len(who)}: {eps[i].path.name}")
         return out
 
-    # 1. Звук: окна всех серий, группы с общей заставкой.
+    # 1. Звук: окна всех серий, группы с общей заставкой. Recap (заданный руками
+    #    или найденный прошлым прогоном) — не заставка: её ищем после него.
+    skip = {i: e.recap.end for i, e in enumerate(eps) if e.recap is not None}
     found: dict = {}
+    ident = None
     for k, kind in enumerate(kinds):
         length = intro_window if kind == "intro" else outro_window
         got = windows(kind, length, range(n), audio_share * k / len(kinds),
@@ -901,6 +917,16 @@ def detect_season(episodes, fpcalc: str, ffmpeg: str, kinds=("intro", "outro"),
         if got is None:
             return eps
         wins = [got.get(i) for i in range(n)]
+        if kind == "intro":
+            wins = [detect.after(w, skip.get(i, 0.0)) for i, w in enumerate(wins)]
+            # Короткий общий кусок с самого начала файла — заставка канала: это recap,
+            # интро ищем после него. Иначе серия, у которой интро позже окна, осталась
+            # бы в группе заставки канала и широким окном не досматривалась.
+            ident = detect.find_ident(wins)
+            if ident is not None:
+                for i, off in ident.members.items():
+                    skip[i] = max(skip.get(i, 0.0), ident.end + off)
+                wins = [detect.after(w, skip.get(i, 0.0)) for i, w in enumerate(wins)]
         hits, groups = detect.match_season(wins)
         found[kind] = (wins, hits, groups, {})
 
@@ -917,6 +943,8 @@ def detect_season(episodes, fpcalc: str, ffmpeg: str, kinds=("intro", "outro"),
         if got is None:
             return eps
         for i, win in got.items():
+            if kind == "intro":
+                win = detect.after(win, skip.get(i, 0.0))
             if win is None:
                 continue
             wide[i] = win
@@ -949,6 +977,7 @@ def detect_season(episodes, fpcalc: str, ffmpeg: str, kinds=("intro", "outro"),
     tails = ({gid: _long_tails(g, eps) for gid, g in enumerate(found["outro"][2])}
              if "outro" in found else {})
     refined: dict = {}
+    listed: dict = {}
     if video:
         def frames_fn(reqs):
             def one(req):
@@ -963,17 +992,25 @@ def detect_season(episodes, fpcalc: str, ffmpeg: str, kinds=("intro", "outro"),
                 return list(ex.map(one, reqs))
 
         jobs = []
+        if ident is not None and len(ident.members) >= 2:
+            jobs.append(("recap", 0, "end"))          # начало у заставки канала — начало файла
         for kind in kinds:
             for gid, g in enumerate(found[kind][2]):
                 if len(g.members) < 2:
                     continue
                 jobs.append((kind, gid, "start"))
                 jobs.append((kind, gid, "end"))
+        # Серии, чьих титров звук не нашёл (музыка у каждой своя), — их досматриваем
+        # по картинке: титры списком на чёрном.
+        listing = [] if "outro" not in found else [
+            i for i in range(n) if eps[i].duration and i not in cross
+            and (found["outro"][1][i] is None or found["outro"][1][i].group < 0)]
+        steps = max(1, len(jobs) + len(listing))
         for num, (kind, gid, side) in enumerate(jobs):
             if stopped():
                 return eps
-            g = found[kind][2][gid]
-            say(wide_share + (1 - wide_share) * num / len(jobs),
+            g = ident if kind == "recap" else found[kind][2][gid]
+            say(wide_share + (1 - wide_share) * num / steps,
                 f"кадры {num + 1}/{len(jobs)}: {KIND_RU[kind]}, "
                 f"{'начало' if side == 'start' else 'конец'} - серий {len(g.members)}")
             # Кто подтвердил начало своей картинкой, тому на конце хватит своей склейки.
@@ -982,6 +1019,42 @@ def detect_season(episodes, fpcalc: str, ffmpeg: str, kinds=("intro", "outro"),
                 g.members, g.start if side == "start" else g.end, side, frames_fn, stop=stop,
                 inner_limit=max(10.0, min(80.0, g.length - 5.0)),
                 trusted=set(first.times) - first.joined if first else ())
+
+        def list_credits(i):
+            """Титры списком на чёрном в конце серии → (начало, конец, сверено, сверено) или None."""
+            e = eps[i]
+            if stopped():
+                return None
+            t0 = max(0.0, e.duration - outro_window)
+            got = frames(e, t0, e.duration) if frames else grab_keyframes(ffmpeg, e.path, t0, e.duration)
+            run = detect.list_run(*got) if got is not None else None
+            if run is None:
+                return None
+            times = got[0]
+            k0, k1 = run
+            start, end, exact_s, exact_e = float(times[k0]), e.duration, False, True
+            # Граница — между редкими кадрами: смотрим там все кадры.
+            if k0 > 0:
+                near = frames_fn([(i, float(times[k0 - 1]), float(times[k0]) + 0.05)])[0]
+                edge = detect.list_edge(*near, "start") if near is not None else None
+                if edge is not None:
+                    start, exact_s = edge, True
+            if k1 + 1 < len(times):
+                end, exact_e = float(times[k1 + 1]), False
+                near = frames_fn([(i, float(times[k1]), float(times[k1 + 1]) + 0.05)])[0]
+                edge = detect.list_edge(*near, "end") if near is not None else None
+                if edge is not None:
+                    end, exact_e = edge, True
+            return start, end, exact_s, exact_e
+
+        with ThreadPoolExecutor(max_workers=workers) as ex:
+            futures = {ex.submit(list_credits, i): i for i in listing}
+            for done, fut in enumerate(as_completed(futures), 1):
+                i = futures[fut]
+                say(wide_share + (1 - wide_share) * (len(jobs) + done) / steps,
+                    f"титры по картинке {done}/{len(listing)}: {eps[i].path.name}")
+                if fut.result() is not None:
+                    listed[i] = fut.result()
     if stopped():
         return eps
 
@@ -1053,6 +1126,23 @@ def detect_season(episodes, fpcalc: str, ffmpeg: str, kinds=("intro", "outro"),
         stats["exact"] = stats.get("exact", 0) + int(exact_s) + int(exact_e)
         return True
 
+    # Заставка канала — в recap; заданный руками (или прошлым прогоном) не трогаем.
+    if ident is not None:
+        r_end = refined.get(("recap", 0, "end"))
+        for key, off in ident.members.items():
+            if key < 0 or eps[key].recap is not None:
+                continue
+            exact = r_end is not None and key in r_end.times
+            end = r_end.times[key] if exact else ident.end + off
+            eps[key].recap = Segment(0.0, round(end, 3))
+            stats["recap"] = stats.get("recap", 0) + 1
+            stats["bounds"] = stats.get("bounds", 0) + 1
+            stats["exact"] = stats.get("exact", 0) + int(exact)
+    # Сколько обычно остаётся после титров на чёрном (логотипы студий): у серии со
+    # сценой после титров — заметно больше.
+    tails_l = sorted(eps[i].duration - end for i, (_, end, _, _) in listed.items())
+    list_usual = tails_l[len(tails_l) // 2] if len(tails_l) >= 3 else 0.0
+
     for kind in kinds:
         wins, hits, groups, _ = found[kind]
         ru = KIND_RU[kind]
@@ -1092,6 +1182,18 @@ def detect_season(episodes, fpcalc: str, ffmpeg: str, kinds=("intro", "outro"),
                     notes[i] += ["титры: в конце серии идёт опенинг - проверьте"] + [
                         f"титры: {w}" for w in why if w != "начало по звуку"]
                 continue
+            if kind == "outro" and i in listed:
+                start, end, exact_s, exact_e = listed[i]
+                tail = eps[i].duration - end
+                fixed = tail - list_usual > TAIL_EXTRA_S
+                if put(kind, i, start, end, exact_s, exact_e, fixed_end=fixed, to_end=True):
+                    notes[i].append("титры: по картинке - текст на чёрном")
+                    if fixed:
+                        notes[i].append(f"титры: после титров ещё {_clock(tail)}"
+                                        + (f" (обычно {_clock(list_usual)})" if list_usual >= 1.0 else "")
+                                        + " - оставлено, проверьте")
+                        eps[i].check = True
+                    continue
             if hit is not None and put(kind, i, hit.start, hit.end, False, False, to_end=hit.open_end):
                 notes[i].append(f"{ru}: с сезоном совпал только кусок - проверьте")
                 eps[i].check = True
