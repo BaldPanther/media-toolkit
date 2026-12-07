@@ -1148,3 +1148,37 @@ def test_art_in_extras_stays_in_extras(tmp_path):
     assert dst[show / "poster.jpg"] == show / "poster.jpg"
     assert dst[show / "Extras" / "poster.jpg"] == show / "Extras" / "poster.jpg"
     assert not plan.conflicts() and not plan.changed()
+
+
+def test_release_special_numbering():
+    assert library.release_special("[Snow-Raws] High School DxD SP - 01 [BDRip].mkv") == ("sp", 1)
+    assert library.release_special("High School DxD OVA - 02 (BDRip 1920x1080).mkv") == ("ova", 2)
+    assert library.release_special("Show.S01.SP03.mkv") == ("sp", 3)
+    assert library.release_special("Show [Special 04].mkv") == ("sp", 4)
+    assert library.release_special("Show OAD 1.mkv") == ("ova", 1)
+    # Обычные серии и явный номер TMDb - не спецвыпуски раздачи.
+    for name in ("Spy x Family - 01.mkv", "Show - S00E05 - OVA 2.mkv", "Show - 01.mkv",
+                 "Show ONA - 01.mkv"):
+        assert library.release_special(name) is None, name
+    # Номер раздачи - спецвыпуск, а не серия 01 первого сезона.
+    assert library.parse_episodes("[Snow-Raws] High School DxD SP - 01 [BDRip].mkv") == (0, [1])
+    assert library.parse_episodes("[Snow-Raws] High School DxD - 01 [BDRip].mkv") == (None, [1])
+
+
+def test_tv_plan_release_specials_not_named_by_their_own_number(tmp_path):
+    raw = tmp_path / "tv" / "[Snow-Raws] High School DxD [BDRip]"
+    for name in ("- 01", "- 02", "SP - 01", "SP - 02"):
+        touch(raw / f"[Snow-Raws] High School DxD {name} [BDRip].mkv")
+    info = show_info("High School DxD", 2012, [(1, 1, "One"), (1, 2, "Two"),
+                                               (0, 1, "Before"), (0, 2, "Sunbathing")])
+    plan = library.build_tv_plan(raw, info, make_settings())
+    # Конфликта имён с сериями больше нет: SP без сопоставления - «задать вручную».
+    assert not plan.conflicts()
+    sp = [r for r in plan.rows if "SP" in r.src.name]
+    assert all(r.status == library.S_NOEP and "вручную" in r.note for r in sp)
+    assert dst_of(plan, "- 01 [").name == "High School DxD - S01E01 - One.mkv"
+    # Сопоставленный (packs.release_specials) приходит в overrides.
+    sp1 = next(r.src for r in sp if "SP - 01" in r.src.name)
+    plan = library.build_tv_plan(raw, info, make_settings(), overrides={sp1: (0, [2])})
+    assert dst_of(plan, "SP - 01").relative_to(plan.root).as_posix() == \
+        "Specials/High School DxD - S00E02 - Sunbathing.mkv"

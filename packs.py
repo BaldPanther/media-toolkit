@@ -26,6 +26,7 @@
 """
 from __future__ import annotations
 
+import datetime
 import re
 import statistics
 from collections import Counter
@@ -237,18 +238,23 @@ def specials(scan, info, taken=(), movie=None, maze=None) -> dict[Path, tuple[in
     добавляется серия — для имени и .nfo: из фильма TMDb (`movie(название, год)` →
     EpisodeInfo, см. `tmdb_movies`), нет такого — дата, длительность и английское
     название из спецвыпусков TVmaze (`maze()`, см. `tvmaze_specials`), нет и там — с
-    названием из имени файла. → {видео: (0, [номер])}."""
+    названием из имени файла. → {видео: (0, [номер])}.
+
+    Спецвыпуски с номером раздачи («SP - 01») — только по названию (`release_specials`,
+    длительностей недокачанных файлов не узнать): не совпало — остаются без номера, и
+    раскладка просит сделать это на «Медиатеке»."""
+    explicit = {library.parse_episodes(v)[1][0] for v in scan.videos
+                if library.parse_episodes(v)[0] == 0 and library.parse_episodes(v)[1]
+                and library.release_special(v) is None}
+    out, _ = release_specials(scan, info, busy=explicit)
     loose = [v for v in scan.videos
              if scan.season_of(v) == 0 and library.parse_episodes(v)[0] is None
              and (not library.parse_episodes(v)[1] or v in scan.guessed)]
     if not loose:
-        return {}
+        return out
     prefix = _show_prefix(scan)
     known = {n: ep for (s, n), ep in info.episodes.items() if s == 0}
     used = set(known) | set(taken)
-    explicit = {library.parse_episodes(v)[1][0] for v in scan.videos
-                if library.parse_episodes(v)[0] == 0 and library.parse_episodes(v)[1]}
-    out: dict[Path, tuple[int, list[int]]] = {}
     rest = []
     for v in loose:
         n = _match(_title(v, prefix), prefix, known, explicit | {e[0] for _, e in out.values()})
@@ -269,6 +275,132 @@ def specials(scan, info, taken=(), movie=None, maze=None) -> dict[Path, tuple[in
                                    else _episode(nxt, title))
         out[v] = (0, [nxt])
     return out
+
+
+def release_specials(scan, info, durations=None, window=None, busy=()) -> tuple[dict, dict]:
+    """Спецвыпуски с номером раздачи («SP - 01», «OVA 2» — `library.release_special`) →
+    номера спецвыпусков TMDb. Номер раздачи — свой: у «High School DxD» SP 01-06 — это
+    S00E02-07, S00E01 — получасовой спецвыпуск перед сериалом.
+
+    Сначала по названию (`_match`, как у OVA без номера). Потом по длительности
+    (`durations` — {видео: секунд}): каждой нумерации раздачи (SP, OVA — отдельно) по
+    порядку — спецвыпуски TMDb той же длины (`_fits`), вышедшие в окне дат `window`
+    ((с, до) — ISO-даты или None, `special_window`), и только если такое сопоставление
+    единственное. Подходит больше, чем файлов, — не угадываем: видео остаётся без
+    номера, а в заметке — какие номера TMDb подходят по длине.
+    `busy` — номера, уже занятые явными «S00E05» в раздаче.
+    → ({видео: (0, [номер])}, {видео: заметка})."""
+    videos = [v for v in scan.videos if library.release_special(v) is not None]
+    out: dict[Path, tuple[int, list[int]]] = {}
+    notes: dict[Path, str] = {}
+    if not videos:
+        return out, notes
+    known = {n: ep for (s, n), ep in info.episodes.items() if s == 0}
+    taken = set(busy)
+    prefix = _show_prefix(scan)
+    rest = []
+    for v in videos:
+        n = _match(_title(v, prefix), prefix, known, taken)
+        if n is None:
+            rest.append(v)
+        else:
+            out[v] = (0, [n])
+            taken.add(n)
+    if durations is None:
+        return out, notes
+    start, end = window or (None, None)
+    pool = [n for n in sorted(known) if n not in taken
+            and (not (start or end) or _in_window(known[n].aired, start, end))]
+    groups: dict[tuple, list[Path]] = {}
+    for v in rest:
+        groups.setdefault((v.parent, library.release_special(v)[0]), []).append(v)
+    for vids in groups.values():
+        vids.sort(key=lambda v: (library.release_special(v)[1], str(v)))
+        if any(not durations.get(v) for v in vids):
+            continue
+        cands = [n for n in pool if n not in taken]
+        minutes = [durations[v] / 60 for v in vids]
+        fit = lambda i, n: _fits(minutes[i], known[n].runtime)  # noqa: E731
+        first, last = _assign(len(vids), cands, fit), _assign_last(len(vids), cands, fit)
+        if first is not None and first == last:
+            for v, n in zip(vids, first):
+                out[v] = (0, [n])
+                taken.add(n)
+            continue
+        for i, v in enumerate(vids):
+            suits = [f"S00E{n:02d}" for n in cands if fit(i, n)]
+            notes[v] = (f"по длине подходят {', '.join(suits)}; двойной клик - задать вручную"
+                        if suits else "у TMDb нет спецвыпуска такой длины; двойной клик - "
+                                      "задать вручную")
+    return out, notes
+
+
+# Длина спецвыпуска TMDb (целые минуты) и файла сходятся, если разница не больше
+# полутора минут или четверти длины TMDb (у получасовых OVA).
+RUNTIME_SLACK = 1.5
+RUNTIME_SHARE = 0.25
+# Спецвыпуск, вышедший незадолго до первой серии сезона («перед сериалом»), — его же.
+SEASON_LEAD_DAYS = 60
+
+
+def _fits(minutes: float, runtime: int | None) -> bool:
+    """Длина файла подходит спецвыпуску TMDb. Длины у TMDb нет — подходит любой: такой
+    спецвыпуск остаётся кандидатом, и сопоставление скорее окажется неоднозначным."""
+    if not runtime:
+        return True
+    return abs(minutes - runtime) <= max(RUNTIME_SLACK, RUNTIME_SHARE * runtime)
+
+
+def _assign(count: int, cands: list[int], fit) -> list[int] | None:
+    """Самое раннее сопоставление по порядку: i-му файлу — первый подходящий номер после
+    номера предыдущего. None — не хватило."""
+    out, j = [], 0
+    for i in range(count):
+        while j < len(cands) and not fit(i, cands[j]):
+            j += 1
+        if j == len(cands):
+            return None
+        out.append(cands[j])
+        j += 1
+    return out
+
+
+def _assign_last(count: int, cands: list[int], fit) -> list[int] | None:
+    """Самое позднее — то же с конца. Совпало с самым ранним — других сопоставлений нет:
+    любое лежит между ними номер в номер."""
+    out, j = [], len(cands) - 1
+    for i in reversed(range(count)):
+        while j >= 0 and not fit(i, cands[j]):
+            j -= 1
+        if j < 0:
+            return None
+        out.append(cands[j])
+        j -= 1
+    return out[::-1]
+
+
+def _in_window(aired: str, start: str | None, end: str | None) -> bool:
+    """Дата выхода спецвыпуска в окне сезона. Даты нет — может быть и этот."""
+    if not aired:
+        return True
+    return (start is None or aired >= start) and (end is None or aired < end)
+
+
+def special_window(season_dates: dict[int, str], seasons) -> tuple[str | None, str | None]:
+    """Окно дат для спецвыпусков раздачи с сериями сезонов `seasons`: от выхода первого
+    из них (за SEASON_LEAD_DAYS до) до выхода следующего сезона TMDb.
+    `season_dates` — {сезон: дата выхода} из TMDb. Серий сезонов в раздаче нет (одни
+    OVA) или даты неизвестны — (None, None): годятся спецвыпуски любых лет."""
+    seasons = sorted(s for s in seasons if s > 0)
+    if not seasons or not season_dates.get(seasons[0]):
+        return None, None
+    try:
+        first = datetime.date.fromisoformat(season_dates[seasons[0]])
+    except ValueError:
+        return None, None
+    start = (first - datetime.timedelta(days=SEASON_LEAD_DAYS)).isoformat()
+    later = sorted(d for s, d in season_dates.items() if s > seasons[-1] and d)
+    return start, (later[0] if later else None)
 
 
 def tvmaze_specials(tmdb_id: int, api_key: str):

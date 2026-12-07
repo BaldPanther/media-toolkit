@@ -254,6 +254,25 @@ _BARE_EP = re.compile(r"""
     (?!\w)                       # и не начало слова
 """, re.X)
 
+# Спецвыпуск с номером раздачи: «Show SP - 01», «Show SP01», «Show OVA 2», «[Special 03]».
+# Номер у такого — свой, раздачи, а не спецвыпуска TMDb: SP 01 у «High School DxD» —
+# это S00E02 (`packs.release_specials`). ONA сюда не входит: ONA-сериал — обычные серии.
+_RELEASE_SPECIAL = re.compile(
+    r"(?i)(?<![^\W_])(sp|ova|oad|specials?|спецвыпуск)[\s._#-]*(\d{1,3})(?!\d)")
+
+
+def release_special(path) -> tuple[str, int] | None:
+    """(вид, номер) спецвыпуска с номером раздачи — «SP - 01» → ("sp", 1), «OVA 2» →
+    ("ova", 2); у имени с «S00E05» и обычной серии — None. Вид разделяет нумерации:
+    SP 01 и OVA 01 одной раздачи — разные спецвыпуски."""
+    if edl.parse_season_episode(path)[1] is not None:
+        return None
+    m = _RELEASE_SPECIAL.search(Path(path).stem)
+    if m is None:
+        return None
+    kind = m.group(1).casefold()
+    return ("ova" if kind in ("ova", "oad") else "sp"), int(m.group(2))
+
 
 def parse_episodes(path) -> tuple[int | None, list[int]]:
     """(сезон, список серий) из имени файла. Один файл может нести несколько.
@@ -261,9 +280,13 @@ def parse_episodes(path) -> tuple[int | None, list[int]]:
     «Archer - S14E09-E11 - Into the Cold.mkv» → (14, [9, 10, 11]): диапазон
     раскрывается целиком — уже имеющиеся серии считаются по номерам, и десятая с
     одиннадцатой не должны выглядеть недостающими. «S01E02+E03» — так же (2, 3).
+    Спецвыпуск раздачи («SP - 01») — (0, [1]) с её номером (`release_special`).
     """
     stem = Path(path).stem
     season, first = edl.parse_season_episode(path)
+    special = release_special(path) if first is None else None
+    if special is not None:
+        return 0, [special[1]]
     if season is None or first is None:
         # «S01E01» нет — пробуем голый номер. Сезон при этом неизвестен,
         # его достаёт вызывающий: из папки «Season NN» или по раскладке тайтла.
@@ -875,6 +898,14 @@ def build_tv_plan(folder, info, settings, overrides=None, extra=None) -> Plan:
         if video in overrides:
             season, ep = overrides[video]
             numbers = sorted(ep) if isinstance(ep, (list, tuple)) else [ep]
+        elif release_special(video) is not None:
+            # «SP - 01»: номер раздачи, а не TMDb. Сопоставленный (`packs.release_specials`)
+            # приходит в overrides; нет — назвать его S00E01 значило бы ошибиться.
+            plan.rows.append(Row(video, None, A_SKIP, S_NOEP, "video",
+                                 note="спецвыпуск раздачи - номер у TMDb не определился; "
+                                      "двойной клик - задать вручную"))
+            plan.unmatched.append(video)
+            continue
         else:
             season, numbers = scan.episodes_of(video)
         if season is None or not numbers:

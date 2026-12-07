@@ -272,3 +272,80 @@ def test_old_multi_episode_file_becomes_one_card(tmp_path):
     text = path.read_text(encoding="utf-8")
     assert nfo.episode_blocks(path) == 1 and "<title>Э2 / Э3</title>" in text
     assert "<playcount>1</playcount>" in text and "[VCB] Show 02.mkv" in text
+
+
+# Спецвыпуски «High School DxD» в TMDb: (номер, дата, минут).
+_DXD_SPECIALS = [(1, "2011-12-19", 24), (2, "2012-03-21", 4), (3, "2012-04-25", 4),
+                 (4, "2012-05-23", 4), (5, "2012-06-27", 3), (6, "2012-07-25", 4),
+                 (7, "2012-08-29", 4), (8, "2012-09-06", 24), (9, "2013-05-31", 24),
+                 (10, "2013-06-25", 10), (11, "2015-03-10", 24), (12, "2015-07-24", 4),
+                 (13, "2015-08-26", 4), (14, "2015-10-28", 4), (15, "2015-11-25", 4),
+                 (16, "2015-12-09", 24), (17, "2015-12-25", 4), (18, "2016-01-27", 4)]
+_DXD_SEASONS = {0: "2011-12-19", 1: "2012-01-06", 2: "2013-07-07", 3: "2015-04-04",
+                4: "2018-04-10"}
+
+
+def _dxd_info():
+    info = metadata.MediaInfo(kind=library.TV, tmdb_id=45950, title="High School DxD")
+    for n, aired, runtime in _DXD_SPECIALS:
+        info.episodes[(0, n)] = metadata.EpisodeInfo(0, n, title_en=f"Special {n}",
+                                                     aired=aired, runtime=runtime)
+    return info
+
+
+def test_release_specials_by_runtime_in_season_window(tmp_path):
+    files = {f"[Snow-Raws] High School DxD - {n:02d} [BDRip].mkv": 900 for n in range(1, 13)}
+    sp = {f"[Snow-Raws] High School DxD SP - {n:02d} [BDRip].mkv": 100 for n in range(1, 7)}
+    scan = _scan(tmp_path, {**files, **sp})
+    seconds = [211, 223, 221, 193, 263, 231]
+    durations = {v: seconds[library.release_special(v)[1] - 1] for v in scan.videos
+                 if library.release_special(v)}
+    window = packs.special_window(_DXD_SEASONS, scan.seasons())
+    assert window == ("2011-11-07", "2013-07-07")
+    found, notes = packs.release_specials(scan, _dxd_info(), durations, window)
+    got = {library.release_special(p)[1]: v for p, v in found.items()}
+    # SP 01-06 - это S00E02-07: S00E01 - получасовой спецвыпуск перед сериалом.
+    assert got == {n: (0, [n + 1]) for n in range(1, 7)} and notes == {}
+
+
+def test_release_specials_refuse_to_guess(tmp_path):
+    # Четыре OVA по 24 минуты, серий рядом нет: у TMDb таких пять (S00E01, 08, 09, 11, 16).
+    scan = _scan(tmp_path, {f"High School DxD OVA - {n:02d} (BDRip).mkv": 1500
+                            for n in range(1, 5)})
+    durations = {v: 1440 for v in scan.videos}
+    window = packs.special_window(_DXD_SEASONS, scan.seasons())
+    assert window == (None, None)
+    found, notes = packs.release_specials(scan, _dxd_info(), durations, window)
+    assert found == {}
+    note = next(iter(notes.values()))
+    assert "S00E01, S00E08, S00E09, S00E11, S00E16" in note and "вручную" in note
+
+
+def test_release_specials_without_durations_only_by_title(tmp_path):
+    scan = _scan(tmp_path, {"Show - 01.mkv": 900, "Show - 02.mkv": 900,
+                            "Show SP - 01 Memory Snow.mkv": 300, "Show SP - 02.mkv": 300})
+    info = metadata.MediaInfo(kind=library.TV, tmdb_id=1, title="Show")
+    info.episodes[(0, 1)] = metadata.EpisodeInfo(0, 1, title_en="Recap")
+    info.episodes[(0, 5)] = metadata.EpisodeInfo(0, 5, title_en="Memory Snow")
+    found, notes = packs.release_specials(scan, info)
+    assert {p.name: v for p, v in found.items()} == {"Show SP - 01 Memory Snow.mkv": (0, [5])}
+    # Автоматика: не сопоставленное по названию не уезжает за последний спецвыпуск TMDb.
+    assert {p.name for p in packs.specials(scan, info)} == {"Show SP - 01 Memory Snow.mkv"}
+
+
+def test_release_specials_separate_numberings(tmp_path):
+    scan = _scan(tmp_path, {"Show SP 01.mkv": 100, "Show SP 02.mkv": 100,
+                            "Show OVA 01.mkv": 900})
+    info = metadata.MediaInfo(kind=library.TV, tmdb_id=1, title="Show")
+    for n, runtime in [(1, 24), (2, 4), (3, 4)]:
+        info.episodes[(0, n)] = metadata.EpisodeInfo(0, n, runtime=runtime)
+    durations = {v: (1400 if "OVA" in v.name else 230) for v in scan.videos}
+    found, _ = packs.release_specials(scan, info, durations)
+    assert {p.name: v for p, v in found.items()} == {
+        "Show SP 01.mkv": (0, [2]), "Show SP 02.mkv": (0, [3]), "Show OVA 01.mkv": (0, [1])}
+
+
+def test_special_window_open_end_and_unknown():
+    assert packs.special_window(_DXD_SEASONS, [4]) == ("2018-02-09", None)
+    assert packs.special_window(_DXD_SEASONS, [1, 2]) == ("2011-11-07", "2015-04-04")
+    assert packs.special_window({}, [1]) == (None, None)

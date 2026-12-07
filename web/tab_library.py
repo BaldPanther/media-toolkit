@@ -17,7 +17,10 @@ import kodisync
 import library
 import metaconf
 import metadata
+import net
+import packs
 import qbit
+import tmdb
 from web import replies
 from web.replies import Info, UserError
 
@@ -115,6 +118,11 @@ class LibraryTab:
         # папке при любой политике — иначе выбор молча пропал бы.
         self.picked: set[tuple[str, int | None]] = set()
         self.overrides: dict[Path, tuple[int, int]] = {}
+        # Спецвыпуски раздачи («SP - 01»), сопоставленные с TMDb при загрузке тайтла
+        # (`packs.release_specials`), и заметки к тем, что не сопоставились. Ручной номер
+        # (`overrides`) главнее.
+        self.auto_specials: dict[Path, tuple[int, list[int]]] = {}
+        self.special_notes: dict[Path, str] = {}
         self.art_lang = "settings"
         self.season: int | None = None
         self.plan_status = ""          # базовый текст; записи дописывает _write_preview
@@ -177,6 +185,8 @@ class LibraryTab:
         self.chosen.clear()
         self.picked.clear()
         self.overrides.clear()
+        self.auto_specials = {}
+        self.special_notes = {}
         self.season = None
         self.plan_status = ""
         self.status = ""
@@ -364,8 +374,11 @@ class LibraryTab:
         if folder is None or self.info is None:
             return
         self.plan = library.build_plan(folder, self.info.kind, self.info,
-                                       self.settings, self.overrides,
+                                       self.settings, {**self.auto_specials, **self.overrides},
                                        extra=self.torrents.extra() if self.torrents else None)
+        for row in self.plan.rows:
+            if row.src in self.special_notes and row.action == library.A_SKIP:
+                row.note = self.special_notes[row.src]
         if self.torrents is not None:
             self._mark_torrent_rows()
         changed = len(self.plan.changed())
@@ -579,6 +592,26 @@ def guess():
     return _ok()
 
 
+def _release_specials(t: LibraryTab, tmdb_id: int, scan, info):
+    """Спецвыпуски раздачи («SP - 01») → номера TMDb по названию и длительности
+    (`packs.release_specials`). Длительность — из самих файлов, окно дат — по сезонам,
+    чьи серии лежат рядом (даты сезонов — из карточки сериала TMDb)."""
+    durations = {}
+    for v in scan.videos:
+        if library.release_special(v) is not None and v.is_file():
+            seconds = core.video_info(v)[1]
+            if seconds:
+                durations[v] = seconds
+    try:
+        dates = {int(s.get("season_number")): s.get("air_date") or ""
+                 for s in tmdb.tv(tmdb_id, t.settings.tmdb_key).get("seasons") or []
+                 if s.get("season_number") is not None}
+    except net.NetError:
+        dates = {}
+    window = packs.special_window(dates, scan.seasons())
+    return packs.release_specials(scan, info, durations, window)
+
+
 def _start_fetch(t: LibraryTab, hit: metadata.SearchHit, job=None):
     """Метаданные выбранного тайтла; в своей операции или внутри текущей."""
     folder = t.need_folder()
@@ -596,11 +629,17 @@ def _start_fetch(t: LibraryTab, hit: metadata.SearchHit, job=None):
         # groups, когда обычные сезоны TMDb с диском не сошлись (аниме).
         sizes = scan.season_sizes() if scan else {}
         job.progress(0, 0, "загрузка метаданных…")
-        return metadata.fetch(hit.kind, hit.tmdb_id, t.settings, seasons=seasons,
+        info = metadata.fetch(hit.kind, hit.tmdb_id, t.settings, seasons=seasons,
                               season_sizes=sizes,
                               progress=lambda text: job.progress(text=text))
+        specials = ({}, {})
+        if scan is not None and any(library.release_special(v) for v in scan.videos):
+            job.progress(0, 0, "спецвыпуски раздачи…")
+            specials = _release_specials(t, hit.tmdb_id, scan, info)
+        return info, specials
 
-    def ready(job, info):
+    def ready(job, result):
+        info, (t.auto_specials, t.special_notes) = result
         t.info = info
         t.st.log.add(f"Метаданные готовы: {info.folder_title} ({info.year}), "
                      f"серий {len(info.episodes)}, вариантов арта {len(info.art)}")

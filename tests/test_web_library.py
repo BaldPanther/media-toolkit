@@ -391,3 +391,38 @@ def test_local_art_route_serves_only_known_kinds(env):
     c.post("/api/path", json={"path": str(raw)})
     assert c.get("/api/library/local-art/poster").status_code == 404        # в папке постера нет
     assert c.get("/api/library/local-art/RARBG.txt").status_code == 404     # не вид картинки
+
+
+def test_release_specials_matched_on_fetch(env, monkeypatch):
+    import core
+    import tmdb
+    st, c, raw, _ = env
+    show = raw.parent / "[Snow-Raws] Archer [BDRip]"
+    raw.rename(show)
+    for name in ("SP - 01", "SP - 02", "OVA - 01"):
+        (show / f"[Snow-Raws] Archer {name} [BDRip].mkv").write_bytes(b"x")
+    info = _info()
+    for n, aired, runtime in [(1, "2009-08-01", 24), (2, "2010-02-01", 4),
+                              (3, "2010-03-01", 4), (4, "2010-04-01", 24), (5, "2011-05-01", 24)]:
+        info.episodes[(0, n)] = metadata.EpisodeInfo(0, n, title=f"Спешл {n}",
+                                                     title_en=f"Special {n}",
+                                                     aired=aired, runtime=runtime)
+    monkeypatch.setattr(metadata, "fetch", lambda *a, **kw: info)
+    monkeypatch.setattr(core, "video_info",
+                        lambda p: (1920, 1440.0 if "OVA" in p.name else 230.0, "HEVC"))
+    monkeypatch.setattr(tmdb, "tv", lambda tid, key, **kw: {"seasons": [
+        {"season_number": 0, "air_date": "2009-08-01"},
+        {"season_number": 1, "air_date": "2009-09-17"},
+        {"season_number": 2, "air_date": "2011-01-27"}]})
+    c.post("/api/path", json={"path": str(show)})
+    c.post("/api/library/find", json={})
+    assert st.jobs.wait() and st.jobs.last.status == "done", st.jobs.last.error
+    rows = {r["now"].replace("\\", "/").rsplit("/", 1)[-1]: r for r in _tab(c)["rows"] if r["video"]}
+    # Мини-спешлы - однозначно по длине в окне первого сезона.
+    assert rows["[Snow-Raws] Archer SP - 01 [BDRip].mkv"]["next"].replace("\\", "/") \
+        .endswith("Specials/Archer - S00E02 - Special 2.mkv")
+    assert rows["[Snow-Raws] Archer SP - 02 [BDRip].mkv"]["next"].replace("\\", "/") \
+        .endswith("Specials/Archer - S00E03 - Special 3.mkv")
+    # Получасовых в окне два (S00E01 и S00E04) - не угадываем, подсказываем.
+    ova = rows["[Snow-Raws] Archer OVA - 01 [BDRip].mkv"]
+    assert "нет номера" in ova["status"] and "S00E01, S00E04" in ova["status"]
