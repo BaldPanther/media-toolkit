@@ -210,6 +210,36 @@ def test_find_gives_aniliberty_season_and_drops_its_old_versions(monkeypatch):
     assert search.complete(by_hash["1"], _title(), [2])
 
 
+def test_aniliberty_release_refreshed_to_current_torrent(monkeypatch):
+    # Источник помнит «[1-12]» от апреля, а на странице AniLiberty уже «1-13»: берётся
+    # нынешний торрент того же кодека - хеш, серии, размер, сиды; трекеры magnet - прежние.
+    old = search.Release(
+        "a" * 40, "Доктор Стоун: Научное будущее. Часть 3 / Dr. Stone: Science Future Part 3 / 2026 / "
+        "[WEB-DL 1080p][HEVC][1-12]", "magnet:?xt=urn:btih:" + "a" * 40 + "&tr=http%3A%2F%2Ftr.libria.fun%3A2710%2Fannounce",
+        size=3_300_000_000, seeds=6, quality=1080, codec="HEVC", source=search.WEBDL, episodes=[1, 12, 0],
+        trackers=[["aniliberty", "https://aniliberty.top/anime/releases/release/"
+                                 "dr-stone-science-future-part-3?hash=" + "a" * 40]])
+    other = search.Release("c" * 40, "Шоу / [WEB-DL 1080p][AVC][1-5]", "m", quality=1080, codec="AVC",
+                           episodes=[1, 5, 0], trackers=[["rutor", "http://rutor.info/torrent/1"]])
+
+    def torrent(h, codec, eps, seeds, size):
+        return {"hash": h, "description": eps, "seeders": seeds, "leechers": 1, "size": size,
+                "quality": {"value": "1080p"}, "codec": {"label": codec}, "type": {"value": "WEB-DL"},
+                "label": f"Dr. Stone- Science Future Part 3 [WEB-DL 1080p][{codec}][{eps}]"}
+
+    asked = []
+    monkeypatch.setattr(search, "_aniliberty_torrents", lambda alias: asked.append(alias) or [
+        torrent("B" * 40, "AVC", "1-13", 18, 19_973_688_599),
+        torrent("D" * 40, "HEVC", "1-13", 48, 3_777_394_833)])
+    search.aniliberty_current([old, other])
+    assert asked == ["dr-stone-science-future-part-3"]
+    assert old.hash == "d" * 40 and old.episodes == [1, 13, 0] and old.title.endswith("[HEVC][1-13]")
+    assert (old.seeds, old.size, old.seeds_live) == (48, 3_777_394_833, True)
+    assert old.magnet.startswith("magnet:?xt=urn:btih:" + "d" * 40) and "tr.libria.fun" in old.magnet
+    assert old.trackers[0][1].endswith("hash=" + "d" * 40)
+    assert other.hash == "c" * 40                       # не AniLiberty - не трогается
+
+
 def test_hevc_far_lighter_than_avc_web_dl_is_reencode():
     gb = 2 ** 30
 

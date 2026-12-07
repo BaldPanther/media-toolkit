@@ -7,7 +7,9 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 import pytest  # noqa: E402
 
+import search  # noqa: E402
 import swarm  # noqa: E402
+import tmdb  # noqa: E402
 import tvmaze  # noqa: E402
 
 
@@ -24,3 +26,10 @@ def _no_tvmaze(monkeypatch):
     """TVmaze в тестах — без сети: сериал будто не нашёлся."""
     monkeypatch.setattr(tvmaze, "show", lambda tvdb_id=None, imdb_id=None: {})
     monkeypatch.setattr(tvmaze, "specials", lambda tvdb_id=None, imdb_id=None: [])
+
+
+@pytest.fixture(autouse=True)
+def _no_aniliberty(monkeypatch):
+    """API AniLiberty и сезоны TMDb со списками серий — без сети: будто не ответили."""
+    monkeypatch.setattr(search, "_aniliberty_torrents", lambda alias: [])
+    monkeypatch.setattr(tmdb, "seasons", lambda tv_id, numbers, api_key: {})

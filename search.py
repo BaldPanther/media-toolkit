@@ -30,6 +30,7 @@ import base64
 import html
 import re
 import threading
+import time
 import unicodedata
 import urllib.parse
 import xml.etree.ElementTree as ET
@@ -1237,6 +1238,100 @@ def check_alive(cards: list[Release], seasons=()) -> None:
         c.dead = not c.alive and bool(mine) and all(gone.get(site, False) for site in mine)
 
 
+ANILIBERTY_API = "https://aniliberty.top/api/v1/anime/releases/"
+_ALIAS = re.compile(r"/anime/releases/release/([\w-]+)")
+_ANILIBERTY_CACHE: dict[str, tuple[float, list]] = {}
+_ANILIBERTY_LOCK = threading.Lock()
+
+
+def _aniliberty_torrents(alias: str) -> list[dict]:
+    """Торренты страницы AniLiberty сейчас — их API, без ключа. Не ответил — []."""
+    with _ANILIBERTY_LOCK:
+        cached = _ANILIBERTY_CACHE.get(alias)
+    if cached and time.monotonic() - cached[0] < swarm.CACHE:
+        return cached[1]
+    try:
+        data = net.get_json(ANILIBERTY_API + urllib.parse.quote(alias), timeout=10)
+    except net.NetError:
+        return []
+    torrents = data.get("torrents") if isinstance(data, dict) else None
+    torrents = [t for t in torrents or [] if isinstance(t, dict) and t.get("hash")]
+    with _ANILIBERTY_LOCK:
+        _ANILIBERTY_CACHE[alias] = (time.monotonic(), torrents)
+    return torrents
+
+
+def _aniliberty_range(torrent: dict) -> tuple[int, int] | None:
+    m = re.match(r"\s*(\d{1,4})(?:\s*[-–]\s*(\d{1,4}))?", str(torrent.get("description") or ""))
+    return (int(m.group(1)), int(m.group(2) or m.group(1))) if m else None
+
+
+def _aniliberty_match(rel: Release, torrents: list[dict]) -> dict | None:
+    """Текущий торрент той же раздачи: качество, кодек и источник те же, серии — с той
+    же первой и не меньше. Из таких — где серий больше, потом где сидов больше."""
+    best, key = None, None
+    for t in torrents:
+        span = _aniliberty_range(t)
+        quality = re.match(r"\d+", str((t.get("quality") or {}).get("value") or ""))
+        codec = str((t.get("codec") or {}).get("label") or "").upper()
+        source = source_of(str((t.get("type") or {}).get("value") or ""))
+        if (span is None or not quality or int(quality.group(0)) != rel.quality
+                or (rel.codec and codec != rel.codec) or (rel.source and source and source != rel.source)):
+            continue
+        if rel.episodes and (span[0] != rel.episodes[0] or span[1] < rel.episodes[1]):
+            continue
+        k = (span[1], int(t.get("seeders") or 0))
+        if key is None or k > key:
+            best, key = t, k
+    return best
+
+
+def aniliberty_current(rels: list[Release]) -> None:
+    """Раздачи AniLiberty — в их нынешней версии. AniLiberty заменяет торрент с каждой
+    новой серией, а источник помнит тот, что застал: «Доктор Стоун: Научное будущее.
+    Часть 3 / … / [1-12]» от апреля с его сидами, хотя на странице давно «1-13» и
+    49 сидов. Страница раздачи — у AniLiberty в API: оттуда хеш, серии, размер и сиды
+    торрента с тем же качеством, кодеком и источником. Трекеры в magnet — от прежнего
+    (у magnet из API их нет). Не ответил — раздача как была."""
+    by_alias: dict[str, list[Release]] = {}
+    for r in rels:
+        for site, url in r.trackers:
+            m = _ALIAS.search(url or "") if site == "aniliberty" else None
+            if m:
+                by_alias.setdefault(m.group(1), []).append(r)
+                break
+    if not by_alias:
+        return
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        answers = dict(zip(by_alias, pool.map(_aniliberty_torrents, by_alias)))
+    now = datetime.now(timezone.utc).isoformat(timespec="seconds")
+    for alias, cards in by_alias.items():
+        for r in cards:
+            t = _aniliberty_match(r, answers[alias])
+            if t is None:
+                continue
+            new = str(t["hash"]).lower()
+            if new != r.hash:
+                span = _aniliberty_range(t)
+                trs = urllib.parse.parse_qs(urllib.parse.urlsplit(r.magnet).query).get("tr", [])
+                r.hash = new
+                r.magnet = (f"magnet:?xt=urn:btih:{new}&dn=" + urllib.parse.quote(str(t.get("label") or ""))
+                            + "".join("&tr=" + urllib.parse.quote(tr, safe="") for tr in trs))
+                b = None
+                for b in _BRACKET_EPISODES.finditer(r.title):
+                    pass
+                if b is not None:
+                    r.title = r.title[:b.start()] + f"[{span[0]}-{span[1]}]" + r.title[b.end():]
+                r.episodes = [span[0], span[1], 0]
+                r.size = int(t.get("size") or r.size)
+                r.updated = str(t.get("updated_at") or r.updated)
+                r.trackers = [[site, re.sub(r"hash=[0-9A-Za-z]+", f"hash={new}", url)
+                               if site == "aniliberty" else url] for site, url in r.trackers]
+            r.seeds, r.peers = int(t.get("seeders") or 0), int(t.get("leechers") or 0)
+            r.seeds_at, r.seeds_live = now, True
+            r.site_seeds = {"aniliberty": [r.seeds, now, True]}
+
+
 def hashes(rel: Release) -> set[str]:
     """Все хеши карточки: главный и двойники."""
     return {rel.hash} | {a["hash"] for a in rel.alts}
@@ -1306,6 +1401,7 @@ def find(title: Title, sources=None, log=None, seasons=()) -> list[Release]:
     warming.shutdown(wait=True)     # начатую порцию — дождаться: иначе check_alive спросил бы
                                     # о тех же хешах ещё раз
     items = [r for part in parts for r in part]
+    aniliberty_current(items)
     numbers = [s.number for s in title.seasons]
     for r in items:
         r.seeds_at = r.seeds_at or r.updated
