@@ -1,3 +1,5 @@
+import urllib.parse
+
 import pytest
 
 import library
@@ -363,6 +365,60 @@ def test_jacred_su_refusal_stops_at_first_query(monkeypatch):
     with pytest.raises(search.net.NetError, match="нужен личный ключ"):
         search._jacred({"type": "jacred", "url": "https://jacred.su"}, _rezero())
     assert len(calls) == 1
+
+
+def _war():
+    return search.Title(kind=library.TV, tmdb_id=2, title="Война", year=2026, original="War",
+                        names=["Война", "War"], seasons=[search.Season(1, 8, 2026)])
+
+
+def test_jacred_su_capped_answer_asks_same_name_exactly(monkeypatch):
+    # «Война»: неточный поиск отдаёт 120 из 598, и сериала среди них нет, - то же название
+    # ещё и точным; ответ не обрезан - точным не спрашивает.
+    calls = []
+
+    def fake(url, headers=None, timeout=None):
+        q = urllib.parse.parse_qs(urllib.parse.urlsplit(url).query)
+        calls.append((q["query"][0], q.get("exact", [""])[0]))
+        if q["query"][0] == "War":
+            return {"results": [], "total": 0}, {}
+        if q.get("exact"):
+            return {"results": [_api("Война / War [S01] (2026) WEB-DL 1080p", "2" * 40)],
+                    "total": 260}, {}
+        return {"results": [_api("Война миров / War of the Worlds (2025) WEB-DL", "1" * 40)],
+                "total": 598}, {}
+
+    monkeypatch.setattr(search.net, "get_json_headers", fake)
+    rels = search._jacred({"type": "jacred", "url": "https://jacred.su", "apikey": "K"}, _war())
+    assert calls == [("Война", ""), ("Война", "true"), ("War", "")]
+    assert [r.hash for r in rels] == ["1" * 40, "2" * 40]
+
+
+def test_jacred_su_exact_failure_keeps_found(monkeypatch):
+    def fake(url, headers=None, timeout=None):
+        if "exact=true" in url:
+            raise search.net.NetError("HTTP 504")
+        return {"results": [_api("Война / War [S01] (2026) WEB-DL 1080p", "2" * 40)],
+                "total": 598}, {}
+
+    monkeypatch.setattr(search.net, "get_json_headers", fake)
+    logged = []
+    rels = search._jacred({"type": "jacred", "url": "https://jacred.su", "apikey": "K"}, _war(),
+                          log=logged.append)
+    assert len(rels) == 1 and len(logged) == 2 and "504" in logged[0]
+
+
+def test_jacred_su_category_is_release_type():
+    # Тип у jacred.su - в `categories`: фильм «Война миров» (2025) с «War» в названии и годом
+    # рядом сериалу «Война» (2026) не подходит.
+    movie = dict(_api("Война миров / War of the Worlds (2025) WEB-DL 1080p", "1" * 40),
+                 year=2025, seasons=[], categories=["movie"], original_name="War of the Worlds")
+    item = search._api_item(movie)
+    rel = search._from_jacred(item)
+    assert rel.types == ["movie"] and item["originalname"] == "War of the Worlds"
+    assert not search.fits(rel, _war(), seasons=[1])
+    serial = search._from_jacred(search._api_item(dict(movie, categories=["serial"])))
+    assert search.fits(serial, _war(), seasons=[1])
 
 
 def test_jacred_su_queries_one_name_each_romaji_second():

@@ -107,8 +107,9 @@ def codec_of(text: str) -> str:
     return HEVC if c.group(1) else AVC if c.group(2) else AV1
 LOW_SEEDS = 5
 
-TV_TYPES = {"serial", "multserial", "docuserial", "anime", "tvshow"}
-MOVIE_TYPES = {"movie", "multfilm", "documovie", "anime"}
+# «dorama» у jacred.su — в обоих: сериал это или фильм, по ней не понять.
+TV_TYPES = {"serial", "multserial", "docuserial", "anime", "tvshow", "dorama"}
+MOVIE_TYPES = {"movie", "multfilm", "documovie", "anime", "dorama"}
 
 
 # --------------------------------------------------------------------------- #
@@ -555,15 +556,19 @@ def _from_jacred(item: dict) -> Release | None:
 
 JACRED_QUERIES = 4
 JACRED_API_QUERIES = 3
+JACRED_API_LIMIT = 120          # больше раздач за запрос jacred.su не отдаёт, страниц у него нет
 
 
 def _api_item(r: dict) -> dict:
-    """Раздача из ответа api.jacred.su — в полях jac.red, чтобы читать её `_from_jacred`."""
+    """Раздача из ответа api.jacred.su — в полях jac.red, чтобы читать её `_from_jacred`.
+    Тип раздачи у него — `categories` («serial», «movie»), те же слова, что `types` jac.red."""
     return {"tracker": r.get("tracker"), "url": r.get("source_url"), "title": r.get("title"),
+            "originalname": r.get("original_name"),
             "size": r.get("size"), "createTime": r.get("created_at"), "sid": r.get("seeders"),
             "pir": r.get("peers"), "magnet": r.get("magnet"), "relased": r.get("year"),
             "videotype": r.get("video_type"), "quality": r.get("quality"),
-            "voices": r.get("voices"), "seasons": r.get("seasons"), "types": r.get("types")}
+            "voices": r.get("voices"), "seasons": r.get("seasons"),
+            "types": r.get("categories") or r.get("types")}
 
 
 def _jacred_key(name: str) -> str:
@@ -658,37 +663,50 @@ _API_REFUSED = {
 
 def _jacred_api(source: dict, title: Title, log=None, on_found=None) -> list[Release]:
     """Раздачи из jacred.su: его API с личным ключом в заголовке (в журнал ключ не
-    попадает). Отказ по ключу или лимиту — ошибка источника, без лишних запросов."""
+    попадает). Отказ по ключу или лимиту — ошибка источника, без лишних запросов.
+
+    Название спрашивается неточным поиском: он находит и раздачи, где трекер дописал
+    к названию сезон или подзаголовок. Но отдаёт он не больше `JACRED_API_LIMIT` самых
+    сидируемых раздач, а у частого слова их сотни: «Война» — 598 («Война миров», «Война
+    и мир», «Двойная жизнь»), и раздач сериала «Война» (2026) среди первых 120 нет ни
+    одной. Ответ обрезан — то же название ещё и точным поиском: в нём только раздачи,
+    которые так и называются (у «Войны» — 260, сериал среди первых)."""
     key = str(source.get("apikey") or "").strip()
     if not key:
         raise net.NetError("jacred.su: нужен личный ключ - «Настройки» → «Поиск»")
     found: dict[tuple, Release] = {}
-    failed, left = [], None
-    queries = _jacred_api_queries(title)
-    for name in queries:
-        url = f"{JACRED_API}/api/search?" + urllib.parse.urlencode({"query": name, "limit": 120})
-        try:
-            data, headers = net.get_json_headers(url, {"Authorization": f"Bearer {key}"},
-                                                 timeout=30)
-        except net.NetError as e:
-            if e.code in _API_REFUSED:
-                raise net.NetError(f"jacred.su: {_API_REFUSED[e.code]}") from e
-            failed.append((name, e))
-            continue
-        left = headers.get("X-RateLimit-Remaining") or left
-        new = []
-        results = data.get("results") if isinstance(data, dict) else None
-        for raw in results if isinstance(results, list) else []:
-            item = _api_item(raw) if isinstance(raw, dict) else {}
-            rel = _from_jacred(item)
-            if rel is not None and not _other_title(item, title):
-                k = (rel.trackers[0][0], rel.trackers[0][1], rel.hash)
-                if k not in found:
-                    found[k] = rel
-                    new.append(rel)
-        if on_found and new:
-            on_found(new)
-    if failed and len(failed) == len(queries):
+    failed, left, answered = [], None, 0
+    for name in _jacred_api_queries(title):
+        for exact in (False, True):
+            params = {"query": name, "limit": JACRED_API_LIMIT} | ({"exact": "true"} if exact else {})
+            url = f"{JACRED_API}/api/search?" + urllib.parse.urlencode(params)
+            try:
+                data, headers = net.get_json_headers(url, {"Authorization": f"Bearer {key}"},
+                                                     timeout=30)
+            except net.NetError as e:
+                if e.code in _API_REFUSED:
+                    raise net.NetError(f"jacred.su: {_API_REFUSED[e.code]}") from e
+                failed.append((name, e))
+                break
+            answered += 1
+            left = headers.get("X-RateLimit-Remaining") or left
+            new = []
+            results = data.get("results") if isinstance(data, dict) else None
+            results = results if isinstance(results, list) else []
+            for raw in results:
+                item = _api_item(raw) if isinstance(raw, dict) else {}
+                rel = _from_jacred(item)
+                if rel is not None and not _other_title(item, title):
+                    k = (rel.trackers[0][0], rel.trackers[0][1], rel.hash)
+                    if k not in found:
+                        found[k] = rel
+                        new.append(rel)
+            if on_found and new:
+                on_found(new)
+            total = data.get("total") if isinstance(data, dict) else None
+            if not (isinstance(total, int) and total > len(results)):
+                break
+    if failed and not answered:
         raise failed[0][1]
     if log:
         for name, e in failed:
