@@ -240,6 +240,30 @@ def test_aniliberty_release_refreshed_to_current_torrent(monkeypatch):
     assert other.hash == "c" * 40                       # не AniLiberty - не трогается
 
 
+def test_aniliberty_ova_is_not_replaced_by_tv_torrent_of_same_page(monkeypatch):
+    # На странице «high-school-dxd» - ТВ «1-12» и OVA «1-2 (OVA)» в том же качестве и
+    # кодеке. Серии OVA не разобраны - она остаётся собой, обновляются только её сиды.
+    page = "https://aniliberty.top/anime/releases/release/high-school-dxd?hash="
+    ova = search.Release("f" * 40, "Демоны старшей школы / High School DxD / 2012 / [BDRip 720p][AVC][1-2 (OVA)]",
+                         "m", quality=720, codec="AVC", source=search.BDRIP, seeds=3,
+                         trackers=[["aniliberty", page + "f" * 40]])
+    tv = search.Release("0" * 40, "Демоны старшей школы / High School DxD / 2012 / [BDRip 720p][AVC][1-12]",
+                        "m", quality=720, codec="AVC", source=search.BDRIP, episodes=[1, 12, 0],
+                        trackers=[["aniliberty", page + "0" * 40]])
+
+    def torrent(h, desc, seeds):
+        return {"hash": h, "description": desc, "seeders": seeds, "quality": {"value": "720p"},
+                "codec": {"label": "AVC"}, "type": {"value": "BDRip"}}
+
+    monkeypatch.setattr(search, "_aniliberty_torrents", lambda alias: [
+        torrent("0" * 40, "1-12", 24), torrent("F" * 40, "1-2 (OVA)", 9)])
+    search.aniliberty_current([ova, tv])
+    assert (ova.hash, ova.episodes, ova.seeds) == ("f" * 40, [], 9)
+    assert (tv.hash, tv.seeds) == ("0" * 40, 24)
+    # «[12+6 из 12+6]» - 12 серий и 6 спецвыпусков: весь сезон.
+    assert search.parse_title("High School DxD [TV+Special] [12+6 из 12+6]")["episodes"] == [1, 12, 12]
+
+
 def test_hevc_far_lighter_than_avc_web_dl_is_reencode():
     gb = 2 ** 30
 

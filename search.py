@@ -445,8 +445,11 @@ class Release:
 
 
 _BTIH = re.compile(r"urn:btih:([0-9a-fA-F]{40}|[A-Za-z2-7]{32})")
+# «1-5 из 12», «1 серия из 8», «[12 из 12]»; «[12+6 из 12+6]» у rutracker — 12 серий и 6
+# спецвыпусков: в счёт идут серии.
 _EPISODES = re.compile(
-    r"(?:(\d{1,4})\s*[-–]\s*)?(\d{1,4})\s*(?:сери[яий]\s*)?из\s*(\d{1,4})", re.I)
+    r"(?<![\d+])(?:(\d{1,4})\s*[-–]\s*)?(\d{1,4})(?:\+\d{1,3})?\s*(?:сери[яий]\s*)?из\s*(\d{1,4})",
+    re.I)
 # AniLiberty: серии в скобках без «из» — «… / 2026 / [WEB-DL 1080p][HEVC][1-10]», «[1]».
 _BRACKET_EPISODES = re.compile(r"\[(\d{1,3})(?:\s*[-–]\s*(\d{1,3}))?\]")
 _DV = re.compile(r"dolby\s*vision|\bdovi\b|\bdv\b", re.I)
@@ -1267,10 +1270,19 @@ def _aniliberty_range(torrent: dict) -> tuple[int, int] | None:
 
 
 def _aniliberty_match(rel: Release, torrents: list[dict]) -> dict | None:
-    """Текущий торрент той же раздачи: качество, кодек и источник те же, серии — с той
-    же первой и не меньше. Из таких — где серий больше, потом где сидов больше."""
+    """Текущий торрент той же раздачи. Её хеш среди нынешних — она и есть (сиды
+    обновятся). Иначе — новая версия: качество, кодек и источник те же, серии — с той же
+    первой и не меньше, из таких — где серий больше, потом где сидов больше. На странице
+    бывают и другие торренты: у «high-school-dxd» — ТВ «1-12» и OVA «1-2 (OVA)». Поэтому
+    без разобранных серий раздачи и для торрента не с простым диапазоном серий («1-13»)
+    версия не ищется — иначе OVA подменилась бы ТВ-сезоном."""
+    same = next((t for t in torrents if str(t["hash"]).lower() == rel.hash), None)
+    if same is not None or not rel.episodes:
+        return same
     best, key = None, None
     for t in torrents:
+        if not re.fullmatch(r"\s*\d{1,4}(?:\s*[-–]\s*\d{1,4})?\s*", str(t.get("description") or "")):
+            continue
         span = _aniliberty_range(t)
         quality = re.match(r"\d+", str((t.get("quality") or {}).get("value") or ""))
         codec = str((t.get("codec") or {}).get("label") or "").upper()
@@ -1278,7 +1290,7 @@ def _aniliberty_match(rel: Release, torrents: list[dict]) -> dict | None:
         if (span is None or not quality or int(quality.group(0)) != rel.quality
                 or (rel.codec and codec != rel.codec) or (rel.source and source and source != rel.source)):
             continue
-        if rel.episodes and (span[0] != rel.episodes[0] or span[1] < rel.episodes[1]):
+        if span[0] != rel.episodes[0] or span[1] < rel.episodes[1]:
             continue
         k = (span[1], int(t.get("seeders") or 0))
         if key is None or k > key:
