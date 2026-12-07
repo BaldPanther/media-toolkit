@@ -532,3 +532,28 @@ def test_detect_season_leads_credits_back_over_text_on_black():
         assert abs(ep.outro.end - (credits + 60.0)) < 0.05, ep.path.name
         assert "титры: начало по картинке - текст на чёрном идёт раньше общего звука" in ep.note
         assert ep.check == (k == 3)                             # у E04 - сцена после титров
+
+
+def test_detect_season_short_files_get_credits_not_intro():
+    """Мини-спецвыпуск короче окна интро: файл целиком попадает и в окно интро, и в окно
+    титров, и общая концовка нашлась бы дважды. Во второй половине файла - титры."""
+    rng = np.random.default_rng(5)
+    tail = _noise(rng, int(30 * IPS))
+    spec = [(211.2, 178.4), (223.3, 190.4), (193.2, 160.3)]
+    eps = [edl.EpisodeEdl.from_path(f"Show.S00E0{i + 2}.mkv", duration=d) for i, (d, _) in enumerate(spec)]
+    audio = []
+    for d, start in spec:
+        fp = _noise(rng, int(d * IPS))
+        a = int(round(start * IPS))
+        fp[a:a + len(tail)] = _worn(rng, tail)
+        audio.append(fp)
+
+    def fingerprint(ep, start, length):
+        fp = audio[eps.index(ep)]
+        return fp[int(round(max(0.0, start) * IPS)):int(round((start + length) * IPS))]
+
+    edl.detect_season(eps, "fpcalc", "ffmpeg", fingerprint=fingerprint, video=False)
+    for ep, (d, start) in zip(eps, spec):
+        assert ep.intro is None, (ep.path.name, ep.intro)
+        assert abs(ep.outro.start - start) < 0.5, ep.path.name
+        assert "интро: совпало с титрами" in ep.note and ep.note.count("интро:") == 1

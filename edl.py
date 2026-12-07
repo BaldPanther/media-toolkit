@@ -1151,6 +1151,8 @@ def detect_season(episodes, fpcalc: str, ffmpeg: str, kinds=("intro", "outro"),
             out.append("начало по звуку")
         return (start, end, exact_s, exact_e), out
 
+    placed: set[tuple[str, int]] = set()      # что поставил этот прогон: (вид, серия)
+
     def put(kind: str, i: int, start: float, end: float, exact_s: bool, exact_e: bool,
             fixed_end: bool = False, to_end: bool = False) -> bool:
         e = eps[i]
@@ -1167,6 +1169,7 @@ def detect_season(episodes, fpcalc: str, ffmpeg: str, kinds=("intro", "outro"),
             e.intro = seg
         else:
             e.outro, e.outro_fixed_end = seg, fixed_end
+        placed.add((kind, i))
         stats["bounds"] = stats.get("bounds", 0) + 2
         stats["exact"] = stats.get("exact", 0) + int(exact_s) + int(exact_e)
         return True
@@ -1251,6 +1254,26 @@ def detect_season(episodes, fpcalc: str, ffmpeg: str, kinds=("intro", "outro"),
                 notes[i].append(f"{ru}: нет отпечатка")
             else:
                 notes[i].append(missing(kind, i))
+    # Файл короче окна интро (мини-спецвыпуск в 3-4 минуты) целиком попадает и в окно
+    # интро, и в окно титров: общая концовка находится дважды. Интро и титры одной серии
+    # пересеклись — оставляем то, чему место по положению: во второй половине файла —
+    # титры, в первой — интро.
+    for i, e in enumerate(eps):
+        if not {("intro", i), ("outro", i)} <= placed:
+            continue
+        a, b = e.intro, e.outro
+        if a.end <= b.start or b.end <= a.start:
+            continue
+        middle = (max(a.start, b.start) + min(a.end, b.end)) / 2
+        # Заметки к убранному («интро: начало по звуку») — вместе с ним.
+        if e.duration and middle < e.duration / 2:
+            e.outro, e.outro_fixed_end = None, False
+            notes[i] = [w for w in notes[i] if not w.startswith("титры:")]
+            notes[i].append("титры: совпали с интро - не поставлены")
+        else:
+            e.intro = None
+            notes[i] = [w for w in notes[i] if not w.startswith("интро:")]
+            notes[i].append("интро: совпало с титрами - не поставлено")
     for i, e in enumerate(eps):
         if notes[i]:
             e.note = "; ".join(([e.note] if e.note else []) + notes[i])
