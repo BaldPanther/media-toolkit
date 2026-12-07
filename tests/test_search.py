@@ -111,6 +111,19 @@ def test_part_of_season_counts_in_whole_season():
     assert search.fits(ani, t, [4])
 
 
+def test_pack_with_episode_range_without_total_is_not_whole_last_season():
+    # «1-4 сезоны: 1-70 серии» у сезонов 24 + 11 + 22 + 37 - в 4-м только серии 1-13.
+    t = search.Title(kind=library.TV, tmdb_id=86031, title="Доктор Стоун", year=2019,
+                     seasons=[search.Season(1, 24, 2019), search.Season(2, 11, 2021),
+                              search.Season(3, 22, 2023), search.Season(4, 37, 2025)])
+    p = search.parse_title("Доктор Стоун (1-4 сезоны: 1-70 серии) / Dr. Stone / 2019-2025 / WEBRip (2160p)")
+    assert p["seasons"] == [1, 2, 3, 4] and p["episodes"] == [1, 70, 0]
+    r = search.Release("1" * 40, "x", "m", seasons=p["seasons"], episodes=p["episodes"])
+    search.count_in_season(r, t)
+    assert r.episodes == [1, 13, 37] and not search.complete(r, t, [4])
+    assert search.parse_title("Show / Сезоны: 1-3 / Серии: 1-24")["episodes"] == [1, 24, 0]
+
+
 def test_rank_prefers_episodes_missing_from_library():
     # У вас 24 серии 4-го сезона: выше раздача с 25-й, хоть серий во всех поровну и у
     # первой части сидов больше всех; у частей, что уже есть, - пометка.
@@ -122,6 +135,11 @@ def test_rank_prefers_episodes_missing_from_library():
     ranked = search.rank([first, second, third], _stone(), search.Prefs(), [4], have={4: 24})
     assert ranked[0] is third and third.recommended
     assert "эти серии уже есть" in first.notes and "эти серии уже есть" not in third.notes
+    # Одни лишь серии, что уже есть, - без звёздочки, даже если больше ничего нет.
+    for r in (first, second):
+        r.notes = []
+    assert not any(r.recommended for r in search.rank([first, second], _stone(), search.Prefs(), [4],
+                                                       have={4: 24}))
     # Без медиатеки - как раньше: больше сидов при равном числе серий.
     for r in (first, second, third):
         r.notes = []

@@ -453,10 +453,14 @@ _HDR = re.compile(r"\bhdr(?:10\+?)?\b", re.I)
 # Кодек видео: HEVC (x265), AVC (x264), AV1 — см. CODEC_FACTOR.
 _CODEC = re.compile(r"\b(hevc|h\.?265|x\.?265)\b|\b(avc|h\.?264|x\.?264)\b|\b(av1)\b", re.I)
 _QUALITY = re.compile(r"\b(2160|1080|720|480)[pi]\b|\b(4k|uhd)\b", re.I)
-# «Сезоны: 1-3», «S01-S03». Не «4 сезон: 1-12 серии из 12» — это серии.
+# «Сезоны: 1-3», «S01-S03», «1-4 сезоны». Не «4 сезон: 1-12 серии из 12» — это серии.
 _SEASON_RANGE = re.compile(r"(?:сезон[ыа]?|seasons?)\s*[:.]?\s*(\d{1,2})\s*[-–]\s*(\d{1,2})"
                            r"(?!\d|\s*(?:сери|из\b|of\b))"
-                           r"|\[?s(\d{1,2})\s*[-–]\s*s?(\d{1,2})\]?", re.I)
+                           r"|\[?s(\d{1,2})\s*[-–]\s*s?(\d{1,2})\]?"
+                           r"|\b(\d{1,2})\s*[-–]\s*(\d{1,2})\s*сезон", re.I)
+# Серии без «из»: «(1-4 сезоны: 1-70 серии)», «Серии: 1-24» — сколько всего, не сказано.
+_EPISODE_RANGE = re.compile(r"\b(\d{1,4})\s*[-–]\s*(\d{1,4})\s*(?:сери[ийя]|эпизод)"
+                            r"|сери[ия]\s*:\s*(\d{1,4})\s*[-–]\s*(\d{1,4})", re.I)
 # Часть сезона, вышедшего с перерывом: «4 сезон: 3 часть», «(ТВ-3, Часть 1)», «Научное
 # будущее. Часть 2», «Science Future Part 2», «2nd Cour».
 _PART = re.compile(r"\b(?:часть|part|cour)\s*[:.]?\s*(\d{1,2}|ii|iii|iv)\b"
@@ -510,6 +514,10 @@ def parse_title(text: str) -> dict:
         first = int(m.group(1)) if m.group(1) else last if single else 1
         if 0 < last <= total < 2000:
             out["episodes"] = [first, last, total]
+    elif e := _EPISODE_RANGE.search(text or ""):
+        first, last = (int(n) for n in e.groups() if n)
+        if 0 < first <= last < 2000:
+            out["episodes"] = [first, last, 0]          # всего — из TMDb, см. complete()
     elif b := _BRACKET_EPISODES.search(text or ""):
         first = int(b.group(1))
         last = int(b.group(2) or first)
@@ -527,7 +535,7 @@ def parse_title(text: str) -> dict:
     out["dv_only"] = dv and not hdr
     r = _SEASON_RANGE.search(text or "")
     if r:
-        a, b = (int(r.group(1)), int(r.group(2))) if r.group(1) else (int(r.group(3)), int(r.group(4)))
+        a, b = (int(n) for n in r.groups() if n)
         if 0 < a <= b < 100:
             out["seasons"] = list(range(a, b + 1))
     elif m := _SCENE.search(text or ""):
@@ -1576,6 +1584,7 @@ def rank(releases: list[Release], title: Title, prefs: Prefs, seasons=(), have=N
     раздач выше та, где больше серий, которых там нет. У вас 24 из 37 — третья часть
     сезона (серии 25-37) выше первой (1-12), хоть в ней и столько же серий. Что на диске
     первые серии сезона подряд — допущение: медиатека знает только их число."""
+    had = set()                         # id раздач, все серии которых уже есть
     for r in releases:
         full = complete(r, title, seasons)
         # После любимой озвучки — источник (Remux → BDRip → WEB-DL → WEBRip → HDTV),
@@ -1589,6 +1598,8 @@ def rank(releases: list[Release], title: Title, prefs: Prefs, seasons=(), have=N
         owned = (have or {}).get(max(own), 0) if count and own else 0
         if owned:
             count = max(0, r.episodes[1] - max(r.episodes[0] - 1, owned))
+            if not count:
+                had.add(id(r))
         r.score = (1 if r.stale or r.dead else 0, 0 if russian(r) else 1, 0 if full else 1,
                    -quality_of(r), -count, _picture_rank(r, prefs), _voice_rank(r, prefs.voices),
                    SOURCE_RANK.get(r.source, _UNKNOWN_SOURCE_RANK),
@@ -1613,12 +1624,14 @@ def rank(releases: list[Release], title: Title, prefs: Prefs, seasons=(), have=N
         if title.kind == library.TV and r.episodes and not full:
             r.notes.append("не все серии: " + (f"сезон {max(r.seasons)} - " if len(r.seasons) > 1 else "")
                            + _episodes_text(r))
-            if owned and not count:
+            if id(r) in had:
                 r.notes.append("эти серии уже есть")
         r.recommended = False
         r.why = _why(r, prefs)
     releases.sort(key=lambda r: r.score)
-    best = next((r for r in releases if r.seeds >= 1 and not r.stale and not r.dead), None)
+    # Раздача, где нет ни одной серии, которой нет в медиатеке, - не рекомендация.
+    best = next((r for r in releases if r.seeds >= 1 and not r.stale and not r.dead
+                 and id(r) not in had), None)
     if best is not None:
         best.recommended = True
     return releases
