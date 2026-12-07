@@ -193,12 +193,25 @@ class LibraryTab:
         self.apply_guess(target)
 
     def apply_guess(self, path: Path) -> None:
-        # У одиночного файла фильма расширение в название попасть не должно.
-        name = path.stem if path.is_file() else path.name
-        title, year = library.guess_title_year(name)
+        title, year = library.guess_title_year(self._guess_name(path))
         self.query = title
         self.year = str(year) if year else ""
         self._auto_query = title
+
+    @staticmethod
+    def _guess_name(path: Path) -> str:
+        # У одиночного файла фильма расширение в название попасть не должно.
+        return path.stem if path.is_file() else path.name
+
+    def query_with_group(self, query: str) -> str:
+        """Название вместе с меткой группы в начале имени папки — для повторного поиска,
+        когда без неё TMDb ничего не нашёл («[REC]» — это название). "" — повторять
+        нечего: название вписано вручную или метки в имени не было."""
+        folder = self.folder()
+        if folder is None or query != self._auto_query:
+            return ""
+        full = library.guess_title_year(self._guess_name(folder), keep_group=True)[0]
+        return full if full != query else ""
 
     # ------------------------------------------------------ язык имени --
     def name_choice(self) -> str:
@@ -620,6 +633,7 @@ def find():
         raise UserError("Нет названия", "Впишите название для поиска.")
     year = int(t.year) if t.year.isdigit() else None
     kind = t.kind()
+    with_group = t.query_with_group(query)
     t.st.log.add(f"Поиск в TMDb: {query}" + (f" ({year})" if year else ""))
 
     def work(job):
@@ -628,6 +642,11 @@ def find():
             hits = metadata.search_by_imdb(query, t.settings)
         else:
             hits = metadata.search(kind, query, t.settings, year=year)
+            if not hits and with_group:
+                t.st.log.add(f"Ничего - ищу с меткой в начале имени: {with_group}")
+                hits = metadata.search(kind, with_group, t.settings, year=year)
+                if hits:
+                    t.query = t._auto_query = with_group
         t.hits = hits
         if not hits:
             t.st.log.add("Ничего не найдено - поправьте название или вставьте IMDb-ID (tt…).")

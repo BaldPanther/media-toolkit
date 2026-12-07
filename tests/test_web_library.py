@@ -86,6 +86,38 @@ def test_find_single_hit_loads_info_and_plan(env):
     assert any(r.get("write") and r["next"].endswith("tvshow.nfo") for r in t["rows"])
 
 
+def test_find_retries_with_group_tag(env, monkeypatch):
+    st, c, raw, hits = env
+    tagged = raw.parent / "[REC] Archer [BDRip 1080p]"
+    raw.rename(tagged)
+    asked = []
+
+    def search(kind, q, s, year=None):
+        asked.append(q)
+        return list(hits) if q.startswith("REC]") else []
+
+    monkeypatch.setattr(metadata, "search", search)
+    c.post("/api/path", json={"path": str(tagged)})
+    assert _tab(c)["query"] == "Archer"
+    c.post("/api/library/find", json={})
+    assert st.jobs.wait()
+    assert asked == ["Archer", "REC] Archer"]
+    t = _tab(c)
+    assert t["hit"]["tmdb_id"] == 10283 and t["query"] == "REC] Archer"
+
+
+def test_find_typed_query_is_not_retried(env, monkeypatch):
+    st, c, raw, _ = env
+    tagged = raw.parent / "[Group] Archer"
+    raw.rename(tagged)
+    asked = []
+    monkeypatch.setattr(metadata, "search", lambda kind, q, s, year=None: asked.append(q) or [])
+    c.post("/api/path", json={"path": str(tagged)})
+    c.post("/api/library/find", json={"query": "Арчер"})
+    assert st.jobs.wait()
+    assert asked == ["Арчер"]
+
+
 def test_art_language_choice_and_manual_pick(env):
     st, c, raw, _ = env
     c.post("/api/path", json={"path": str(raw)})

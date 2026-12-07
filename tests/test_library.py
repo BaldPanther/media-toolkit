@@ -417,6 +417,21 @@ def test_junk_inside_junk_folder_moves_with_it(tmp_path):
     assert (extras / "Sample" / "nested" / "deep.txt").is_file()
 
 
+def test_guess_title_year_drops_release_group():
+    # Метка группы в начале имени - не название.
+    assert library.guess_title_year("[Snow-Raws] High School DxD [BDRip 1920x1080 HEVC FLAC]") \
+        == ("High School DxD", None)
+    assert library.guess_title_year("[VCB-Studio].Re.Zero.2016.1080p") == ("Re Zero", 2016)
+    assert library.guess_title_year("[Erai raws] Dr. STONE [1080p]") == ("Dr. STONE", None)
+    # Без букв после скобок - скобки и есть название.
+    assert library.guess_title_year("[REC] 2 (2009)") == library.guess_title_year(
+        "[REC] 2 (2009)", keep_group=True)
+    assert library.guess_title_year("[REC] 2 (2009)")[1] == 2009
+    # Для повторного поиска - с меткой, как раньше.
+    assert library.guess_title_year("[Snow-Raws] High School DxD [BDRip]",
+                                    keep_group=True)[0] == "Snow-Raws] High School DxD"
+
+
 def test_guess_title_year_keeps_abbreviation_dot():
     # «Dr. STONE» — точка сокращения, а не разделитель имени раздачи.
     assert library.guess_title_year("Dr. STONE (2019)") == ("Dr. STONE", 2019)

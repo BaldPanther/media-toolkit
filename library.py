@@ -84,6 +84,10 @@ _RELEASE_TOKEN = re.compile(
     r"atmos|truehd|flac|opus|10bit|8bit|repack|proper|extended|uncut|imax|complete|"
     r"multi|dual|rus|eng|jpn|jap|ukr|sub|subs|hybrid|limited|unrated)$")
 _YEAR_TOKEN = re.compile(r"^[\[(]?((?:19|20)\d{2})[\])]?$")
+# Метка группы, сделавшей релиз, — в квадратных скобках в начале имени: так принято
+# в раздачах аниме («[Snow-Raws] …», «[SubsPlease] …»). К названию тайтла не относится.
+_GROUP_TAG = re.compile(r"^\s*\[[^\]]*\]\s*")
+_LETTER = re.compile(r"[^\W\d_]")
 
 # Действия строки плана.
 A_RENAME = "rename"       # видео/спутник/артефакт переезжает на целевой путь
@@ -180,14 +184,25 @@ def movie_file_name(title: str, year: int | None, ext: str) -> str:
     return title_with_year(title, year) + ext
 
 
-def guess_title_year(name: str) -> tuple[str, int | None]:
+def guess_title_year(name: str, keep_group: bool = False) -> tuple[str, int | None]:
     """Имя папки/файла раздачи → (название для поиска, год).
 
     «Altered.Carbon.S01.2160p.NF.WEBRip.x265…» → («Altered Carbon», None)
     «Deadpool.and.Wolverine.2024.2160p.WEB-DL» → («Deadpool and Wolverine», 2024)
     Разбор обрывается на первом техническом токене: всё, что после него, — параметры
     рипа, а не название.
+
+    Метка группы в начале («[Snow-Raws] High School DxD [BDRip …]» → «High School
+    DxD») отбрасывается, если после неё остаётся название с буквами: «[REC] 2» так
+    и остаётся. Бывают и названия в скобках целиком — поэтому `keep_group`: поиск,
+    которому название без метки ничего не дало, повторяет с ней.
     """
+    if not keep_group:
+        m = _GROUP_TAG.match(name or "")
+        if m:
+            title, year = guess_title_year(name[m.end():], keep_group=True)
+            if _LETTER.search(title):
+                return title, year
     # Точки-разделители заменяем на пробелы, а точку сокращения — нет: в имени
     # раздачи точка идёт вплотную к следующему слову («Altered.Carbon»), а в
     # сокращении за ней стоит пробел («Dr. STONE»).
