@@ -102,7 +102,7 @@ def remove_folder(folder: Path) -> str:
     """Папка тайтла целиком — в корзину накопителя (`.trash` выше по пути, на том же
     диске: переезд мгновенный, а корзину ZimaOS чистит сама), иначе в Корзину системы
     (Windows, macOS), иначе насовсем. → куда делась (для журнала)."""
-    trash = _drive_trash(folder)
+    trash = library.drive_trash(folder)
     if trash is not None:
         dest = trash / folder.name
         if dest.exists():
@@ -118,21 +118,6 @@ def remove_folder(folder: Path) -> str:
             pass
     shutil.rmtree(folder)
     return "насовсем"
-
-
-def _drive_trash(folder: Path) -> Path | None:
-    try:
-        dev = folder.stat().st_dev
-    except OSError:
-        return None
-    for parent in folder.parents:
-        candidate = parent / ".trash"
-        try:
-            if candidate.is_dir() and candidate.stat().st_dev == dev:
-                return candidate
-        except OSError:
-            continue
-    return None
 
 
 class KodiSync:

@@ -1319,6 +1319,23 @@ def delete_files(paths, to_trash: bool = True, stop=None, progress=None) -> list
     return results
 
 
+def drive_trash(folder: Path) -> Path | None:
+    """Корзина накопителя — папка `.trash` выше по пути на том же диске (так у
+    ZimaOS/CasaOS): переезд туда мгновенный, а чистит её сама система. Нет — None."""
+    try:
+        dev = folder.stat().st_dev
+    except OSError:
+        return None
+    for parent in folder.parents:
+        candidate = parent / ".trash"
+        try:
+            if candidate.is_dir() and candidate.stat().st_dev == dev:
+                return candidate
+        except OSError:
+            continue
+    return None
+
+
 def prune_empty_dirs(paths, keep) -> list[Path]:
     """Убирает папки, опустевшие после удаления файлов.
 
