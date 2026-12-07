@@ -264,6 +264,35 @@ def test_flat_sequel_torrent_goes_to_its_season_not_first(env, monkeypatch):
     assert not ap.items["ani"].redo
 
 
+@pytest.mark.parametrize("numbers", [(1, 2), (3, 4)])
+def test_part_of_season_numbered_from_one_shifts_to_its_episodes(env, monkeypatch, numbers):
+    # Сезон из двух частей по две серии, первая уже лежит. Раздача второй части у
+    # AniLiberty нумерует файлы с [01] - это S01E03-04, а не уже имеющиеся S01E01-02.
+    # Сквозные номера ([03], [04]) - как есть, второй раз не сдвигаются.
+    tv, fake, hits = env
+    hits.clear()
+    for n in (1, 2):
+        have = tv / "Show (2026)" / "Season 01" / f"Show - S01E0{n} - Э{n}.mkv"
+        have.parent.mkdir(parents=True, exist_ok=True)
+        have.write_bytes(b"old")
+    info = _info()
+    for n in (3, 4):
+        info.episodes[(1, n)] = metadata.EpisodeInfo(1, n, title=f"Э{n}", title_en=f"Ep {n}")
+    monkeypatch.setattr(metadata, "fetch", lambda kind, tmdb_id, s, **kw: info)
+    root = "Show Part 2 - AniLiberty [WEB-DL 1080p]"
+    fake.add("p2", {f"{root}/Show_Part_2_[0{n}].mkv": 100 for n in numbers})
+    ap = autopilot.Autopilot()
+    ap.expect("p2", library.TV, 1, "Шоу. Часть 2 / Show Part 2 / 2026 / [WEB-DL 1080p][1-2]",
+              seasons=[1], hold=True, shift=(2, 2))
+    ap.tick()
+    item = ap.items["p2"]
+    assert item.status == autopilot.DONE, item.error
+    assert getattr(fake, "priorities", []) == []            # ничего не «уже есть»
+    assert sorted(new for _, new in fake.renamed) == [
+        "Show (2026)/Season 01/Show - S01E03 - Ep 3.mkv",
+        "Show (2026)/Season 01/Show - S01E04 - Ep 4.mkv"]
+
+
 fetched = []           # аргументы metadata.fetch в тестах аниме
 
 

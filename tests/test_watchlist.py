@@ -24,7 +24,8 @@ class FakeAutopilot:
     def __init__(self):
         self.expected, self.added = [], []
 
-    def add(self, magnet, h, kind, tmdb_id, name, wanted=(), pages=(), seasons=(), alts=()):
+    def add(self, magnet, h, kind, tmdb_id, name, wanted=(), pages=(), seasons=(), alts=(),
+            shift=(0, 0)):
         self.added.append((magnet, list(pages)))
         self.seasons = list(seasons)
         self.expect(h, kind, tmdb_id, name, wanted)

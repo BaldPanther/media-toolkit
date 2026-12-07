@@ -124,8 +124,8 @@ class TorrentsTab:
                and (not self.version or self.version in search.versions_of(r.title))]
         sure = [r for r in fit if not self.voice or search.has_voice(r, self.voice)]
         maybe = [r for r in fit if self.voice and not search.has_voice(r, self.voice)]
-        ranked = search.rank(sure, self.title, prefs, self.seasons)
-        rest = search.rank(maybe, self.title, prefs, self.seasons)
+        ranked = search.rank(sure, self.title, prefs, self.seasons, self.have)
+        rest = search.rank(maybe, self.title, prefs, self.seasons, self.have)
         for r in rest:
             r.recommended = False          # ⭐ — только там, где озвучка точно есть
         return ranked + rest
@@ -495,7 +495,7 @@ def search_download():
                         f"Раздача - {autopilot.gb(need)}, свободно на диске - "
                         f"{autopilot.gb(free)}. Всё равно скачать?", yes="Скачать")
     said = _add(t, rel.magnet, rel.hash, kind, t.title.tmdb_id, rel.title, wanted, pages_of(rel),
-                rel.seasons, search.alternatives(rel))
+                rel.seasons, search.alternatives(rel), (rel.shift, rel.shift_upto))
     label = library.title_with_year(t.title.title, t.title.year)
     t.st.log.add(f"Поиск: в qBittorrent добавлено - {label}: {rel.title}")
     return jsonify({"ok": True, "text": said})
@@ -506,14 +506,15 @@ def pages_of(rel: search.Release) -> list[str]:
 
 
 def _add(t: TorrentsTab, magnet: str, h: str, kind: str, tmdb_id: int, name: str,
-         wanted=(), pages=(), seasons=(), alts=()) -> str:
+         wanted=(), pages=(), seasons=(), alts=(), shift=(0, 0)) -> str:
     """В qBittorrent через автоматику. → что сказать; автоматика выключена — Info."""
     qs = qbit.load_settings()
     if not qs.configured():
         raise UserError("qBittorrent не подключён",
                         "Впишите его адрес в «Настройках» → «qBittorrent».")
     try:
-        said = t.autopilot.add(magnet, h, kind, tmdb_id, name, wanted, pages, seasons, alts)
+        said = t.autopilot.add(magnet, h, kind, tmdb_id, name, wanted, pages, seasons, alts,
+                               shift=shift)
     except qbit.QbitError as e:
         raise UserError("qBittorrent не взял раздачу",
                         f"{e}\n\nВозможно, она уже есть в qBittorrent.") from e
@@ -541,7 +542,7 @@ def add_link():
     rel = next((r for r in t.releases if url in pages_of(r)), None)
     if rel is not None and t.title is not None:
         said = _add(t, rel.magnet, rel.hash, t.title.kind, t.title.tmdb_id, rel.title, (),
-                    pages_of(rel), rel.seasons, search.alternatives(rel))
+                    pages_of(rel), rel.seasons, search.alternatives(rel), (rel.shift, rel.shift_upto))
         t.st.log.add(f"Ссылка: в qBittorrent добавлено - {rel.title}")
         return jsonify({"ok": True, "text": said})
     h = search.infohash(url)

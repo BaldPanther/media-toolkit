@@ -220,6 +220,8 @@ class Season:
     number: int
     episodes: int
     year: int | None
+    # Сезон вышел частями с перерывом (`_season_parts`): [(серий, год), …]; одна часть — [].
+    parts: list = field(default_factory=list)
 
 
 @dataclass
@@ -313,6 +315,7 @@ def title_info(kind: str, tmdb_id: int, api_key: str) -> Title:
     t.specials = _specials(d.get("season/0") or {}, tmdb_id, api_key)
     nb = t.numbering = numbering.load(d, tmdb_id, api_key)
     t.seasons = [Season(s.season, s.count, s.year) for s in nb.spans]
+    _season_parts(t, api_key)
     last, nxt = d.get("last_episode_to_air") or {}, d.get("next_episode_to_air") or {}
     if last.get("season_number"):
         t.last_aired = nb.from_tmdb(int(last["season_number"]), int(last.get("episode_number") or 0))
@@ -325,6 +328,47 @@ def title_info(kind: str, tmdb_id: int, api_key: str) -> Title:
         if nb.next[0]:
             t.next_air = nb.next
     return t
+
+
+PART_GAP = 28           # дней без новых серий: дольше — следующая часть сезона
+PART_MIN_SEASON = 16    # серий: сезон короче на части не делится
+
+
+def _day(text) -> datetime | None:
+    try:
+        return datetime.strptime(str(text or ""), "%Y-%m-%d")
+    except ValueError:
+        return None
+
+
+def _season_parts(t: Title, api_key: str) -> None:
+    """Части сезонов, которые выходили с перерывом. «Доктор Стоун: Научное будущее» в
+    TMDb — один 4-й сезон из 37 серий, а вышел тремя частями (12 + 12 + 13, январь 2025 -
+    июнь 2026), и трекеры нумеруют каждую с первой серии: «4 сезон: 3 часть: 1-13 серии
+    из 13» — это серии 25-37 (`_part_episodes`). Части — по датам выхода серий: перерыв
+    дольше `PART_GAP` дней. Сезоны — одним запросом; TMDb не ответил — частей нет."""
+    spans = [sp for sp in t.numbering.spans if sp.count >= PART_MIN_SEASON]
+    if not spans:
+        return
+    try:
+        data = tmdb.seasons(t.tmdb_id, [sp.tmdb_season for sp in spans], api_key)
+    except net.NetError:
+        return
+    for sp in spans:
+        dates = {int(e.get("episode_number") or 0): e.get("air_date")
+                 for e in (data.get(sp.tmdb_season) or {}).get("episodes") or []}
+        parts, prev = [], None
+        for n in range(sp.first, sp.first + sp.count):
+            day = _day(dates.get(n))
+            if not parts or (day and prev and (day - prev).days > PART_GAP):
+                parts.append([0, None])
+            parts[-1][0] += 1
+            if day:
+                parts[-1][1] = parts[-1][1] or day.year
+                prev = day
+        season = t.season(sp.season)
+        if season is not None and len(parts) > 1:
+            season.parts = [tuple(p) for p in parts]
 
 
 def _specials(season0: dict, tmdb_id: int, api_key: str) -> list[Special]:
@@ -374,6 +418,11 @@ class Release:
     types: list[str] = field(default_factory=list)
     trackers: list[list[str]] = field(default_factory=list)   # [[трекер, страница], …]
     episodes: list[int] = field(default_factory=list)          # [первая, последняя, всего]
+    part: int = 0                       # часть сезона из названия: «3 часть», «Part 2» (`_PART`)
+    # Часть сезона со своей нумерацией (`_part_episodes`): к сериям 1…shift_upto в её
+    # файлах прибавить shift — «3 часть: 1-13» у сезона 12 + 12 + 13 — это 25-37.
+    shift: int = 0
+    shift_upto: int = 0
     pack: bool = False                  # «S01» без серий — весь сезон (английская запись)
     stale: bool = False                 # magnet от прежней версии раздачи (см. group)
     dead: bool = False                  # трекер хеша не знает, сидов нет (см. check_alive)
@@ -404,8 +453,14 @@ _HDR = re.compile(r"\bhdr(?:10\+?)?\b", re.I)
 # Кодек видео: HEVC (x265), AVC (x264), AV1 — см. CODEC_FACTOR.
 _CODEC = re.compile(r"\b(hevc|h\.?265|x\.?265)\b|\b(avc|h\.?264|x\.?264)\b|\b(av1)\b", re.I)
 _QUALITY = re.compile(r"\b(2160|1080|720|480)[pi]\b|\b(4k|uhd)\b", re.I)
+# «Сезоны: 1-3», «S01-S03». Не «4 сезон: 1-12 серии из 12» — это серии.
 _SEASON_RANGE = re.compile(r"(?:сезон[ыа]?|seasons?)\s*[:.]?\s*(\d{1,2})\s*[-–]\s*(\d{1,2})"
+                           r"(?!\d|\s*(?:сери|из\b|of\b))"
                            r"|\[?s(\d{1,2})\s*[-–]\s*s?(\d{1,2})\]?", re.I)
+# Часть сезона, вышедшего с перерывом: «4 сезон: 3 часть», «(ТВ-3, Часть 1)», «Научное
+# будущее. Часть 2», «Science Future Part 2», «2nd Cour».
+_PART = re.compile(r"\b(?:часть|part|cour)\s*[:.]?\s*(\d{1,2}|ii|iii|iv)\b"
+                   r"|\b(\d{1,2})(?:-?я|st|nd|rd|th)?\s+(?:часть|part|cour)\b", re.I)
 # Английская запись: «S01», «S01E07», «S01E01-E08», «Season 1».
 _SCENE = re.compile(r"\bs(\d{1,2})(?:[ .]?e(\d{1,3})(?:-?e?(\d{1,3}))?)?\b", re.I)
 _SEASON_WORD = re.compile(r"\bseason[ .]?(\d{1,2})\b", re.I)
@@ -448,7 +503,11 @@ def parse_title(text: str) -> dict:
     m = _EPISODES.search(text or "")
     if m:
         last, total = int(m.group(2)), int(m.group(3))
-        first = int(m.group(1)) if m.group(1) else last
+        # Без диапазона число — сколько серий вышло: «[TV] [12 из 12]» у rutracker и
+        # AniDub — с первой по двенадцатую. Одна серия — «1 серия из 8» (kinozal) и
+        # «[01x05 из 08]» (rutor).
+        single = re.search(r"сери[яю]\b", m.group(0), re.I) or re.search(r"\dx$", text[:m.start(2)])
+        first = int(m.group(1)) if m.group(1) else last if single else 1
         if 0 < last <= total < 2000:
             out["episodes"] = [first, last, total]
     elif b := _BRACKET_EPISODES.search(text or ""):
@@ -485,6 +544,9 @@ def parse_title(text: str) -> dict:
         out["pack"] = True
     elif m := _TV_PART.search(text or ""):
         out["seasons"] = [int(m.group(1) or m.group(2))]
+    if m := _PART.search(text or ""):
+        n = m.group(1) or m.group(2)
+        out["part"] = int(n) if n.isdigit() else _ROMAN.get(n.casefold(), 0)
     return out
 
 
@@ -550,6 +612,7 @@ def _from_jacred(item: dict) -> Release | None:
         types=[str(t) for t in item.get("types") or []],
         trackers=[[str(item.get("tracker") or "?"), str(item.get("url") or "")]],
         episodes=parsed.get("episodes", []),
+        part=parsed.get("part", 0),
     )
     return rel
 
@@ -1240,7 +1303,7 @@ def find(title: Title, sources=None, log=None, seasons=()) -> list[Release]:
         r.seeds_at = r.seeds_at or r.updated
         if title.kind == library.TV and not r.seasons:
             n = sequel_season(r.title, title.names, numbers)
-            r.seasons = [n] if n else []
+            r.seasons = [n] if n else _part_season(r, title)
     # Живость — только у подходящих тайтлу (тип, год): остальные jac.red нашёл по
     # созвучию, их не покажут.
     out = drop_old_versions(
@@ -1305,6 +1368,43 @@ def drop_old_versions(rels: list[Release]) -> list[Release]:
     return [r for r in rels if id(r) not in old]
 
 
+def _part_episodes(rel: Release, season: Season | None) -> bool:
+    """Серии части сезона — в нумерации всего сезона (`Season.parts`): «4 сезон: 3 часть:
+    1-13 серии из 13» у сезона из частей 12 + 12 + 13 — серии 25-37 из 37. Часть — из
+    названия («3 часть», «Part 2»), а без неё — по «из N»: «1-12 серии из 12» у сезона
+    из 37 серий — первая часть такой длины, а не весь сезон. Номера дальше длины части —
+    уже сквозные («13-24 из 37»), их не трогаем."""
+    if season is None or len(season.parts) < 2:
+        return False
+    first, last, total = rel.episodes
+    if total and total >= season.episodes:
+        return False
+    sizes = [n for n, _ in season.parts]
+    if rel.part:
+        part = rel.part
+    elif total in sizes:
+        part = sizes.index(total) + 1
+    else:
+        return False
+    if not 0 < part <= len(sizes) or last > sizes[part - 1]:
+        return False
+    shift = sum(sizes[:part - 1])
+    rel.episodes = [first + shift, last + shift, season.episodes]
+    rel.shift, rel.shift_upto = shift, sizes[part - 1]
+    return True
+
+
+def _part_season(rel: Release, title: Title) -> list[int]:
+    """Сезон раздачи части, где номера сезона нет, — по году части: «Доктор Стоун: Научное
+    будущее. Часть 3 / 2026 / [1-12]» у AniLiberty — третья часть 4-го сезона, она и
+    вышла в 2026. Подходит не один сезон — сезона нет."""
+    if not rel.part or not rel.year:
+        return []
+    hits = [s.number for s in title.seasons
+            if len(s.parts) >= rel.part and s.parts[rel.part - 1][1] == rel.year]
+    return hits if len(hits) == 1 else []
+
+
 def count_in_season(rel: Release, title: Title) -> None:
     """Серии раздачи — в счёт одного сезона, чтобы сравнивать с медиатекой.
 
@@ -1318,6 +1418,8 @@ def count_in_season(rel: Release, title: Title) -> None:
     first, last, total = rel.episodes
     seasons = sorted(rel.seasons)
     tail = title.season(seasons[-1])
+    if len(seasons) == 1 and _part_episodes(rel, tail):
+        return
     if tail is None or not tail.episodes or (total and total <= tail.episodes):
         return
     nb = title.numbering if title.numbering.spans else numbering.regular(
@@ -1364,7 +1466,10 @@ def fits(rel: Release, title: Title, seasons=(), any_year: bool = False) -> bool
             # Год выбранных сезонов и сезонов внутри раздачи: сборник «S01-02»
             # трекеры подписывают годом последнего.
             inside = set(seasons) | set(rel.seasons)
-            inner = {s.year for s in title.seasons if s.year and (not inside or s.number in inside)}
+            # Сезон из частей — и годы частей: третью часть 4-го сезона (2025) трекеры
+            # подписывают 2026.
+            inner = {y for s in title.seasons if not inside or s.number in inside
+                     for y in [s.year, *(year for _, year in s.parts)] if y}
             # Сезон в названии не указан, а сезонов несколько — какой это, подскажет
             # только год: «[1-24] 2023» у аниме — первый сезон, а не третий (2026).
             years = inner if not rel.seasons and seasons and len(title.seasons) > 1 and inner \
@@ -1463,9 +1568,14 @@ def _episodes_text(rel: Release) -> str:
     return text + (f" из {total}" if total else "")
 
 
-def rank(releases: list[Release], title: Title, prefs: Prefs, seasons=()) -> list[Release]:
+def rank(releases: list[Release], title: Title, prefs: Prefs, seasons=(), have=None) -> list[Release]:
     """Лучшие сверху: с русскими дорожками, все серии, качество повыше, картинка
-    под галки, любимая озвучка, сиды. Фильтры (`picture_ok`, качество) — до вызова."""
+    под галки, любимая озвучка, сиды. Фильтры (`picture_ok`, качество) — до вызова.
+
+    `have` — сколько серий каждого сезона уже в медиатеке (`in_library`): среди неполных
+    раздач выше та, где больше серий, которых там нет. У вас 24 из 37 — третья часть
+    сезона (серии 25-37) выше первой (1-12), хоть в ней и столько же серий. Что на диске
+    первые серии сезона подряд — допущение: медиатека знает только их число."""
     for r in releases:
         full = complete(r, title, seasons)
         # После любимой озвучки — источник (Remux → BDRip → WEB-DL → WEBRip → HDTV),
@@ -1475,6 +1585,10 @@ def rank(releases: list[Release], title: Title, prefs: Prefs, seasons=()) -> lis
         # Среди неполных — где больше серий (у сборника — в его последнем сезоне):
         # пять серий третьего сезона лучше сборника на 48 ГБ с одной.
         count = r.episodes[1] - r.episodes[0] + 1 if r.episodes and not full else 0
+        own = r.seasons or (list(seasons) if len(seasons) == 1 else [])
+        owned = (have or {}).get(max(own), 0) if count and own else 0
+        if owned:
+            count = max(0, r.episodes[1] - max(r.episodes[0] - 1, owned))
         r.score = (1 if r.stale or r.dead else 0, 0 if russian(r) else 1, 0 if full else 1,
                    -quality_of(r), -count, _picture_rank(r, prefs), _voice_rank(r, prefs.voices),
                    SOURCE_RANK.get(r.source, _UNKNOWN_SOURCE_RANK),
@@ -1499,6 +1613,8 @@ def rank(releases: list[Release], title: Title, prefs: Prefs, seasons=()) -> lis
         if title.kind == library.TV and r.episodes and not full:
             r.notes.append("не все серии: " + (f"сезон {max(r.seasons)} - " if len(r.seasons) > 1 else "")
                            + _episodes_text(r))
+            if owned and not count:
+                r.notes.append("эти серии уже есть")
         r.recommended = False
         r.why = _why(r, prefs)
     releases.sort(key=lambda r: r.score)
@@ -1531,7 +1647,10 @@ def _why(r: Release, prefs: Prefs) -> str:
     elif not russian(r):
         parts.append("англ.")
     if r.episodes:
-        text = f"{r.episodes[1]}/{r.episodes[2]}" if r.episodes[2] else _episodes_text(r)
+        first, last, total = r.episodes
+        # Как в колонке «Серии»: «12/37», с середины сезона — «25-37/37».
+        text = ((f"{last}/{total}" if first <= 1 else f"{first}-{last}/{total}") if total
+                else _episodes_text(r))
         # У сборника серии посчитаны в его последнем сезоне (`count_in_season`).
         parts.append(f"сезон {max(r.seasons)}: {text}" if len(r.seasons) > 1 else text)
     parts.append(f"{r.seeds} сид.")

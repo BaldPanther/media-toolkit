@@ -394,7 +394,7 @@ class Watcher:
                     "page": r.trackers[0][1] if r.trackers else "", "size": r.size,
                     "pages": pages_of(r), "dub": search.has_voice(r, search.DUB),
                     # Те же файлы под другими хешами — их пустят наперегонки с главной.
-                    "alts": search.alternatives(r)}
+                    "alts": search.alternatives(r), "shift": [r.shift, r.shift_upto]}
                    for r in ranked[:OFFER]]
         w.offer_season = seasons[0] if seasons else 0
         return bool(w.offer)
@@ -442,7 +442,7 @@ class Watcher:
         try:
             said = self.autopilot.add(offer["magnet"], offer["hash"], w.kind, w.tmdb_id,
                                       offer["title"], wanted, pages, offer["seasons"],
-                                      offer.get("alts") or ())
+                                      offer.get("alts") or (), tuple(offer.get("shift") or (0, 0)))
         except qbit.QbitError as e:
             return False, f"qBittorrent не взял раздачу: {e}"
         self.log(f"Слежение: в qBittorrent добавлено - {w.title}: {offer['title']}")

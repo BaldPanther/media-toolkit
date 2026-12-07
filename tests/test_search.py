@@ -52,6 +52,103 @@ def test_parse_title_aniliberty_episodes_in_brackets():
     assert search.parse_title("Show [1-7 из 12] [3]")["episodes"] == [1, 7, 12]
 
 
+def test_parse_title_count_without_range_and_part():
+    # «12 из 12» без диапазона у rutracker и AniDub - двенадцать серий, а не двенадцатая;
+    # одна серия - «серия» словом (kinozal) или «01x05» (rutor).
+    assert search.parse_title("Доктор Стоун [ТВ-4, часть 2] [2025, TV, 12 из 12]")["episodes"] == [1, 12, 12]
+    assert search.parse_title("Монолог фармацевта ТВ-3 [10 из 12]")["episodes"] == [1, 10, 12]
+    assert search.parse_title("Show (1 сезон: 5 серия из 8)")["episodes"] == [5, 5, 8]
+    assert search.parse_title("Пингвин / The Penguin [01x05 из 08] (2024)")["episodes"] == [5, 5, 8]
+    # «4 сезон: 1-12 серии» - серии, а не сезоны 1-12.
+    p = search.parse_title("Доктор Стоун (4 сезон: 1-12 серии из 12) / Dr. Stone: Science Future / 2025")
+    assert p["episodes"] == [1, 12, 12] and p.get("seasons") != list(range(1, 13))
+    assert search.parse_title("Show / Сезоны: 1-3 / Серии: 1-24")["seasons"] == [1, 2, 3]
+    parts = {"Доктор Стоун (4 сезон: 3 часть: 1-13 серии из 13)": 3,
+             "Доктор Стоун: Новый мир (ТВ-3, Часть 1) [11 из 11]": 1,
+             "Доктор Стоун: Научное будущее. Часть 2 / Dr. Stone: Science Future Part 2 / 2025": 2,
+             "Re:Zero kara Hajimeru Isekai Seikatsu 2nd Season Part II": 2,
+             "Show 2nd Cour [01-12]": 2}
+    for text, part in parts.items():
+        assert search.parse_title(text)["part"] == part, text
+    assert "part" not in search.parse_title("Доктор Стоун (4 сезон: 1-12 серии из 12)")
+
+
+def _stone():
+    """«Доктор Стоун»: 4-й сезон TMDb - 37 серий тремя частями, третья вышла в 2026."""
+    return search.Title(kind=library.TV, tmdb_id=86031, title="Доктор Стоун", year=2019,
+                        original="Dr. STONE", names=["Доктор Стоун", "Dr. STONE"],
+                        seasons=[search.Season(3, 22, 2023, [(11, 2023), (11, 2023)]),
+                                 search.Season(4, 37, 2025, [(12, 2025), (12, 2025), (13, 2026)])])
+
+
+def test_part_of_season_counts_in_whole_season():
+    def rel(text, seasons=(4,), year=2025):
+        p = search.parse_title(text)
+        r = search.Release("1" * 40, text, "m", episodes=p.get("episodes", []), part=p.get("part", 0),
+                           seasons=list(seasons), year=year)
+        search.count_in_season(r, _stone())
+        return r
+
+    # «1-12 из 12» у сезона из 37 серий - первая часть, а не весь сезон.
+    first = rel("Доктор Стоун (4 сезон: 1-12 серии из 12) / Dr. Stone: Science Future / 2025")
+    assert first.episodes == [1, 12, 37] and not search.complete(first, _stone(), [4])
+    third = rel("Доктор Стоун (4 сезон: 3 часть: 1-13 серии из 13) / Dr. Stone: Science Future / 2026")
+    assert third.episodes == [25, 37, 37]
+    second = rel("Доктор Стоун [ТВ-4, часть 2] | Dr. Stone: Science Future (2025) [2025, TV, 12 из 12]")
+    assert second.episodes == [13, 24, 37]
+    # Сквозные номера и весь сезон - как есть.
+    assert rel("Доктор Стоун (4 сезон: 13-24 серии из 37)").episodes == [13, 24, 37]
+    assert rel("Доктор Стоун (4 сезон: 1-37 серии из 37)").episodes == [1, 37, 37]
+    # Часть без номера сезона (AniLiberty) - сезон по году части.
+    t = _stone()
+    ani = search.Release("2" * 40, "Доктор Стоун: Научное будущее. Часть 3 / Dr. Stone: Science "
+                         "Future Part 3 / 2026 / [WEB-DL 1080p][HEVC][1-12]", "m", year=2026,
+                         episodes=[1, 12, 0], part=3)
+    ani.seasons = search._part_season(ani, t)
+    search.count_in_season(ani, t)
+    assert ani.seasons == [4] and ani.episodes == [25, 36, 37]
+    # Год третьей части (2026) - год 4-го сезона.
+    assert search.fits(ani, t, [4])
+
+
+def test_rank_prefers_episodes_missing_from_library():
+    # У вас 24 серии 4-го сезона: выше раздача с 25-й, хоть серий во всех поровну и у
+    # первой части сидов больше всех; у частей, что уже есть, - пометка.
+    def rel(h, episodes, seeds):
+        return search.Release(h * 40, f"Доктор Стоун [{h}]", "m", seasons=[4], episodes=episodes,
+                              seeds=seeds, quality=1080, voices=["AniLibria"])
+
+    first, second, third = rel("1", [1, 12, 37], 50), rel("2", [13, 24, 37], 40), rel("3", [25, 36, 37], 6)
+    ranked = search.rank([first, second, third], _stone(), search.Prefs(), [4], have={4: 24})
+    assert ranked[0] is third and third.recommended
+    assert "эти серии уже есть" in first.notes and "эти серии уже есть" not in third.notes
+    # Без медиатеки - как раньше: больше сидов при равном числе серий.
+    for r in (first, second, third):
+        r.notes = []
+    assert search.rank([first, second, third], _stone(), search.Prefs(), [4])[0] is first
+
+
+def test_season_parts_from_air_dates(monkeypatch):
+    import datetime
+    import tmdb
+
+    def weekly(first, count, day):
+        d0 = datetime.date.fromisoformat(day)
+        return {first + i: (d0 + datetime.timedelta(weeks=i)).isoformat() for i in range(count)}
+
+    # Три части по неделе на серию, между частями - месяцы перерыва.
+    dates = weekly(1, 12, "2025-01-09") | weekly(13, 12, "2025-07-10") | weekly(25, 13, "2026-04-02")
+    asked = []
+    monkeypatch.setattr(tmdb, "seasons", lambda tid, numbers, key: asked.append(list(numbers)) or {
+        4: {"episodes": [{"episode_number": n, "air_date": d} for n, d in dates.items()]}})
+    t = search.Title(kind=library.TV, tmdb_id=86031, title="Доктор Стоун", year=2019,
+                     seasons=[search.Season(1, 11, 2019), search.Season(4, 37, 2025)],
+                     numbering=search.numbering.regular([(1, 11, 2019), (4, 37, 2025)]))
+    search._season_parts(t, "k")
+    assert t.season(4).parts == [(12, 2025), (12, 2025), (13, 2026)]
+    assert t.season(1).parts == [] and asked == [[4]]     # короткий сезон не спрашивается
+
+
 def test_sequel_season_number_right_after_title():
     names = ["Cyberpunk: Edgerunners", "Киберпанк: Бегущие по краю", "Киберпанк: Бегущие по краю 2"]
     seasons = [1, 2]
@@ -814,6 +911,7 @@ def test_title_names_include_romaji(monkeypatch):
             {"iso_3166_1": "RU", "title": "Записки аптекаря", "type": ""}]},
         "seasons": [{"season_number": 1, "episode_count": 60}]})
     monkeypatch.setattr(tmdb, "episode_groups", lambda tid, key: [])
+    monkeypatch.setattr(tmdb, "seasons", lambda tid, numbers, key: {})
     t = search.title_info(library.TV, 220542, "k")
     assert t.names == ["Монолог фармацевта", "薬屋のひとりごと", "The Apothecary Diaries",
                        "Kusuriya no Hitorigoto", "Записки аптекаря"]

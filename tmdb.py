@@ -111,6 +111,16 @@ def season(tv_id: int, number: int, api_key: str, language: str = "en-US") -> di
     return _call(f"/tv/{tv_id}/season/{number}", api_key, language=language) or {}
 
 
+def seasons(tv_id: int, numbers, api_key: str) -> dict[int, dict]:
+    """Несколько сезонов со списками серий одним запросом (append_to_response — до 20)."""
+    numbers = list(dict.fromkeys(numbers))[:20]
+    if not numbers:
+        return {}
+    d = _call(f"/tv/{tv_id}", api_key, language="en-US",
+              append_to_response=",".join(f"season/{n}" for n in numbers)) or {}
+    return {n: d.get(f"season/{n}") or {} for n in numbers}
+
+
 def external_ids(kind: str, tmdb_id: int, api_key: str) -> dict:
     """{'imdb_id':…, 'tvdb_id':…}. TVDb-ID нужен для запроса арта в Fanart.tv —
     у него TV-эндпоинт адресуется именно им, а не идентификатором TMDb."""

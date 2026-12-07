@@ -105,6 +105,8 @@ class Item:
     update_step: str = ""          # шаг обновления: "" → «rename» → «check»
     update_since: float = 0.0      # когда запущена перепроверка
     redo: bool = False             # «Заново»: снять прежние «не загружать» перед раскладкой
+    shift: int = 0                 # часть сезона со своей нумерацией (из поиска): к сериям
+    shift_upto: int = 0            #   1…shift_upto в файлах прибавить shift (`_part_shift`)
 
 
 # --------------------------------------------------------------------------- #
@@ -319,19 +321,21 @@ class Autopilot:
 
     def expect(self, torrent_hash: str, kind: str, tmdb_id: int, name: str,
                wanted=(), pages=(), replaces: str = "", seasons=(), hold: bool = False,
-               rivals=()) -> None:
+               rivals=(), shift=(0, 0)) -> None:
         """Раздача добавлена из поиска: тайтл уже известен, опознавать не надо.
         `wanted` — какие сезоны нужны из сборника; файлам остальных — «не загружать».
         `pages` — её страницы на трекерах: по ним узнаётся следующая версия.
         `seasons` — сезоны раздачи по трекеру, `hold` — она ждёт раскладки на паузе.
-        `rivals` — хеши двойников, добавленных с ней наперегонки (см. `_race`)."""
+        `rivals` — хеши двойников, добавленных с ней наперегонки (см. `_race`).
+        `shift` — (прибавить, до какой серии): раздача — часть сезона со своей нумерацией."""
         now = time.time()
         with self._lock:
             self.items[torrent_hash] = Item(torrent_hash, name, kind, tmdb_id=tmdb_id,
                                             wanted=sorted(set(wanted)),
                                             seasons=sorted(set(seasons)), hold=hold,
                                             pages=[p for p in pages if p], replaces=replaces,
-                                            rivals=list(rivals), waiting_since=now, seen=now)
+                                            rivals=list(rivals), waiting_since=now, seen=now,
+                                            shift=shift[0], shift_upto=shift[1])
         self.save()
         self._wake.set()
 
@@ -352,7 +356,7 @@ class Autopilot:
                          and i.status != SKIP and i.seen >= self.last_check - 1), None)
 
     def add(self, magnet: str, torrent_hash: str, kind: str, tmdb_id: int, name: str,
-            wanted=(), pages=(), seasons=(), alts=()) -> str:
+            wanted=(), pages=(), seasons=(), alts=(), shift=(0, 0)) -> str:
         """Раздачу — в qBittorrent с категорией сериалов или фильмов, дальше её ведёт
         автоматика. Новая версия уже скачиваемой раздачи — обновление. → что сказать.
 
@@ -388,7 +392,7 @@ class Autopilot:
                 rivals.append(alt["hash"])
         self.expect(torrent_hash, kind, tmdb_id, name, wanted, pages,
                     replaces=old.hash if old is not None else "", seasons=seasons,
-                    hold=qs.auto and old is None, rivals=rivals)
+                    hold=qs.auto and old is None, rivals=rivals, shift=shift)
         if old is None:
             return "Скачиваю"
         self.log(f"Автоматика: «{name}» - новая версия «{old.name}», обновляю")
@@ -437,7 +441,8 @@ class Autopilot:
                     # именами из раздачи, раскладывать заново. Тайтл и нужные сезоны
                     # от прошлого раза годятся: раздача та же.
                     item = Item(h, item.name, kind, tmdb_id=item.tmdb_id, wanted=item.wanted,
-                                seasons=item.seasons, pages=item.pages)
+                                seasons=item.seasons, pages=item.pages, shift=item.shift,
+                                shift_upto=item.shift_upto)
                 item = item or Item(h, str(item_info.get("name", "")), kind)
                 self.items[h] = item
             item.seen = now
@@ -647,6 +652,7 @@ class Autopilot:
                 single = self._torrent_season(item, full, pack, tmdb_id, meta)
                 tracker = (self._tracker_episodes(item, full, nb, pack, single) if nb.grouped
                            else self._season_episodes(full, pack, single))
+                tracker = self._part_shift(item, full, tracker, single)
                 minis = set() if search.load_prefs().minis else packs.minis(full)
                 if item.redo:
                     # «Заново»: прежние «не загружать» — от прошлой раскладки, нужное
@@ -743,6 +749,31 @@ class Autopilot:
             season, numbers = scan.episodes_of(v)
             if v not in out and numbers and season != 0 and not self._explicit_season(scan, v):
                 out[v] = (single, numbers)
+        return out
+
+    @staticmethod
+    def _part_shift(item: Item, scan, tracker: dict, single: int | None) -> dict:
+        """Раздача — часть сезона со своей нумерацией: «Dr. Stone Science Future 3 -
+        AniLiberty [1-13]» — серии 25-37 4-го сезона, а в файлах «[01]»-«[13]». Без сдвига
+        они легли бы на S04E01-13 — серии первой части, что уже есть, и раздача не
+        скачалась бы вовсе. Сдвиг знает поиск (`search._part_episodes`). Только если все
+        номера в раздаче — в пределах части и одного её сезона: сквозные («S04E25») и
+        сборники — как есть."""
+        if not item.shift or single is None:
+            return tracker
+        local = {}
+        for v in scan.videos:
+            season, numbers = tracker.get(v) or scan.episodes_of(v)
+            if season == 0 or not numbers:
+                continue                    # спецвыпуск, видео без номера — разберёт план
+            if season not in (None, single):
+                return tracker
+            local[v] = numbers
+        if not local or max(n for numbers in local.values() for n in numbers) > item.shift_upto:
+            return tracker
+        out = dict(tracker)
+        for v, numbers in local.items():
+            out[v] = (single, [n + item.shift for n in numbers])
         return out
 
     def _tracker_episodes(self, item: Item, scan, nb, pack=None, single=None) -> dict:
