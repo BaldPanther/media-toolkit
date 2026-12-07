@@ -105,7 +105,14 @@ class AppState:
 
     def apply_scan(self, files, rescan: bool = False) -> None:
         """Новый результат сканирования — вкладкам. rescan: после «Применить»,
-        выбор в вкладках сохраняется."""
+        выбор в вкладках сохраняется.
+
+        Что вкладке нужно досчитать с диска (`prepare_scan`: отдельные дорожки рядом с
+        видео), считается до блокировки — страница тем временем продолжает обновляться."""
+        for tab in list(self.tabs.values()):
+            hook = getattr(tab, "prepare_scan", None)
+            if hook is not None:
+                hook(files)
         with self.lock:
             self.files = files
             for tab in self.tabs.values():

@@ -14,6 +14,7 @@ from flask import Blueprint, current_app, jsonify
 
 import core
 import metaconf
+import mux
 import qbit
 import strip
 from web import replies
@@ -65,9 +66,24 @@ class TracksTab:
         self.strip_keys: set[tuple] = set()          # озвучки, отмеченные на удаление
         self.subs_only_missing = True
         self.subs_status = ""
+        # Отдельные дорожки рядом с видео (mux.py) — по путям файлов скана.
+        self.mux: dict[str, mux.MuxPlan] = {}
+        self._prepared: tuple = (None, {})
 
     # ---------------------------------------------------------- события --
+    def prepare_scan(self, files) -> None:
+        """Отдельные дорожки ищутся на диске (и mkvmerge -J по каждой) — до блокировки
+        состояния (`AppState.apply_scan`); `on_scan` берёт готовое."""
+        self._prepared = (files, self._find_mux(files))
+
+    def _find_mux(self, files) -> dict[str, mux.MuxPlan]:
+        pref = mux.pref_language(metaconf.load_settings().meta_language)
+        return {str(p.file.path): p for p in mux.find(files, pref)}
+
     def on_scan(self, files, rescan: bool) -> None:
+        prepared, plans = self._prepared
+        self.mux = plans if prepared is files else self._find_mux(files)
+        self._prepared = (None, {})
         ok = [f for f in files if not f.error]
         self.total = len(ok)
         self.audio_options, _ = core.aggregate_audio(ok)
@@ -203,6 +219,17 @@ class TracksTab:
         return {"strip": text, "strip_kind": "change", "strip_title": names,
                 "strip_bytes": sp.saved, "strip_approx": sp.saved is not None and sp.approx}
 
+    def _mux_cell(self, f) -> dict:
+        """Колонка «Вшить»: сколько отдельных дорожек войдёт в файл; что именно — в
+        подсказке. Длина озвучки не та — оранжевым, но файл склеивается."""
+        mp = self.mux.get(str(f.path))
+        if mp is None or not mp.todo:
+            return {"mux": "", "mux_kind": "", "mux_title": ""}
+        if mp.warning:
+            return {"mux": f"{mp.summary()} - {mp.warning}", "mux_kind": "warn",
+                    "mux_title": mp.details()}
+        return {"mux": mp.summary(), "mux_kind": "change", "mux_title": mp.details()}
+
     def _rows(self):
         rows, n_change, n_warn = [], 0, 0
         base = Path(self.st.path) if self.st.path else None
@@ -217,7 +244,7 @@ class TracksTab:
             if f.error:
                 rows.append({"file": name, "path": str(f.path), "acur": "", "anew": "",
                              "scur": "", "snew": "", "status": f"ошибка: {f.error}",
-                             "kind": "error", **self._strip_cell(sp)})
+                             "kind": "error", **self._strip_cell(sp), **self._mux_cell(f)})
                 n_warn += 1
                 continue
             if self.audio_key is None:
@@ -248,7 +275,8 @@ class TracksTab:
             rows.append({"file": name, "path": str(f.path),
                          "acur": self._cur_default(f.audio), "anew": anew,
                          "scur": self._cur_default(f.subtitles), "snew": snew,
-                         "status": status, "kind": kind, **self._strip_cell(sp)})
+                         "status": status, "kind": kind, **self._strip_cell(sp),
+                         **self._mux_cell(f)})
         return rows, n_change, n_warn
 
     def _opt_text(self, o: core.Option) -> str:
@@ -308,6 +336,7 @@ class TracksTab:
             "strip_options": self._strip_options() if self.st.files else [],
             "strip_choice": [_option_id(o.key) for o in self.audio_options
                              if o.key in self.strip_keys],
+            "mux": mux.counts(self.mux.values() if self.st.files else []),
         }
 
     def choose(self, audio: str, sub: str) -> None:
@@ -586,6 +615,132 @@ def strip_apply():
         st.apply_scan(files, rescan=True)
 
     job = st.jobs.start("Удаление озвучек", work, on_done=done, tabs=TABS)
+    return jsonify({"job": job.to_dict()})
+
+
+@bp.post("/api/tracks/mux")
+def mux_apply():
+    """«Вшить в MKV»: отдельные озвучки, субтитры и шрифты — внутрь MKV (mux.py), потом
+    отдельные файлы — в корзину. Файл, который или чья дорожка ещё в раздаче
+    qBittorrent, не трогаем — как в «Удалить озвучки»."""
+    t = tab()
+    st = t.st
+    st.jobs.ensure_idle()
+    data = replies.body()
+    files = t.scope(data)
+    plans = [t.mux[str(f.path)] for f in files
+             if str(f.path) in t.mux and t.mux[str(f.path)].todo]
+    if not plans:
+        raise Info("Нечего вшивать", "У этих файлов нет отдельных озвучек и субтитров.")
+    tools, missing = strip.find_tools()
+    if tools is None:
+        raise UserError("MKVToolNix не найден", "Нужны " + ", ".join(missing) + ".")
+
+    def paths_of(plan):
+        return [plan.file.path, *plan.sources]
+
+    owners, qbit_error = t.torrent_owners([p for plan in plans for p in paths_of(plan)])
+    torrents = _quoted(sorted(set(owners.values())))
+    seeding = [plan for plan in plans if any(str(p) in owners for p in paths_of(plan))]
+    todo = [plan for plan in plans if all(plan is not s for s in seeding)]
+    if not todo:
+        raise UserError("Файлы ещё в qBittorrent",
+                        f"Сначала уберите из qBittorrent раздачу {torrents}.\n\n"
+                        "После склейки файлы перестанут совпадать с раздачей, и при "
+                        "перепроверке qBittorrent начнёт докачивать их заново.")
+    if qbit_error:
+        replies.confirm("qbit", "qBittorrent не ответил",
+                        f"{qbit_error}\n\nНе проверить, нет ли этих файлов в раздаче. Если есть, "
+                        "qBittorrent при перепроверке будет докачивать их заново.",
+                        yes="Вшивать всё равно", danger=True)
+
+    c = mux.counts(todo)
+    parts = [f"{name}: {c[key]}" for key, name in
+             (("audio", "озвучки"), ("subs", "субтитры"), ("fonts", "шрифты")) if c[key]]
+    text = f"Вшить в файлы: {len(todo)}{t.scope_phrase(data)}.\nДобавятся {', '.join(parts)}."
+    defaults = mux.default_names(todo)
+    if defaults:
+        text += f"\nПо умолчанию станут: {defaults}."
+    warned = [p for p in todo if p.warning]
+    if warned:
+        text += (f"\n\nДлина озвучки не совпадает с видео в файлах: {len(warned)} "
+                 f"({warned[0].file.path.name}: {warned[0].warning}) - после склейки "
+                 "проверьте, не отстаёт ли звук.")
+    if seeding:
+        text += (f"\n\nЕщё в раздаче qBittorrent (будут пропущены): {len(seeding)} - "
+                 f"сначала уберите раздачу {torrents}.")
+    text += ("\n\nВидео не перекодируется, но каждый файл переписывается целиком. "
+             "Отдельные файлы после склейки уйдут в корзину.")
+    replies.confirm("mux", "Вшить дорожки?", text, yes="Вшить")
+
+    folder, recursive = st.path, st.recursive
+    base = Path(folder) if Path(folder).is_dir() else Path(folder).parent
+    st.log.add(f"ВШИТЬ ОТДЕЛЬНЫЕ ДОРОЖКИ: {len(todo)} файл(ов), {', '.join(parts)}")
+    for plan in seeding:
+        st.log.add(f"  - {plan.file.path.name}: ещё в раздаче qBittorrent - пропущен")
+
+    def work(job):
+        weights = []
+        for plan in todo:
+            try:
+                weights.append(max(1, plan.file.path.stat().st_size))
+            except OSError:
+                weights.append(1)
+        total = sum(weights)
+        done_plans = []
+        for n, plan in enumerate(todo):
+            if job.cancelled():
+                break
+            name = plan.file.path.name
+            before = sum(weights[:n])
+            label = f"{n + 1}/{len(todo)}: {name}"
+            job.progress(before, total, label)
+
+            def waiting(on, name=name, label=label, before=before):
+                if on:
+                    job.progress(before, total, f"{label} · нет доступа к файлу - жду сеть")
+                    st.log.add(f"  ⚠ {name}: пропал доступ к файлу - похоже, отвалилась сеть. "
+                               "Оригинал цел. Жду связь и повторю. Не ждать - «Отмена».")
+                else:
+                    st.log.add(f"  … {name}: связь вернулась, склеиваю заново")
+
+            res = mux.mux_file_retrying(
+                plan, tools,
+                progress=lambda frac, n=n, before=before, label=label: job.progress(
+                    before + frac * weights[n], total, f"{label} · {frac * 100:.0f}%"),
+                cancel=job.cancelled, waiting=waiting)
+            if res.ok:
+                done_plans.append(plan)
+                st.log.add(f"  ✓ {name}: {res.message}")
+            elif res.cancelled:
+                st.log.add(f"  - {name}: {res.message}")
+            else:
+                st.log.add(f"  ✗ {name}: {res.message} - оригинал не тронут")
+        # Отдельные файлы — прочь только у склеенных; шрифты — если они больше не
+        # нужны ни одному ещё не склеенному файлу.
+        done_ids = {id(p) for p in done_plans}
+        left = [p for p in t.mux.values() if id(p) not in done_ids]
+        keep = {f for p in left for f in p.fonts}
+        fonts = {f for p in done_plans for f in p.fonts} - keep
+        sources = [s for p in done_plans for s in p.sources] + sorted(fonts)
+        try:
+            where = mux.dispose(sources, base)
+            if where:
+                st.log.add(f"  Отдельные файлы ({len(sources)}) - {where}")
+        except OSError as e:
+            st.log.add(f"  ✗ отдельные файлы не убраны: {e}")
+        msg = f"Вшито в {len(done_plans)}/{len(todo)} файлах."
+        if job.cancelled():
+            msg = "Отменено. " + msg
+        st.log.add(msg + " Обновляю состояние…")
+        job.summary = msg
+        job.progress(0, 0, "обновляю состояние…")
+        return core.scan_folder(folder, recursive)
+
+    def done(job, files):
+        st.apply_scan(files, rescan=True)
+
+    job = st.jobs.start("Склейка дорожек", work, on_done=done, tabs=TABS)
     return jsonify({"job": job.to_dict()})
 
 

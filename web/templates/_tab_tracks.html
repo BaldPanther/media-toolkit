@@ -59,6 +59,19 @@
     </section>
   </div>
 
+  <!-- Отдельные дорожки: озвучка, субтитры и шрифты лежат рядом с видео отдельными
+       файлами (mux.py). Блок есть, только когда такие нашлись. -->
+  <section class="card strip-bar" x-show="muxOn">
+    <h2>Отдельные дорожки</h2>
+    <span class="small muted" x-text="muxText()"></span>
+    <div class="spacer"></div>
+    <span class="small muted">Kodi отдельную озвучку не видит</span>
+    <button type="button" class="btn" @click="muxApply()" :class="{ 'btn-primary btn-next': muxNext }"
+            :disabled="$store.app.busy || muxCount() === 0">
+      <svg class="icon"><use href="#i-plus"/></svg>Вшить в MKV
+    </button>
+  </section>
+
   <!-- Одной строкой: заголовок, озвучки переключателями, итог и кнопка (переносятся, если тесно). -->
   <section class="card strip-bar">
     <h2>Удалить озвучки</h2>
@@ -127,7 +140,7 @@
           <tr>
             <th class="check-cell"><label class="check"><input type="checkbox" :checked="allSelected()" @change="toggleAll()" title="Выделить все"></label></th>
             <th>Файл</th><th>Аудио сейчас</th><th>→ Новая аудио</th>
-            <th>Субтитры сейчас</th><th>→ Новые субтитры</th><th x-show="stripOn">Удалить</th><th>Статус</th>
+            <th>Субтитры сейчас</th><th>→ Новые субтитры</th><th x-show="stripOn">Удалить</th><th x-show="muxOn">Вшить</th><th>Статус</th>
           </tr>
         </thead>
         <tbody>
@@ -142,9 +155,11 @@
               <td :class="{ 'change-text': r.kind === 'change' && r.snew !== '(не трогаем)', quiet: r.snew === '(не трогаем)' }" x-text="r.snew"></td>
               <td x-show="stripOn" :class="{ 'change-text': r.strip_kind === 'change', 'warn-text': r.strip_kind === 'warn' }"
                   :title="r.strip_title" x-text="r.strip"></td>
-              <!-- «не трогаем» — про дорожки по умолчанию; у файла, из которого удаляются озвучки, не пишем -->
+              <td x-show="muxOn" :class="{ 'change-text': r.mux_kind === 'change', 'warn-text': r.mux_kind === 'warn' }"
+                  :title="r.mux_title" x-text="r.mux"></td>
+              <!-- «не трогаем» — про дорожки по умолчанию; у файла, который пересоберётся, не пишем -->
               <td><span class="badge" :class="badge(r.kind)" x-text="r.status"
-                        x-show="!(r.kind === 'nochange' && r.strip_kind)"></span></td>
+                        x-show="!(r.kind === 'nochange' && (r.strip_kind || r.mux_kind))"></span></td>
             </tr>
           </template>
         </tbody>

@@ -441,3 +441,96 @@ def test_strip_keeps_file_when_default_not_set(env, monkeypatch):
     assert done == ["S01E02.mkv"]
     log = " | ".join(line["text"] for line in st.log.since(0))
     assert "S01E01.mkv: озвучка по умолчанию не сменилась - удаление пропущено" in log
+
+
+# ----------------------------------------------------- отдельные дорожки --
+
+def _mux_env(tmp_path, monkeypatch, st, names=("S01E01", "S01E02")):
+    """Папка как у раздач аниме: видео, рядом .mka с русской озвучкой, в «RUS Subs» -
+    субтитры и шрифты. mkvmerge -J и сама склейка подменены."""
+    import mux
+    import strip
+    show = tmp_path / "Show"
+    files = []
+    for n in names:
+        (show / "RUS Subs" / "fonts").mkdir(parents=True, exist_ok=True)
+        (show / f"{n}.mkv").write_bytes(b"v")
+        (show / f"{n}.mka").write_bytes(n.encode())
+        (show / "RUS Subs" / f"{n}.ass").write_text(
+            f"[Events]\nDialogue: 0,0:00:01.00,0:00:02.00,Default,,0,0,0,,Русская реплика серии {n}",
+            encoding="utf-8")
+        f = _file(f"{n}.mkv")
+        f.path = show / f"{n}.mkv"
+        f.tracks = [t for t in f.tracks if t.language != "rus"]     # русской озвучки нет
+        files.append(f)
+    (show / "RUS Subs" / "fonts" / "arial.ttf").write_bytes(b"font")
+    monkeypatch.setattr(mux, "_probe", lambda p: {
+        "tracks": [{"id": 0, "type": "audio", "codec": "AAC", "properties": {"language": "rus"}}],
+        "container": {"properties": {"duration": 1500_000_000_000}}})
+    monkeypatch.setattr(strip, "find_tools", lambda: (strip.Tools("mkvmerge", "mkvextract"), []))
+    done = []
+
+    def fake(plan, tools, progress=None, cancel=None, waiting=None):
+        done.append(plan.file.path.name)
+        progress(1.0)
+        return mux.MuxResult(True, "вшито")
+
+    monkeypatch.setattr(mux, "mux_file_retrying", fake)
+    st.path = str(show)
+    st.apply_scan(files)
+    return show, files, done
+
+
+def test_mux_found_on_scan_and_shown(env, tmp_path, monkeypatch):
+    st, c = env
+    _mux_env(tmp_path, monkeypatch, st)
+    t = _tab(c)
+    assert t["mux"] == {"files": 2, "audio": 2, "subs": 2, "fonts": 1, "warn": 0}
+    row = t["rows"][0]
+    assert (row["mux"], row["mux_kind"]) == ("+1 аудио, +1 суб.", "change")
+    assert "озвучка [rus] - по умолчанию (S01E01.mka)" in row["mux_title"]
+
+
+def test_mux_asks_runs_disposes_and_rescans(env, tmp_path, monkeypatch):
+    st, c = env
+    show, files, done = _mux_env(tmp_path, monkeypatch, st)
+    after = [_file("S01E01.mkv"), _file("S01E02.mkv")]
+    monkeypatch.setattr(core, "scan_folder", lambda folder, recursive, **kw: after)
+    ask = c.post("/api/tracks/mux", json={}).get_json()["ask"]
+    assert ask["id"] == "mux"
+    assert "Вшить в файлы: 2.\nДобавятся озвучки: 2, субтитры: 2, шрифты: 1." in ask["text"]
+    # Русская озвучка - по умолчанию; полные субтитры к ней не включаются.
+    assert "По умолчанию станут: озвучка «[rus]»." in ask["text"]
+    run = c.post("/api/tracks/mux", json={"answers": {"mux": True}}).get_json()
+    assert run["job"]["title"] == "Склейка дорожек"
+    assert st.jobs.wait() and st.jobs.last.status == "done", st.jobs.last.error
+    assert done == ["S01E01.mkv", "S01E02.mkv"]
+    assert st.jobs.last.summary == "Вшито в 2/2 файлах."
+    # Отдельные файлы убраны, «RUS Subs» опустела и тоже ушла.
+    assert sorted(p.name for p in show.iterdir()) == ["S01E01.mkv", "S01E02.mkv"]
+    assert _tab(c)["mux"]["files"] == 0
+
+
+def test_mux_selected_keeps_shared_fonts(env, tmp_path, monkeypatch):
+    st, c = env
+    show, files, done = _mux_env(tmp_path, monkeypatch, st)
+    c.post("/api/tracks/mux", json={"scope": "sel", "selected": [str(files[0].path)],
+                                    "answers": {"mux": True}})
+    assert st.jobs.wait()
+    assert done == ["S01E01.mkv"]
+    # Шрифты ещё нужны второй серии - остаются, как и её отдельные дорожки.
+    assert (show / "RUS Subs" / "fonts" / "arial.ttf").is_file()
+    assert (show / "S01E02.mka").is_file() and not (show / "S01E01.mka").exists()
+
+
+def test_mux_refuses_files_still_in_qbittorrent(env, tmp_path, monkeypatch):
+    st, c = env
+    show, files, done = _mux_env(tmp_path, monkeypatch, st)
+    import qbit
+    torrent = qbit.Torrent("abc", "Show [BDRip]", "tv", 1.0, tmp_path, show,
+                           [qbit.TorrentFile("Show/S01E02.mka", 1, 1.0)])
+    monkeypatch.setattr(qbit, "torrents_in",
+                        lambda folder, settings, roots: qbit.TorrentFiles(None, [torrent]))
+    ask = c.post("/api/tracks/mux", json={}).get_json()["ask"]
+    assert "Вшить в файлы: 1." in ask["text"]
+    assert "Ещё в раздаче qBittorrent (будут пропущены): 1" in ask["text"]

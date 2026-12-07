@@ -10,10 +10,18 @@ document.addEventListener("alpine:init", () => {
     hasFiles() { return this.rows.length > 0; },
     get stripChoice() { return this.t.strip_choice || []; },
     get stripOn() { return this.stripChoice.length > 0; },
+    // Отдельные дорожки рядом с видео (озвучка .mka, субтитры, шрифты) — их вшить.
+    get muxOn() { return ((this.t.mux || {}).files || 0) > 0; },
+    muxCount() { return this.rows.filter((r) => this.inScope(r) && r.mux_kind).length; },
+    // Сначала вшить: дорожки по умолчанию выбирают уже среди вшитых.
+    get muxNext() {
+      return this.muxCount() > 0 && !this.stripOn && !this.t.audio_choice && !this.t.sub_choice;
+    },
     // Следующий шаг: после сканирования — выбрать в списках, потом «Применить».
     // Отмечены озвучки — «Удалить»: она применяет и выбранное по умолчанию.
     get chooseNext() {
-      return this.hasFiles() && !this.t.audio_choice && !this.t.sub_choice && !this.stripOn;
+      return this.hasFiles() && !this.t.audio_choice && !this.t.sub_choice && !this.stripOn
+        && !this.muxOn;
     },
     get stripNext() { return this.stripOn && this.stripCount("change") > 0; },
     get applyNext() {
@@ -34,6 +42,9 @@ document.addEventListener("alpine:init", () => {
     // Подсказка в нижней панели (папку и сканирование до этого просит каркас).
     get hint() {
       if (!this.hasFiles()) return summaryHint(this.$store.app.workspace);
+      if (this.muxNext) {
+        return nextHint("нажмите «Вшить в MKV».", "Озвучка, субтитры и шрифты окажутся внутри файлов, видео не перекодируется.");
+      }
       if (this.stripNext) {
         return nextHint("нажмите «Удалить отмеченные озвучки».", "Файлы пересоберутся без них, видео не перекодируется.");
       }
@@ -60,6 +71,15 @@ document.addEventListener("alpine:init", () => {
     count(kind) {
       return this.rows.filter((r) => this.inScope(r)
         && (kind === "warn" ? r.kind === "warn" || r.kind === "error" : r.kind === kind)).length;
+    },
+    // «- рядом с видео лежат отдельно: озвучки 18, субтитры 36, шрифты 9».
+    muxText() {
+      const m = this.t.mux || {};
+      const parts = [];
+      if (m.audio) parts.push(`озвучки ${m.audio}`);
+      if (m.subs) parts.push(`субтитры ${m.subs}`);
+      if (m.fonts) parts.push(`шрифты ${m.fonts}`);
+      return `- рядом с видео лежат отдельно: ${parts.join(", ")}`;
     },
     stripCount(kind) { return this.rows.filter((r) => this.inScope(r) && r.strip_kind === kind).length; },
     // Сколько места освободится в файлах «Применять к»; у части нет статистики — «не меньше».
@@ -92,7 +112,8 @@ document.addEventListener("alpine:init", () => {
     },
     // Строка, которую ни «Применить», ни «Удалить» не изменят, — приглушённая.
     dim(r) {
-      return !this.inScope(r) || ((r.kind === "nochange" || r.kind === "ok") && !r.strip_kind);
+      return !this.inScope(r) || ((r.kind === "nochange" || r.kind === "ok") && !r.strip_kind
+        && !r.mux_kind);
     },
 
     badge(kind) {
@@ -110,6 +131,9 @@ document.addEventListener("alpine:init", () => {
       if (on) ids.push(id);
       await api.post("/api/tracks/strip_choice", { ids });
       this.$store.app.loadState();
+    },
+    async muxApply() {
+      await api.post("/api/tracks/mux", this.scopeBody());
     },
     async strip() {
       await api.post("/api/tracks/strip", this.scopeBody());
