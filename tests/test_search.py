@@ -385,13 +385,53 @@ def test_jacred_su_capped_answer_asks_same_name_exactly(monkeypatch):
         if q.get("exact"):
             return {"results": [_api("Война / War [S01] (2026) WEB-DL 1080p", "2" * 40)],
                     "total": 260}, {}
-        return {"results": [_api("Война миров / War of the Worlds (2025) WEB-DL", "1" * 40)],
+        # «Война миров» неточный поиск находит по слову - она не «Война» и отсекается.
+        return {"results": [_api("Война миров / War of the Worlds (2025) WEB-DL", "1" * 40),
+                            _api("Война / War [S01] (2026) WEB-DL 720p", "3" * 40)],
                 "total": 598}, {}
 
     monkeypatch.setattr(search.net, "get_json_headers", fake)
     rels = search._jacred({"type": "jacred", "url": "https://jacred.su", "apikey": "K"}, _war())
     assert calls == [("Война", ""), ("Война", "true"), ("War", "")]
-    assert [r.hash for r in rels] == ["1" * 40, "2" * 40]
+    assert [r.hash for r in rels] == ["3" * 40, "2" * 40]
+
+
+@pytest.mark.parametrize("text, named", [
+    ("Война / War [S01] (2026) WEB-DL 1080p | P | Red Head Sound", True),
+    ("Война 1 сезон (1-8 из 8) / War (2026) WEB-DL", True),
+    ("War.2026.S01E07.1080p.WEBRip.x265-NeoNoir HDR | The Pirate Bay", True),
+    ("[French English] War S01E01 1080p WEB | The Pirate Bay", True),
+    ("Война (2002) WEB-DL 1080p", True),                  # другой год отсечёт фильтр
+    ("Война миров / War of the Worlds (2025) WEB-DL 1080p", False),
+    ("War.of.the.Worlds.2025.1080p.WEB", False),
+    ("Двойная жизнь Ми [S01] (2026) WEB-DL 1080p", False),
+    ("ВЕЛИКАЯ ОТЕЧЕСТВЕННАЯ / The Unknown War (Неизвестная Война)", False),
+    ("Warcraft (2016) BDRip", False),
+])
+def test_named_release_starts_with_title_name(text, named):
+    assert search._named({"title": text}, _war()) is named
+
+
+def test_named_allows_sequel_subtitle_season_and_other_punctuation():
+    stone = search.Title(kind=library.TV, tmdb_id=3, title="Доктор Стоун", year=2019,
+                         original="Dr. STONE", names=["Доктор Стоун", "Dr. STONE"])
+    assert search._named({"title": "Доктор Стоун: Новый мир (ТВ-3, Часть 1) / Dr. Stone: New World"}, stone)
+    assert search._named({"title": "Dr.STONE.S04E28.1080p.WEB.H264-SKYANiME"}, stone)
+    rezero = _rezero()
+    assert search._named({"title": "Re:Zero kara Hajimeru Isekai Seikatsu 4 / Жизнь в альтернативном "
+                                   "мире с нуля [ТВ-4] (19 из 19)"}, rezero)
+    assert search._named({"title": "[SubsPlease] Re:Zero kara Hajimeru Isekai Seikatsu - 05 (1080p)"},
+                         rezero)
+    gun = search.Title(kind=library.MOVIE, tmdb_id=4, title="Голый пистолет 2 1/2. Запах страха",
+                       year=1991, original="The Naked Gun 2½: The Smell of Fear",
+                       names=["Голый пистолет 2 1/2. Запах страха"])
+    assert search._named({"title": "Голый пистолет 2 1/2: Запах страха / The Naked Gun 2 1/2"}, gun)
+    fate = search.Title(kind=library.TV, tmdb_id=5, title="Судьба: Начало", year=2011,
+                        original="Fate/Zero", names=["Fate/Zero"])
+    assert search._named({"title": "Судьба: Начало / Fate/Zero [TV] [1-25 из 25]"}, fate)
+    lupin = search.Title(kind=library.TV, tmdb_id=6, title="Люпен", year=2021, original="Lupin",
+                         names=["Люпен", "Lupin"])
+    assert not search._named({"title": "[MagicStar] Politica Lupin EP03 [WEBDL] [1080p]"}, lupin)
 
 
 def test_jacred_su_exact_failure_keeps_found(monkeypatch):

@@ -563,7 +563,7 @@ def _api_item(r: dict) -> dict:
     """Раздача из ответа api.jacred.su — в полях jac.red, чтобы читать её `_from_jacred`.
     Тип раздачи у него — `categories` («serial», «movie»), те же слова, что `types` jac.red."""
     return {"tracker": r.get("tracker"), "url": r.get("source_url"), "title": r.get("title"),
-            "originalname": r.get("original_name"),
+            "name": r.get("name"), "originalname": r.get("original_name"),
             "size": r.get("size"), "createTime": r.get("created_at"), "sid": r.get("seeders"),
             "pir": r.get("peers"), "magnet": r.get("magnet"), "relased": r.get("year"),
             "videotype": r.get("video_type"), "quality": r.get("quality"),
@@ -665,12 +665,14 @@ def _jacred_api(source: dict, title: Title, log=None, on_found=None) -> list[Rel
     """Раздачи из jacred.su: его API с личным ключом в заголовке (в журнал ключ не
     попадает). Отказ по ключу или лимиту — ошибка источника, без лишних запросов.
 
-    Название спрашивается неточным поиском: он находит и раздачи, где трекер дописал
-    к названию сезон или подзаголовок. Но отдаёт он не больше `JACRED_API_LIMIT` самых
-    сидируемых раздач, а у частого слова их сотни: «Война» — 598 («Война миров», «Война
-    и мир», «Двойная жизнь»), и раздач сериала «Война» (2026) среди первых 120 нет ни
-    одной. Ответ обрезан — то же название ещё и точным поиском: в нём только раздачи,
-    которые так и называются (у «Войны» — 260, сериал среди первых)."""
+    Название спрашивается неточным поиском: он находит и раздачи, где трекер дописал к
+    названию сезон или подзаголовок («Доктор Стоун: Новый мир (ТВ-3)»), и где знаки не
+    те, что в TMDb, — но и чужое со словом названия (его отсекает `_named`). Отдаёт он не
+    больше `JACRED_API_LIMIT` самых сидируемых раздач, а у частого слова их сотни:
+    «Война» — 598 («Война миров», «Война и мир», «Двойная жизнь»), и раздач сериала
+    «Война» (2026) среди первых 120 нет ни одной. Ответ обрезан — то же название ещё и
+    точным поиском: в нём только раздачи, которые так и называются (у «Войны» — 260,
+    сериал среди первых)."""
     key = str(source.get("apikey") or "").strip()
     if not key:
         raise net.NetError("jacred.su: нужен личный ключ - «Настройки» → «Поиск»")
@@ -696,7 +698,8 @@ def _jacred_api(source: dict, title: Title, log=None, on_found=None) -> list[Rel
             for raw in results:
                 item = _api_item(raw) if isinstance(raw, dict) else {}
                 rel = _from_jacred(item)
-                if rel is not None and not _other_title(item, title):
+                if (rel is not None and not _other_title(item, title)
+                        and (exact or _named(item, title))):
                     k = (rel.trackers[0][0], rel.trackers[0][1], rel.hash)
                     if k not in found:
                         found[k] = rel
@@ -777,6 +780,50 @@ def _other_title(item: dict, title: Title) -> bool:
              if _LATIN.search(n) and not _CYRILLIC.search(n)}
     text = _plain(f"{item.get('title') or ''} {item.get('originalname') or ''}")
     return not any(n in text for n in names if n.strip())
+
+
+# Что может идти за названием тайтла, кроме знака: номер или слово сезона («Kusuriya no
+# Hitorigoto 2nd Season», «Монолог фармацевта ТВ-3», «Overlord II», «S01E05», «EP03»), год
+# у англоязычных («War 2026 S01E05»).
+_AFTER_NAME = re.compile(
+    r"\d|[se]p?\d|(?:seasons?|сезоны?|сезона|tv|тв|part|часть|ova|ona|oad|specials?|complete"
+    r"|ii|iii|iv|v|vi|vii|viii|ix|x)\b", re.I)
+# Начало одного из названий раздачи: начало строки или после «/» и «|», без тегов группы
+# («[SubsPlease] …», «[French English] War S01E01»).
+_NAME_START = r"(?:^|[/|])\s*(?:\[[^\]]*\]\s*)*"
+
+
+def _fold(text: str) -> str:
+    return _no_accents(text or "").casefold().replace("ё", "е")
+
+
+def _named(item: dict, title: Title) -> bool:
+    """Раздача неточного поиска называется тайтлом, а не только содержит его слово.
+
+    Неточный поиск jacred.su ищет и внутри слов, и среди чужих названий: по «Война» —
+    «Двойная жизнь Ми» и «Война миров», по «Lupin» — «Politica Lupin», по «The Penguin»
+    — «The Penguin Lessons». Одно из названий раздачи (сначала или после «/», «|»)
+    должно начинаться с названия тайтла, а дальше — конец, знак («Доктор Стоун: Новый
+    мир», «Война (2002)», «Kusuriya no Hitorigoto - 05») или номер сезона («Re:Zero kara
+    Hajimeru Isekai Seikatsu 4», «Монолог фармацевта ТВ-3»), но не другое слово («Война
+    миров», «Люпен III» — уже другой сериал). Знаки внутри названия — любые («Голый
+    пистолет 2 1/2: Запах страха» — это «Голый пистолет 2 1/2. Запах страха» TMDb),
+    точки сценового имени — пробелы («War.of.the.Worlds» — не «War»)."""
+    patterns = []
+    for n in dict.fromkeys([title.title, title.original, *title.names, *title.romaji]):
+        words = re.findall(r"\w+", _fold(n))
+        if words:
+            patterns.append(re.compile(_NAME_START + r"\W*".join(map(re.escape, words))))
+    if not patterns:
+        return True
+    texts = [_fold(str(item.get(k) or "")) for k in ("title", "name", "originalname")]
+    for text in texts:
+        for p in patterns:
+            for m in p.finditer(text):
+                rest = re.sub(r"^[._](?=\w)", " ", text[m.end():]).lstrip()
+                if not rest or not rest[0].isalnum() or _AFTER_NAME.match(rest):
+                    return True
+    return False
 
 
 _TZ = "{http://torznab.com/schemas/2015/feed}"
