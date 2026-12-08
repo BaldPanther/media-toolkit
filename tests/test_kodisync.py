@@ -150,6 +150,42 @@ class FakeKodi:
     def clean(self, directory=""):
         FakeKodi.sent.append(("clean", directory))
 
+    items: list = []          # файлы в медиатеке Kodi (пути Kodi)
+
+    def remove_missing(self, directory, exists):
+        gone = [f for f in FakeKodi.items if f.startswith(directory) and not exists(f)]
+        FakeKodi.items = [f for f in FakeKodi.items if f not in gone]
+        FakeKodi.sent.append(("remove", directory, len(gone)))
+        return len(gone)
+
+
+def test_clean_removes_entries_of_vanished_folder_itself(lib, monkeypatch):
+    # Kodi успел просканировать папку раздачи, раскладка увезла её файлы в папку тайтла:
+    # очистку исчезнувшей папки Kodi 22 пропускает - записи убираются по одной.
+    drive, tv, movies = lib
+    put(tv / "Show (2016)" / "Season 01" / "Show - S01E01.mkv")
+    raw = "smb://nas/media/tv/Show.S01.1080p/"
+    FakeKodi.sent = []
+    FakeKodi.items = [raw + "Show.S01E01.mkv", "smb://nas/media/tv/Show (2016)/Season 01/Show - S01E01.mkv"]
+    monkeypatch.setattr(kodi, "Client", FakeKodi)
+    sync = kodisync.KodiSync(log=lambda text: logs.append(text))
+    logs = []
+    sync.request(tv / "Show.S01.1080p", kodisync.CLEAN)
+    sync.flush([str(tv), str(movies)])
+    assert FakeKodi.sent == [("remove", raw, 1), ("clean", raw)]
+    assert FakeKodi.items == ["smb://nas/media/tv/Show (2016)/Season 01/Show - S01E01.mkv"]
+    assert "убрано записей без файлов: 1" in logs[-1]
+
+
+def test_vanished_drive_removes_nothing(lib, monkeypatch):
+    drive, tv, movies = lib
+    pmap = kodi.PathMap(str(drive), "smb://nas/")
+    exists = kodisync._exists(pmap, [str(tv), str(movies)])
+    assert not exists("smb://nas/media/tv/Gone/E01.mkv")
+    assert exists("smb://other/media/tv/Gone/E01.mkv")          # не наш путь
+    assert kodisync._exists(pmap, [str(drive / "unplugged")])("smb://nas/media/tv/Gone/E01.mkv")
+    assert pmap.to_local("smb://nas/media/tv/Show (2016)/E01.mkv") == tv / "Show (2016)" / "E01.mkv"
+
 
 def test_flush_one_by_one_and_never_whole_library_clean(lib, monkeypatch):
     drive, tv, movies = lib
@@ -179,3 +215,26 @@ def test_library_tab_apply_asks_kodi(lib, monkeypatch):
     old, new = Path("/downloads/Show.S01"), tv / "Show (2016)"
     tab_library._kodi_after(st, old, new)
     assert sync.queue == [["clean", str(old)], ["clean", str(new)], ["scan", str(new)]]
+
+
+def test_client_remove_missing_by_path_prefix(monkeypatch):
+    c = kodi.Client("http://tv:8080")
+    calls = []
+
+    def rpc(method, **params):
+        calls.append((method, params))
+        if method == "VideoLibrary.GetEpisodes":
+            return {"episodes": [{"episodeid": 1, "file": "gone"}, {"episodeid": 2, "file": "gone"},
+                                 {"episodeid": 3, "file": "here"}]}
+        if method == "VideoLibrary.GetMovies":
+            return {"movies": None}
+        if params.get("episodeid") == 2:
+            raise kodi.KodiError("Kodi: Invalid params")       # уже убрана - пропускаем
+        return "OK"
+
+    monkeypatch.setattr(c, "rpc", rpc)
+    assert c.remove_missing("smb://nas/tv/Show/", lambda f: f == "here") == 1
+    assert calls[0][1]["filter"] == {"field": "path", "operator": "startswith",
+                                     "value": "smb://nas/tv/Show/"}
+    assert ("VideoLibrary.RemoveEpisode", {"episodeid": 1}) in calls
+    assert not any(p.get("episodeid") == 3 for m, p in calls if m.startswith("VideoLibrary.Remove"))

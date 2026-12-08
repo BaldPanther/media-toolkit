@@ -655,6 +655,9 @@ class FakeKodi:
     def clean(self, directory=""):
         FakeKodi.sent.append(("clean", directory))
 
+    def remove_missing(self, directory, exists):
+        return 0
+
 
 @pytest.fixture
 def fake_kodi(env, monkeypatch):

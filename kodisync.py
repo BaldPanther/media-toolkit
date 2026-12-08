@@ -188,7 +188,11 @@ class KodiSync:
                 self.queue.remove(item)
                 self._save()
                 return
+            removed = 0
             if op == CLEAN:
+                # Сначала записи без файлов — сами: очистку папки, которой больше нет
+                # (раздача после раскладки), Kodi 22 пропускает (`kodi.remove_missing`).
+                removed = client.remove_missing(target, _exists(pmap, roots))
                 client.clean(target)
             else:
                 client.scan(target)
@@ -205,7 +209,8 @@ class KodiSync:
         self.queue.remove(item)
         self._save()
         what = "очистка" if op == CLEAN else "сканирование"
-        self.log(f"Kodi: {what} - {target or 'вся медиатека'}")
+        self.log(f"Kodi: {what} - {target or 'вся медиатека'}"
+                 + (f", убрано записей без файлов: {removed}" if removed else ""))
 
     # ------------------------------------------------------------ медиатека --
     def check(self, tv_roots, movies_roots, extras_name: str = "Extras", owned=None,
@@ -296,6 +301,20 @@ class KodiSync:
             paths.write_json(path, data)
         except OSError as e:
             self.log(f"⚠ Медиатека: не сохранился снимок: {e}")
+
+
+def _exists(pmap, roots):
+    """`exists(путь Kodi)` для `kodi.remove_missing`: есть ли файл на диске. Путь не из
+    медиатеки программы или её корень сейчас не подключён — «есть»: такую запись не
+    трогаем, иначе отключённый накопитель вычистил бы Kodi целиком."""
+    live = [Path(r) for r in roots if Path(r).is_dir()]
+
+    def exists(kodi_path: str) -> bool:
+        local = pmap.to_local(kodi_path) if pmap else None
+        if local is None or not any(local.is_relative_to(r) for r in live):
+            return True
+        return local.exists()
+    return exists
 
 
 def _title_from(file_key: str, titles: dict) -> str:

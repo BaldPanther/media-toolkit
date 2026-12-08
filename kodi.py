@@ -120,6 +120,27 @@ class Client:
         else:
             self.rpc("VideoLibrary.Clean", showdialogs=False)
 
+    def remove_missing(self, directory: str, exists) -> int:
+        """Убрать из медиатеки серии и фильмы из папки `directory` (путь Kodi), файлов
+        которых больше нет: `exists(путь Kodi)` → False. `VideoLibrary.Clean` с папкой Kodi
+        22 для папки, которой больше нет, не делает ничего (папка раздачи после раскладки:
+        Kodi успел её просканировать) — серии оставались в Kodi вторыми копиями. Запись,
+        которую убрать не вышло, пропускается. → сколько убрано."""
+        removed = 0
+        rule = {"field": "path", "operator": "startswith", "value": directory}
+        for get, key, id_name, remove in (
+                ("VideoLibrary.GetEpisodes", "episodes", "episodeid", "VideoLibrary.RemoveEpisode"),
+                ("VideoLibrary.GetMovies", "movies", "movieid", "VideoLibrary.RemoveMovie")):
+            for item in (self.rpc(get, properties=["file"], filter=rule) or {}).get(key) or []:
+                if exists(str(item.get("file", ""))):
+                    continue
+                try:
+                    self.rpc(remove, **{id_name: item[id_name]})
+                except KodiError:
+                    continue
+                removed += 1
+        return removed
+
     def busy(self) -> bool:
         """Kodi сканирует или чистит медиатеку (`Library.IsScanningVideo`)."""
         result = self.rpc("XBMC.GetInfoBooleans", booleans=["Library.IsScanningVideo"]) or {}
@@ -142,6 +163,14 @@ class PathMap:
             return None
         rest = "/".join(parts[len(prefix):])
         return self.remote.rstrip("/") + "/" + (rest + "/" if rest else "")
+
+    def to_local(self, kodi_path: str) -> Path | None:
+        """Путь Kodi (`smb://nas/share/media/tv/Show/S01E01.mkv`) → путь программы; не
+        под этим префиксом — None."""
+        head = self.remote.rstrip("/") + "/"
+        if not kodi_path.startswith(head):
+            return None
+        return Path(self.local).joinpath(*_segments(kodi_path[len(head):]))
 
 
 def detect_map(sources, local_roots) -> PathMap | None:
