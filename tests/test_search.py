@@ -173,6 +173,23 @@ def test_specials_release_is_not_selected_season():
         assert search.specials_only(search.Release("x", name, "m")) is only, name
 
 
+def test_rank_prefers_size_like_library_over_heavy_remux():
+    # У вас 1-й сезон DxD — 12 серий BDRip HEVC по 0.9 ГБ: Remux 2-го сезона на 115 ГБ
+    # (×6.8 с поправкой на кодек) — ниже BDRip «как ваша», хоть источник и лучше.
+    title = search.Title(library.TV, 1, "High School DxD", 2012, names=["High School DxD"],
+                         seasons=[search.Season(1, 12, 2012), search.Season(2, 12, 2013)])
+    remux = search.Release("1" * 40, "Remux [12 из 12]", "m", seeds=11, quality=1080, source="Remux",
+                           seasons=[2], episodes=[1, 12, 12], size=115 * 2 ** 30)
+    bdrip = search.Release("2" * 40, "BDRip [12 из 12]", "m", seeds=24, quality=1080, source="BDRip",
+                           seasons=[2], episodes=[1, 12, 12], size=14 * 2 ** 30)
+    mine = search.Owned(size=11 * 2 ** 30, episodes=12, codec=search.HEVC)
+    assert round(search.size_ratio(remux, title, mine), 1) == 6.8
+    assert search.rank([remux, bdrip], title, search.Prefs(), [2], mine=mine) == [bdrip, remux]
+    assert bdrip.recommended
+    # Тайтла в медиатеке нет — источник важнее, как раньше.
+    assert search.rank([remux, bdrip], title, search.Prefs(), [2]) == [remux, bdrip]
+
+
 def test_season_parts_from_air_dates(monkeypatch):
     import datetime
     import tmdb

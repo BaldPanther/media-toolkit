@@ -107,6 +107,10 @@ def codec_of(text: str) -> str:
         return ""
     return HEVC if c.group(1) else AVC if c.group(2) else AV1
 LOW_SEEDS = 5
+# Раздача сериала во столько раз и больше тяжелее того, что в медиатеке, на серию (с
+# поправкой на кодек), — в рекомендации ниже раздач размером как ваша, хоть у неё и Remux:
+# к 12 сериям BDRip по 0.9 ГБ не нужен второй сезон Remux на 115 ГБ (решено 08.12.2026).
+HEAVY = 3.0
 
 # «dorama» у jacred.su — в обоих: сериал это или фильм, по ней не понять.
 TV_TYPES = {"serial", "multserial", "docuserial", "anime", "tvshow", "dorama"}
@@ -1707,14 +1711,31 @@ def _episodes_text(rel: Release) -> str:
     return text + (f" из {total}" if total else "")
 
 
-def rank(releases: list[Release], title: Title, prefs: Prefs, seasons=(), have=None) -> list[Release]:
+def size_ratio(rel: Release, title: Title, mine, raw: bool = False) -> float:
+    """Во сколько раз раздача тяжелее того, что в медиатеке (`Owned`): у сериала — на
+    серию, у фильма — файл. С поправкой на кодек (HEVC ×0.6 к вашему AVC — по качеству
+    примерно как ваша), `raw` — без неё. 0 — не сравнить."""
+    n = episode_count(rel, title)
+    per = rel.size // n if n else 0
+    if not per or mine is None or not mine.per_episode:
+        return 0.0
+    if raw:
+        return per / mine.per_episode
+    return avc_equivalent(per, rel.codec) / avc_equivalent(mine.per_episode, mine.codec)
+
+
+def rank(releases: list[Release], title: Title, prefs: Prefs, seasons=(), have=None,
+         mine=None) -> list[Release]:
     """Лучшие сверху: с русскими дорожками, все серии, качество повыше, картинка
     под галки, любимая озвучка, сиды. Фильтры (`picture_ok`, качество) — до вызова.
 
     `have` — сколько серий каждого сезона уже в медиатеке (`in_library`): среди неполных
     раздач выше та, где больше серий, которых там нет. У вас 24 из 37 — третья часть
     сезона (серии 25-37) выше первой (1-12), хоть в ней и столько же серий. Что на диске
-    первые серии сезона подряд — допущение: медиатека знает только их число."""
+    первые серии сезона подряд — допущение: медиатека знает только их число.
+
+    `mine` — что из сериала уже в медиатеке (`library_version`): раздача в `HEAVY` раз
+    тяжелее на серию — после раздач размером как ваша, до источника (Remux, BDRip)."""
     had = set()                         # id раздач, все серии которых уже есть
     for r in releases:
         full = complete(r, title, seasons)
@@ -1733,10 +1754,11 @@ def rank(releases: list[Release], title: Title, prefs: Prefs, seasons=(), have=N
                 had.add(id(r))
         # OVA под выбранным сезоном — ниже всех раздач сезона, даже неполных.
         off = off_season(r, title, seasons)
+        heavy = title.kind == library.TV and size_ratio(r, title, mine) >= HEAVY
         r.score = (1 if r.stale or r.dead else 0, 0 if russian(r) else 1, 1 if off else 0,
                    0 if full else 1,
                    -quality_of(r), -count, _picture_rank(r, prefs), _voice_rank(r, prefs.voices),
-                   SOURCE_RANK.get(r.source, _UNKNOWN_SOURCE_RANK),
+                   1 if heavy else 0, SOURCE_RANK.get(r.source, _UNKNOWN_SOURCE_RANK),
                    0 if r.codec in CODEC_FACTOR else 1, 0 if r.seeds >= 1 else 1, -r.seeds)
         r.notes = []
         if r.stale:

@@ -124,8 +124,8 @@ class TorrentsTab:
                and (not self.version or self.version in search.versions_of(r.title))]
         sure = [r for r in fit if not self.voice or search.has_voice(r, self.voice)]
         maybe = [r for r in fit if self.voice and not search.has_voice(r, self.voice)]
-        ranked = search.rank(sure, self.title, prefs, self.seasons, self.have)
-        rest = search.rank(maybe, self.title, prefs, self.seasons, self.have)
+        ranked = search.rank(sure, self.title, prefs, self.seasons, self.have, self.owned_version)
+        rest = search.rank(maybe, self.title, prefs, self.seasons, self.have, self.owned_version)
         for r in rest:
             r.recommended = False          # ⭐ — только там, где озвучка точно есть
         return ranked + rest
@@ -180,9 +180,8 @@ class TorrentsTab:
         d["vs_library"] = d["vs_raw"] = 0.0
         d["vs_codec"] = False
         if per and mine and mine.per_episode:
-            d["vs_library"] = round(search.avc_equivalent(per, rel.codec)
-                                    / search.avc_equivalent(mine.per_episode, mine.codec), 1)
-            d["vs_raw"] = round(per / mine.per_episode, 1)
+            d["vs_library"] = round(search.size_ratio(rel, self.title, mine), 1)
+            d["vs_raw"] = round(search.size_ratio(rel, self.title, mine, raw=True), 1)
             d["vs_codec"] = (search.CODEC_FACTOR.get(rel.codec, 1.0)
                              != search.CODEC_FACTOR.get(mine.codec, 1.0))
         return d
