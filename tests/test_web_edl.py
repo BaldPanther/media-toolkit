@@ -49,10 +49,99 @@ def test_scan_reads_existing_edl(env):
     t = _tab(c)
     assert [r["se"] for r in t["rows"]] == ["S01E01", "S01E02", "S01E03"]
     row = t["rows"][1]
-    assert row["intro"] == "1:30-3:00" and row["edl"] is True and row["note"] == "из .edl"
+    assert row["intro"] == "1:30-3:00" and row["edl"] is True
+    # Записанное видно отдельно, и пока найденного нет, с рабочим оно совпадает.
+    assert row["intro_edl"] == "1:30-3:00" and row["outro_edl"] == "21:40-22:30"
+    assert row["chg"] == [] and t["diff"] == "" and t["have_diff"] == 0
+    assert t["rows"][0]["intro_edl"] == "-"
     # Титры не доходят до конца файла — значит, конец задан руками.
     assert _ep(st, 1).outro_fixed_end is True
     assert t["outro_end_active"] is True
+
+
+def _fake_detect(found):
+    """detect_season, который кладёт серии заданные тайминги: {номер серии: (интро, титры)}."""
+    def run(eps, fpcalc, ffmpeg, prefer_lang=None, progress=None, stop=None, **kw):
+        for e in eps:
+            intro, outro = found.get(e.episode, (None, None))
+            e.intro = intro or e.intro           # не нашлось - прежнее остаётся
+            if outro:
+                e.outro, e.outro_fixed_end = outro, False
+    return run
+
+
+def test_detect_compared_with_written_edl(env, monkeypatch):
+    """После детекта видно, чем найденное отличается от записанного .edl."""
+    st, c, show, files = env
+    for f in files:
+        edl.write_edl(f.path, edl.Segment(90, 180), edl.Segment(1310, 1400))
+    st.apply_scan(files)
+    c.post("/api/edl/settings", json={"keep_first": False})
+    monkeypatch.setattr(edl, "missing_tools", lambda: [])
+    monkeypatch.setattr(edl, "find_fpcalc", lambda: "fpcalc")
+    monkeypatch.setattr(edl, "find_ffmpeg", lambda: "ffmpeg")
+    monkeypatch.setattr(edl, "detect_season", _fake_detect({
+        1: (edl.Segment(90.4, 180.3), None),                     # меньше секунды - то же самое
+        2: (edl.Segment(92.0, 182.0), edl.Segment(1300, 1395)),  # и интро, и титры другие
+        3: (None, None),                                         # не нашлось - осталось записанное
+    }))
+    c.post("/api/edl/detect", json={"scope": "all"})
+    assert st.jobs.wait() and st.jobs.last.status == "done", st.jobs.last.error
+    assert "Отличается от .edl: интро у 1, титры у 1 (жёлтым)." in st.jobs.last.summary
+    t = _tab(c)
+    assert [r["chg"] for r in t["rows"]] == [[], ["intro", "outro"], []]
+    assert t["diff"] == "Отличается от .edl: интро у 1, титры у 1" and t["have_diff"] == 1
+    row = t["rows"][1]
+    assert row["intro"] == "1:32-3:02" and row["intro_edl"] == "1:30-3:00"
+    assert row["intro_tip"].splitlines() == ["в .edl 1:30-3:00, найдено 1:32-3:02",
+                                             "1:32-3:02 · 90.0 с"]
+    # Титры тянутся до конца файла - сравнивается то, что запишется.
+    assert row["outro_tip"].startswith("в .edl 21:50-23:20, найдено 21:40-23:20")
+    # Пропало у найденного то, что в .edl есть, - тоже отличие.
+    c.post("/api/edl/manual", json={"op": "clear_intro", "scope": "sel", "selected": [str(files[0].path)]})
+    assert _tab(c)["rows"][0]["intro_tip"] == "в .edl 1:30-3:00, теперь нет"
+    # «Вернуть из .edl» по «Применять к»: записанное - обратно в рабочие.
+    c.post("/api/edl/manual", json={"op": "from_file", "scope": "sel", "selected": [str(files[1].path)]})
+    t = _tab(c)
+    assert [r["chg"] for r in t["rows"]] == [["intro"], [], []]
+    assert _ep(st, 1).intro == edl.Segment(90, 180) and _ep(st, 1).outro_fixed_end is False
+    res = c.post("/api/edl/manual", json={"op": "from_file", "scope": "sel",
+                                          "selected": [str(files[2].path)]}).get_json()
+    assert res["message"]["title"] == "Нечего возвращать"
+    c.post("/api/edl/manual", json={"op": "from_file", "scope": "all"})
+    assert _tab(c)["have_diff"] == 0
+
+
+def test_edl_read_without_double_padding(env):
+    """В .edl границы уже с отступами - прочитанные не сдвигаются ими второй раз."""
+    st, c, show, files = env
+    c.post("/api/edl/settings", json={"keep_first": False, "outro_to_end": False,
+                                      "pad": {"intro_start": "-1", "intro_end": "2", "outro_end": "-3"}})
+    edl.write_edl(files[1].path, edl.Segment(89, 182), edl.Segment(1300, 1350))
+    st.apply_scan(files)
+    assert _ep(st, 1).intro == edl.Segment(90, 180) and _ep(st, 1).outro == edl.Segment(1300, 1353)
+    row = _tab(c)["rows"][1]
+    assert row["intro"] == "1:29-3:02" and row["outro"] == "21:40-22:30" and row["chg"] == []
+    # Отступ поменяли - запишется уже не то, что в файле.
+    c.post("/api/edl/settings", json={"pad": {"intro_start": "-3"}})
+    assert _tab(c)["rows"][1]["chg"] == ["intro"]
+
+
+def test_write_and_delete_refresh_written(env, monkeypatch):
+    st, c, show, files = env
+    edl.write_edl(files[0].path, edl.Segment(90, 180), None)
+    st.apply_scan(files)
+    c.post("/api/edl/settings", json={"keep_first": False})
+    c.post("/api/edl/manual", json={"op": "intro", "values": {"intro_start": "1:00", "intro_end": "2:30"},
+                                    "scope": "all"})
+    assert _tab(c)["rows"][0]["chg"] == ["intro"]
+    c.post("/api/edl/write", json={"scope": "all", "answers": {"go": True}})
+    assert st.jobs.wait() and st.jobs.last.status == "done", st.jobs.last.error
+    t = _tab(c)
+    assert t["rows"][0]["intro_edl"] == "1:00-2:30" and t["have_diff"] == 0
+    c.post("/api/edl/delete", json={"scope": "all", "answers": {"go": True}})
+    t = _tab(c)
+    assert [r["intro_edl"] for r in t["rows"]] == ["-", "-", "-"] and t["have_diff"] == 0
 
 
 def test_manual_ops_follow_scope(env):

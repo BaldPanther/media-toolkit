@@ -22,12 +22,13 @@ document.addEventListener("alpine:init", () => {
     get busy() { return this.$store.app.busy; },
     get rows() { return this.t.rows || []; },
     // Следующий шаг: серии есть, а таймингов нет — «Определить автоматически»;
-    // тайминги есть, а .edl у серии ещё нет — «Записать .edl».
+    // тайминги есть, а .edl у серии ещё нет или запишется не то, что в нём, —
+    // «Записать .edl».
     timed(r) { return r.intro !== "-" || r.outro !== "-"; },
     get detectNext() {
       return !!this.t.have_eps && !(this.t.tools_missing || []).length && !this.rows.some((r) => this.timed(r));
     },
-    get writeNext() { return this.rows.some((r) => this.timed(r) && !r.edl); },
+    get writeNext() { return this.rows.some((r) => (this.timed(r) && !r.edl) || r.chg.length > 0); },
     get scanned() {
       const ws = this.$store.app.workspace;
       return !!ws.path && ws.path === ws.scanned_path;
@@ -38,6 +39,10 @@ document.addEventListener("alpine:init", () => {
       if (!this.t.have_eps) return summaryHint(this.$store.app.workspace);
       if (this.detectNext) {
         return nextHint("нажмите «Определить автоматически».", "Программа сама найдёт заставки и титры - только чтение.");
+      }
+      if (this.t.have_diff > 0) {
+        return nextHint("сравните найденное с .edl (отличия жёлтым) и нажмите «Записать .edl».",
+          "Где записанное лучше - выделите эти серии и «Вернуть из .edl».");
       }
       if (this.writeNext) return nextHint("проверьте тайминги в таблице и нажмите «Записать .edl».");
       return '<span class="ok-text">У всех серий с таймингами .edl уже записан.</span>'

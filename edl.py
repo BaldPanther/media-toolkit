@@ -153,6 +153,12 @@ class EpisodeEdl:
 
     audio_langs: list[str] = field(default_factory=list)  # языки аудиодорожек по порядку
 
+    # Что лежит в .edl рядом с серией — готовые границы, с отступами, как в файле. С ними
+    # страница сравнивает то, что запишется (`planned_segments`). Все три None — .edl нет.
+    file_recap: Segment | None = None
+    file_intro: Segment | None = None
+    file_outro: Segment | None = None
+
     @classmethod
     def from_path(cls, path, duration: float | None = None,
                   audio_langs: list[str] | None = None) -> "EpisodeEdl":
@@ -296,13 +302,19 @@ def final_outro(ep: EpisodeEdl, padding: Padding,
     return outro
 
 
+def planned_segments(ep: EpisodeEdl, padding: Padding, keep_first_intro: bool,
+                     outro_to_end: bool = True):
+    """Что запишется в .edl серии: (recap, intro, outro) — с отступами и фичей первой серии."""
+    intro = apply_padding(effective_intro(ep, keep_first_intro),
+                          padding.intro_start, padding.intro_end, ep.duration)
+    return ep.recap, intro, final_outro(ep, padding, outro_to_end)
+
+
 def build_and_write(ep: EpisodeEdl, padding: Padding, keep_first_intro: bool,
                     outro_to_end: bool = True) -> Path | None:
     """Применяет padding + фичу первой серии и пишет .edl для одной серии."""
-    intro = apply_padding(effective_intro(ep, keep_first_intro),
-                          padding.intro_start, padding.intro_end, ep.duration)
-    outro = final_outro(ep, padding, outro_to_end)
-    return write_edl(ep.path, intro, outro, ep.recap)
+    recap, intro, outro = planned_segments(ep, padding, keep_first_intro, outro_to_end)
+    return write_edl(ep.path, intro, outro, recap)
 
 
 # --------------------------------------------------------------------------- #

@@ -126,6 +126,40 @@ def _seg_txt(seg) -> str:
     return f"{fmt_time(seg.start)}-{fmt_time(seg.end)}" if seg else "-"
 
 
+# Расхождение с записанным .edl меньше этого — не отличие: найденное по кадрам и
+# записанное по звуку или руками расходятся на доли секунды и там, где совпали.
+DIFF_S = 1.0
+KINDS = ("recap", "intro", "outro")
+KIND_LABEL = {"recap": "recap", "intro": "интро", "outro": "титры"}
+
+
+def differs(now, was) -> bool:
+    """Запишется не то, что лежит в .edl: кусок появился, пропал или сдвинулся больше DIFF_S."""
+    if now is None or was is None:
+        return (now is None) != (was is None)
+    return abs(now.start - was.start) > DIFF_S or abs(now.end - was.end) > DIFF_S
+
+
+def _diff_tip(now, was) -> str:
+    """«в .edl 1:30-3:00, найдено 1:32-3:02» — подсказка у отличающейся ячейки."""
+    return (f"в .edl {_seg_txt(was) if was else 'нет'}, "
+            + (f"найдено {_seg_txt(now)}" if now else "теперь нет"))
+
+
+def diff_text(counts: dict) -> str:
+    """«Отличается от .edl: интро у 3, титры у 5» — пусто, если отличий нет."""
+    parts = [f"{KIND_LABEL[k]} у {counts[k]}" for k in ("intro", "outro", "recap") if counts.get(k)]
+    return "Отличается от .edl: " + ", ".join(parts) if parts else ""
+
+
+def _unpad(seg, pad_start: float, pad_end: float):
+    """Обратное `edl.apply_padding`: граница из .edl → рабочая, без отступа сезона."""
+    if seg is None:
+        return None
+    start, end = max(0.0, seg.start - pad_start), seg.end - pad_end
+    return edl.Segment(start, end) if end > start else seg
+
+
 # Ключи сортировки таблицы — по одному на колонку. Сортируется сам список
 # серий, поэтому порядок переживает перерисовку после каждой правки.
 _SORT_KEYS = {
@@ -133,7 +167,9 @@ _SORT_KEYS = {
     "se": lambda e: (e.season is None, e.season or 0, e.episode or 0),
     "recap": lambda e: (e.recap is None, e.recap.end if e.recap else 0.0),
     "intro": lambda e: (e.intro is None, e.intro.start if e.intro else 0.0),
+    "intro_edl": lambda e: (e.file_intro is None, e.file_intro.start if e.file_intro else 0.0),
     "outro": lambda e: (e.outro is None, e.outro.start if e.outro else 0.0),
+    "outro_edl": lambda e: (e.file_outro is None, e.file_outro.start if e.file_outro else 0.0),
     "edl": lambda e: not edl.has_external_edl(e.path),
     "ch": lambda e: -e.chapters,
     "tail": lambda e: -(e.tail or 0.0) if trim.needs_trim(e.tail) else 0.0,
@@ -224,23 +260,16 @@ class EdlTab:
             e = edl.EpisodeEdl.from_path(f.path, duration=f.duration, audio_langs=file_langs)
             e.chapters = f.chapters
             e.tail = trim.tail_seconds(f.tracks)
+            # Записанное читается заново при каждом скане: с ним сравнивается найденное.
+            e.file_recap, e.file_intro, e.file_outro = edl.read_edl(f.path)
             old = prev.get(str(f.path))
             if old:
                 e.intro, e.outro, e.recap, e.note = old.intro, old.outro, old.recap, old.note
                 e.outro_fixed_end, e.check = old.outro_fixed_end, old.check
-            elif edl.has_external_edl(f.path):
-                # Свежий скан: подхватываем тайминги из уже записанного .edl —
-                # можно править вручную без повторного детекта. В файле лежат
-                # финальные значения (отступы уже применены при записи), поэтому
-                # ненулевые отступы лягут поверх них ещё раз.
-                e.recap, e.intro, e.outro = edl.read_edl(f.path)
-                if e.recap or e.intro or e.outro:
-                    e.note = "из .edl"
-                # Титры, не доходящие до конца файла, кто-то задал руками — иначе
-                # их дотянули бы до самого конца. Не пометив это, следующая запись
-                # растянула бы их обратно и съела сцену после титров.
-                if e.outro and e.duration and e.outro.end < e.duration - edl.END_EPS:
-                    e.outro_fixed_end = True
+            else:
+                # Свежий скан: рабочие тайминги — из уже записанного .edl, можно
+                # править вручную без повторного детекта.
+                self.from_file(e)
             eps.append(e)
         self.eps = eps
         # Список пересобран в порядке скана — прежняя сортировка к нему не относится.
@@ -251,6 +280,41 @@ class EdlTab:
         self.update_status()
 
     # ----------------------------------------------------------- помощники --
+    def from_file(self, e: edl.EpisodeEdl) -> None:
+        """Записанное в .edl → в рабочие тайминги, так что запись даст тот же файл.
+
+        В файле лежат готовые границы, с отступами сезона, а рабочие — без них:
+        отступы ложатся при записи. Поэтому здесь они вычитаются, иначе легли бы
+        второй раз.
+        """
+        pad = self.padding()
+        e.recap = e.file_recap
+        e.intro = _unpad(e.file_intro, pad.intro_start, pad.intro_end)
+        out = e.file_outro
+        # Титры, не доходящие до конца файла, кто-то задал руками — иначе их дотянули
+        # бы до самого конца. Не пометив это, следующая запись растянула бы их обратно
+        # и съела сцену после титров.
+        e.outro_fixed_end = bool(out and e.duration and out.end < e.duration - edl.END_EPS)
+        e.outro = _unpad(out, pad.outro_start, pad.outro_end if e.outro_fixed_end else 0.0)
+
+    def planned(self, e: edl.EpisodeEdl):
+        """(recap, intro, outro), которые запишутся в .edl серии."""
+        return edl.planned_segments(e, self.padding(), self.keep_first, self.outro_to_end)
+
+    def changes(self, e: edl.EpisodeEdl, planned=None) -> list[str]:
+        """Что у серии запишется иначе, чем лежит в её .edl. Нет .edl — сравнивать не с чем."""
+        if not (e.file_recap or e.file_intro or e.file_outro):
+            return []
+        now = dict(zip(KINDS, planned or self.planned(e)))
+        return [k for k in KINDS if differs(now[k], getattr(e, f"file_{k}"))]
+
+    def diff_counts(self, eps) -> dict:
+        counts = dict.fromkeys(KINDS, 0)
+        for e in eps:
+            for k in self.changes(e):
+                counts[k] += 1
+        return counts
+
     def by_path(self, path) -> edl.EpisodeEdl:
         ep = next((e for e in self.eps if str(e.path) == str(path)), None)
         if ep is None:
@@ -348,18 +412,31 @@ class EdlTab:
         for e in self.eps:
             se = (f"S{e.season:02d}E{e.episode:02d}"
                   if e.season is not None and e.episode is not None else "-")
-            intro_eff = edl.apply_padding(edl.effective_intro(e, keep),
-                                          pad.intro_start, pad.intro_end, e.duration)
-            outro_eff = edl.final_outro(e, pad, to_end)
+            planned = edl.planned_segments(e, pad, keep, to_end)
+            _, intro_eff, outro_eff = planned
             first = keep and edl.is_first_of_season(e) and e.intro is not None
+            chg = self.changes(e, planned)
+
+            def tip(kind, now, exact):
+                # Отличие от .edl — первой строкой, точные границы — второй.
+                lines = [_diff_tip(now, getattr(e, f"file_{kind}"))] if kind in chg else []
+                return "\n".join(lines + ([exact] if exact else []))
+
             out.append({
                 "path": str(e.path), "file": e.path.name, "se": se,
                 "recap": f"0:00-{fmt_time(e.recap.end)}" if e.recap else "-",
+                "recap_tip": tip("recap", e.recap, ""),
                 "intro": "показ (1-я серия)" if first else _seg_txt(intro_eff),
-                "intro_tip": _seg_tip(e.intro if first else intro_eff),
+                "intro_tip": tip("intro", intro_eff, _seg_tip(e.intro if first else intro_eff)),
                 "first": first,
+                "intro_edl": _seg_txt(e.file_intro),
+                "intro_edl_tip": _seg_tip(e.file_intro),
                 "outro": _seg_txt(outro_eff),
-                "outro_tip": _seg_tip(outro_eff),
+                "outro_tip": tip("outro", outro_eff, _seg_tip(outro_eff)),
+                "outro_edl": _seg_txt(e.file_outro),
+                "outro_edl_tip": _seg_tip(e.file_outro),
+                # Запишется не то, что в .edl, — ячейка жёлтая («изменится»).
+                "chg": chg,
                 "edl": edl.has_external_edl(e.path),
                 "ch": e.chapters,
                 # Пусто — хвоста нет или его не видно (у файла нет статистики дорожек).
@@ -381,6 +458,8 @@ class EdlTab:
             "lengths": self.lengths(),
             "have_eps": bool(self.eps),
             "have_files": sum(1 for r in rows if r["edl"]),
+            "diff": diff_text(self.diff_counts(self.eps)),
+            "have_diff": sum(1 for r in rows if r["chg"]),
             "have_chapters": sum(1 for e in self.eps if e.chapters),
             "tools_missing": missing,
             "tools_hint": edl.install_hint(missing) if missing else "",
@@ -551,6 +630,18 @@ def manual():
             ep.intro = ep.outro = ep.recap = None
             ep.outro_fixed_end = False
         log(f"Сброшены интро/титры/recap у {len(eps)} серий.")
+    elif op == "from_file":
+        # Записанное → в рабочие: где найденное хуже того, что уже лежит в .edl.
+        back = [ep for ep in eps if t.changes(ep)]
+        if not back:
+            raise Info("Нечего возвращать",
+                       "У этих серий то, что запишется, не отличается от записанного в .edl."
+                       if any(ep.file_recap or ep.file_intro or ep.file_outro for ep in eps)
+                       else "У этих серий нет .edl.")
+        for ep in back:
+            t.from_file(ep)
+        n = len(back)
+        log(f"Возвращено из .edl у {n} {_plural(n, 'серии', 'серий', 'серий')}.")
     else:
         raise UserError("Неизвестное действие", op)
     return _ok()
@@ -817,7 +908,9 @@ def detect():
         else:
             # Recap детект ставит сам, только когда нашёл заставку канала в начале файла.
             rc = f", recap {stats['recap']}/{n}" if stats.get("recap") else ""
-            msg = f"Детект готов: интро {fi}/{n}, титры {fo}/{n}{rc}.{exact}{cached}"
+            diff = diff_text(t.diff_counts(scope))
+            diff = f" {diff} (жёлтым)." if diff else ""
+            msg = f"Детект готов: интро {fi}/{n}, титры {fo}/{n}{rc}.{diff}{exact}{cached}"
             if look:
                 msg += f" Посмотрите глазами: {look} (заметка оранжевым)."
         st.log.add(msg + ("" if job.cancelled() or look else " Проверьте таблицу и при нужде поправьте."))
@@ -940,7 +1033,11 @@ def delete_edl():
     replies.confirm("go", "Удаление .edl",
                     f"Удалить {len(existing)} файлов .edl - по {t.scope_phrase(data)}?",
                     yes="Удалить", danger=True)
-    n = sum(1 for e in existing if edl.delete_edl(e.path))
+    n = 0
+    for e in existing:
+        if edl.delete_edl(e.path):
+            e.file_recap = e.file_intro = e.file_outro = None
+            n += 1
     t.st.log.add(f"Удалено .edl: {n}.")
     return _ok()
 
@@ -1087,6 +1184,8 @@ def _run_edl(t: EdlTab, scope, pad, keep, to_end, tools, to_trim, prepared):
             name = ep.path.name
             if run.edl:
                 tally["edl"] += 1
+                # Записанное теперь такое — отличий от .edl у серии больше нет.
+                ep.file_recap, ep.file_intro, ep.file_outro = edl.read_edl(ep.path)
                 log(f"  ✓ {run.edl.name}")
             elif run.edl_error:
                 tally["edl_failed"] += 1
