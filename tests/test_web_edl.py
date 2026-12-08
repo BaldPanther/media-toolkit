@@ -126,7 +126,7 @@ def test_sort_toggles_direction(env):
     assert [r["se"] for r in t["rows"]] == ["S01E03", "S01E02", "S01E01"]
 
 
-def test_detect_runs_by_season_and_snapshots(env, monkeypatch):
+def test_detect_runs_by_season(env, monkeypatch):
     st, c, show, files = env
     st.apply_scan(files)
     monkeypatch.setattr(edl, "missing_tools", lambda: [])
@@ -154,7 +154,6 @@ def test_detect_runs_by_season_and_snapshots(env, monkeypatch):
     assert "интро 3/3" in st.jobs.last.summary
     assert "По кадрам сверено границ: 5 из 6" in st.jobs.last.summary
     assert "Посмотрите глазами: 1" in st.jobs.last.summary
-    assert _ep(st, 0).local_intro == edl.Segment(60.04, 150.05)
     rows = _tab(c)["rows"]
     assert rows[1]["warn"] is True and rows[0]["warn"] is False
     assert rows[1]["intro"] == "1:00-2:30"                       # в таблице — целые секунды

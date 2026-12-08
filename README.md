@@ -56,7 +56,6 @@ Media Toolkit делает всё это для целого сериала ил
 - пишет `.edl`, по которому Kodi пропускает их без аддонов, а IINA — с плагином
   [iina-edl-skip](https://github.com/BaldPanther/iina-edl-skip);
 - пишет ту же разметку главами MKV — их видят mpv, VLC и другие плееры;
-- берёт готовые тайминги из AniSkip и TheIntroDB;
 - позволяет поправить границы вручную, сверяясь с кадрами;
 - чинит релизы, где звук длиннее видео и Kodi после титров показывает чёрный экран.
 
@@ -258,8 +257,8 @@ python app.py            # откроет страницу в браузере
   сезоны.
 - [Дорожки и субтитры](docs/tracks.md) — озвучка по умолчанию, удаление озвучек,
   русские субтитры.
-- [Пропуск заставок](docs/edl.md) — автоопределение, ручная правка, главы, IINA, онлайн-базы,
-  хвост звука.
+- [Пропуск заставок](docs/edl.md) — автоопределение, сравнение с записанным `.edl`, ручная
+  правка, главы, IINA, хвост звука.
 - [Торренты](docs/torrents.md) — поиск раздач, слежение, автоматика qBittorrent.
 - [Технические подробности](docs/technical.md) — запуск из исходников, как всё
   устроено, тесты, файлы проекта.
@@ -271,7 +270,6 @@ python app.py            # откроет страницу в браузере
 This product uses the TMDB API but is not endorsed or certified by TMDB.
 Метаданные и картинки — [The Movie Database (TMDB)](https://www.themoviedb.org/),
 дополнительные картинки — [Fanart.tv](https://fanart.tv/), рейтинги —
-[OMDb](https://www.omdbapi.com/), тайминги заставок — [AniSkip](https://aniskip.com/) и
-[TheIntroDB](https://theintrodb.org/), деление аниме на сезоны и вспомогательные данные
+[OMDb](https://www.omdbapi.com/), деление аниме на сезоны и вспомогательные данные
 о сериях, постеры сезонов, которых нет у TMDb и Fanart.tv, — [TVmaze](https://www.tvmaze.com/) (CC BY-SA) и [Jikan](https://jikan.moe/)
 (MyAnimeList). Ключи API у каждого пользователя свои.

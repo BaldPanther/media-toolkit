@@ -19,7 +19,7 @@ _HERE = Path(__file__).resolve().parent
 
 def _modules():
     import artwork, chapters, core, edl, fanart, library, metaconf, metadata  # noqa: F401, E401
-    import net, nfo, omdb, online, paths, pipeline, subs, tmdb, trim  # noqa: F401, E401
+    import net, nfo, omdb, paths, pipeline, subs, tmdb, trim  # noqa: F401, E401
     return "ok"
 
 

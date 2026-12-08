@@ -1,7 +1,7 @@
 """Вкладка «Пропуск заставок (EDL)»: детект, ручная правка, запись .edl и глав.
 
 Логика — в `edl` (детект, .edl, кадры), `pipeline` (серия за серией: хвост →
-.edl → главы), `chapters`, `trim`, `online`. Здесь список серий с таймингами,
+.edl → главы), `chapters`, `trim`. Здесь список серий с таймингами,
 настройки пропуска, «Применять к», подтверждения и запуск в фоне.
 """
 from __future__ import annotations
@@ -133,13 +133,11 @@ _SORT_KEYS = {
     "se": lambda e: (e.season is None, e.season or 0, e.episode or 0),
     "recap": lambda e: (e.recap is None, e.recap.end if e.recap else 0.0),
     "intro": lambda e: (e.intro is None, e.intro.start if e.intro else 0.0),
-    "intro_on": lambda e: (e.online_intro is None, e.online_intro.start if e.online_intro else 0.0),
     "outro": lambda e: (e.outro is None, e.outro.start if e.outro else 0.0),
-    "outro_on": lambda e: (e.online_outro is None, e.online_outro.start if e.online_outro else 0.0),
     "edl": lambda e: not edl.has_external_edl(e.path),
     "ch": lambda e: -e.chapters,
     "tail": lambda e: -(e.tail or 0.0) if trim.needs_trim(e.tail) else 0.0,
-    "note": lambda e: "; ".join(x for x in (e.note, e.online_note) if x).casefold(),
+    "note": lambda e: e.note.casefold(),
 }
 
 
@@ -161,7 +159,6 @@ class EdlTab:
         self.chapters_with_edl = False
         self.chapters_force = False
         self.status = "Серии появятся после сканирования папки."
-        self.online_status = ""
         self.frames: dict[str, dict] = {}
         self.load_settings()
 
@@ -231,11 +228,6 @@ class EdlTab:
             if old:
                 e.intro, e.outro, e.recap, e.note = old.intro, old.outro, old.recap, old.note
                 e.outro_fixed_end, e.check = old.outro_fixed_end, old.check
-                e.local_intro, e.local_outro, e.local_recap = \
-                    old.local_intro, old.local_outro, old.local_recap
-                e.online_intro, e.online_outro, e.online_recap = \
-                    old.online_intro, old.online_outro, old.online_recap
-                e.online_note = old.online_note
             elif edl.has_external_edl(f.path):
                 # Свежий скан: подхватываем тайминги из уже записанного .edl —
                 # можно править вручную без повторного детекта. В файле лежат
@@ -257,9 +249,6 @@ class EdlTab:
         if self.track != EDL_TRACK_AUTO and self.track not in self.langs:
             self.track = EDL_TRACK_AUTO
         self.update_status()
-
-    def on_path_changed(self, path: str) -> None:
-        self.online_status = ""
 
     # ----------------------------------------------------------- помощники --
     def by_path(self, path) -> edl.EpisodeEdl:
@@ -369,15 +358,13 @@ class EdlTab:
                 "intro": "показ (1-я серия)" if first else _seg_txt(intro_eff),
                 "intro_tip": _seg_tip(e.intro if first else intro_eff),
                 "first": first,
-                "intro_on": _seg_txt(e.online_intro),
                 "outro": _seg_txt(outro_eff),
                 "outro_tip": _seg_tip(outro_eff),
-                "outro_on": _seg_txt(e.online_outro),
                 "edl": edl.has_external_edl(e.path),
                 "ch": e.chapters,
                 # Пусто — хвоста нет или его не видно (у файла нет статистики дорожек).
                 "tail": f"{e.tail:.0f} с" if trim.needs_trim(e.tail) else "",
-                "note": "; ".join(x for x in (e.note, e.online_note) if x),
+                "note": e.note,
                 # Детект просит посмотреть серию глазами — заметка оранжевым.
                 "warn": e.check,
             })
@@ -394,8 +381,6 @@ class EdlTab:
             "lengths": self.lengths(),
             "have_eps": bool(self.eps),
             "have_files": sum(1 for r in rows if r["edl"]),
-            "have_online": sum(1 for e in self.eps
-                               if e.online_intro or e.online_outro or e.online_recap),
             "have_chapters": sum(1 for e in self.eps if e.chapters),
             "tools_missing": missing,
             "tools_hint": edl.install_hint(missing) if missing else "",
@@ -415,7 +400,6 @@ class EdlTab:
             "outro_end_active": self.outro_end_active(),
             "chapters_with_edl": self.chapters_with_edl,
             "chapters_force": self.chapters_force,
-            "online_status": self.online_status,
             "frame_step": edl.FRAME_STEP,
         }
 
@@ -567,41 +551,6 @@ def manual():
             ep.intro = ep.outro = ep.recap = None
             ep.outro_fixed_end = False
         log(f"Сброшены интро/титры/recap у {len(eps)} серий.")
-    elif op == "take_online":
-        # Переносим только то, что онлайн реально нашёл — локальные не теряются.
-        n = 0
-        for ep in eps:
-            got = False
-            if ep.online_intro:
-                ep.intro = ep.online_intro
-                got = True
-            if ep.online_outro:
-                ep.outro = ep.online_outro
-                ep.outro_fixed_end = False
-                got = True
-            if ep.online_recap:
-                ep.recap = ep.online_recap
-                got = True
-            n += got
-        log(f"Взяты онлайн-тайминги: применены к {n} из {len(eps)} серий "
-            "(где онлайн-данные есть). Для полного удаления сегмента - «Убрать».")
-    elif op == "take_local":
-        n = 0
-        for ep in eps:
-            got = False
-            if ep.local_intro:
-                ep.intro = ep.local_intro
-                got = True
-            if ep.local_outro:
-                ep.outro = ep.local_outro
-                ep.outro_fixed_end = False
-                got = True
-            if ep.local_recap:
-                ep.recap = ep.local_recap
-                got = True
-            n += got
-        log(f"Возвращены локальные тайминги у {n} из {len(eps)} серий "
-            "(у которых был локальный детект).")
     else:
         raise UserError("Неизвестное действие", op)
     return _ok()
@@ -873,10 +822,6 @@ def detect():
                 msg += f" Посмотрите глазами: {look} (заметка оранжевым)."
         st.log.add(msg + ("" if job.cancelled() or look else " Проверьте таблицу и при нужде поправьте."))
         job.summary = msg
-        # Снимок локального детекта — чтобы «Вернуть локальные» восстанавливал именно
-        # его, даже если активные значения потом заменили онлайновыми.
-        for e in scope:
-            e.local_intro, e.local_outro, e.local_recap = e.intro, e.outro, e.recap
 
     job = st.jobs.start("Определение заставок", work, on_done=done, tabs=TABS)
     return jsonify({"job": job.to_dict()})
@@ -1179,182 +1124,3 @@ def _run_edl(t: EdlTab, scope, pad, keep, to_end, tools, to_trim, prepared):
 
     return st.jobs.start("Запись .edl", work, tabs=TABS)
 
-
-# -------------------------------------------------- онлайн-тайминги --
-def _episode_range(t: EdlTab):
-    eps_se = [e for e in t.eps if e.episode is not None]
-    if not eps_se:
-        raise Info("Нет номеров серий",
-                   "У файлов не распознаны S/E (SxxEyy) - онлайн-сопоставление невозможно.")
-    return eps_se, min(e.episode for e in eps_se), max(e.episode for e in eps_se)
-
-
-@bp.post("/api/edl/online/rules")
-def online_rules():
-    """Сохранённые правила для папки (или одно пустое) и найденный диапазон серий."""
-    t = _idle()
-    if not t.eps:
-        raise Info("Нет данных", "Сначала просканируйте папку.")
-    _, emin, emax = _episode_range(t)
-    saved = load_app_settings().get("online_rules", {}).get(t.st.path)
-    rules = [{"source": r.get("source", "AniSkip"), "id": str(r.get("id", "")),
-              "from": r.get("from", emin), "to": r.get("to", emax), "first": r.get("first", 1)}
-             for r in saved] if saved else [
-        {"source": "AniSkip", "id": "", "from": emin, "to": emax, "first": 1}]
-    return jsonify({"rules": rules, "emin": emin, "emax": emax})
-
-
-@bp.post("/api/edl/online/suggest")
-def online_suggest():
-    """Подбор ID сразу для обоих источников по названию и метаданным.
-
-    TheIntroDB — ID сериала из tvshow.nfo (tmdb→imdb), иначе TVmaze по названию;
-    AniSkip — MAL из tvshow.nfo, иначе поиск Jikan по названию с авто-разбивкой
-    на cours (в MAL один тайтл = один cour, поэтому 48 серий = два MAL ID).
-    """
-    import online as onlinemod
-
-    t = _idle()
-    eps_se, emin, emax = _episode_range(t)
-    title = onlinemod.clean_show_title(Path(t.st.path).name)
-    try:
-        ids = onlinemod.read_nfo_ids(eps_se[0].path)
-    except Exception:  # noqa: BLE001 — .nfo необязателен
-        ids = {}
-    idb_id, idb_src = (ids.get("tmdb") or ids.get("imdb")), "tvshow.nfo"
-    if not idb_id:
-        try:
-            imdb = onlinemod.search_tvmaze_imdb(title)
-        except onlinemod.OnlineError:
-            imdb = None
-        if imdb:
-            idb_id, idb_src = imdb, "TVmaze (по названию)"
-    mal_src, mal_cands = "tvshow.nfo", []
-    aniskip_rules = []  # (mal_id, efrom, eto, first)
-    if ids.get("mal"):
-        aniskip_rules.append((ids["mal"], emin, emax, 1))
-    else:
-        try:
-            mal_cands = onlinemod.search_mal(title, 5)
-        except onlinemod.OnlineError as ex:
-            t.st.log.add(f"MAL-поиск не удался: {ex}")
-        if mal_cands:
-            mal_src = "Jikan (по названию)"
-            seasons = sorted([c for c in mal_cands if c.episodes], key=lambda c: (c.year or 9999))
-            if seasons and emax > seasons[0].episodes:
-                start = emin
-                for c in seasons:
-                    if start > emax:
-                        break
-                    end = min(emax, start + c.episodes - 1)
-                    aniskip_rules.append((str(c.mal_id), start, end, 1))
-                    start = end + 1
-                if start <= emax:  # хвост не покрыт — добьём лучшим кандидатом
-                    aniskip_rules.append((str(mal_cands[0].mal_id), start, emax, 1))
-            else:
-                aniskip_rules.append((str(mal_cands[0].mal_id), emin, emax, 1))
-    if not idb_id and not aniskip_rules:
-        raise Info("Не найдено",
-                   "Не удалось подобрать ID ни из tvshow.nfo, ни по названию.\n"
-                   "Введите ID вручную: TMDb со страницы themoviedb.org/tv/<id>, "
-                   "MAL - с myanimelist.net.")
-    rules = []
-    if idb_id:
-        rules.append({"source": "TheIntroDB", "id": str(idb_id), "from": emin, "to": emax, "first": 1})
-    for mid, a, b, first in aniskip_rules:
-        rules.append({"source": "AniSkip", "id": str(mid), "from": a, "to": b, "first": first})
-    summary = []
-    if idb_id:
-        summary.append(f"TheIntroDB {idb_id} [{idb_src}]")
-    if len(aniskip_rules) > 1:
-        summary.append("AniSkip " + ", ".join(
-            f"E{a:02d}-E{b:02d}→MAL {mid}" for mid, a, b, _ in aniskip_rules) + f" [{mal_src}]")
-    elif aniskip_rules:
-        summary.append(f"AniSkip MAL {aniskip_rules[0][0]} [{mal_src}]")
-    t.online_status = "Подобрано (проверьте): " + "; ".join(summary)
-    t.st.touch()
-    return jsonify({"rules": rules, "summary": t.online_status,
-                    "candidates": [c.label() for c in mal_cands[:5]]})
-
-
-def _rules_from(data) -> list[dict]:
-    out = []
-    for r in data.get("rules") or []:
-        idv = str(r.get("id", "")).strip()
-        if not idv:
-            continue
-        try:
-            ef, et, fr = int(float(r.get("from"))), int(float(r.get("to"))), int(float(r.get("first")))
-        except (TypeError, ValueError):
-            continue
-        src = r.get("source") if r.get("source") in ("AniSkip", "TheIntroDB") else "AniSkip"
-        out.append({"source": src, "id": idv, "from": ef, "to": et, "first": fr})
-    return out
-
-
-def _fetch_one(onlinemod, ep, rule):
-    src, idv = rule["source"], rule["id"]
-    if src == "AniSkip":
-        if not idv.isdigit():
-            raise onlinemod.OnlineError(f"MAL ID должен быть числом, а не «{idv}»")
-        online_ep = ep.episode - rule["from"] + rule["first"]
-        return onlinemod.fetch_aniskip(int(idv), online_ep, ep.duration)
-    # TheIntroDB: season/episode как в имени файла; ID = tmdb (число) или imdb (tt…).
-    if idv.lower().startswith("tt"):
-        return onlinemod.fetch_theintrodb(imdb_id=idv, season=ep.season,
-                                          episode=ep.episode, duration_s=ep.duration)
-    return onlinemod.fetch_theintrodb(tmdb_id=idv, season=ep.season,
-                                      episode=ep.episode, duration_s=ep.duration)
-
-
-@bp.post("/api/edl/online/load")
-def online_load():
-    import online as onlinemod
-
-    t = _idle()
-    st = t.st
-    rules = _rules_from(replies.body())
-    if not rules:
-        raise Info("Нет правил", "Заполните хотя бы одно правило с ID.")
-    data = load_app_settings()
-    data.setdefault("online_rules", {})[st.path] = rules
-    update_app_settings(online_rules=data["online_rules"])
-
-    def match(ep):
-        if ep.episode is None:
-            return None
-        return next((r for r in rules if r["from"] <= ep.episode <= r["to"]), None)
-
-    targets = [(e, match(e)) for e in t.eps]
-    targets = [(e, r) for e, r in targets if r is not None]
-    if not targets:
-        raise Info("Нечего загружать", "Ни одна серия не попала под правила (проверьте диапазоны E).")
-    t.online_status = ""
-    st.log.add(f"ОНЛАЙН: запрашиваю тайминги для {len(targets)} серий…")
-
-    def work(job):
-        ok = miss = err = 0
-        for i, (ep, rule) in enumerate(targets, 1):
-            if job.cancelled():
-                break
-            job.progress(i - 1, len(targets), f"{i}/{len(targets)}: {ep.path.name}")
-            try:
-                res = _fetch_one(onlinemod, ep, rule)
-                ep.online_intro, ep.online_outro, ep.online_recap = res.intro, res.outro, res.recap
-                ep.online_note = res.source + (f": {res.note}" if res.note else "")
-                ok += 1 if res.any else 0
-                miss += 0 if res.any else 1
-            except onlinemod.OnlineError as ex:
-                ep.online_note = f"ошибка: {ex}"
-                err += 1
-            st.touch()
-            time.sleep(0.4)  # мягкий rate-limit (Jikan/AniSkip/TheIntroDB)
-        msg = f"Онлайн: с таймингами {ok}, пусто {miss}, ошибок {err}."
-        if job.cancelled():
-            msg = "Отменено. " + msg
-        t.online_status = msg
-        job.summary = msg
-        st.log.add(msg + " Сравните колонки и при нужде «Взять онлайн».")
-
-    job = st.jobs.start("Загрузка онлайн-таймингов", work, tabs=TABS)
-    return jsonify({"job": job.to_dict()})

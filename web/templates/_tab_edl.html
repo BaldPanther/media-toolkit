@@ -33,7 +33,7 @@
     </div>
 
     <nav class="subtabs">
-      <template x-for="s in [['opt','Настройки пропуска'],['manual','Задать вручную'],['more','Главы и онлайн']]" :key="s[0]">
+      <template x-for="s in [['opt','Настройки пропуска'],['manual','Задать вручную'],['more','Главы']]" :key="s[0]">
         <button type="button" :class="{ on: sub === s[0] }" @click="sub = s[0]" x-text="s[1]"></button>
       </template>
     </nav>
@@ -183,7 +183,7 @@
       </div>
     </div>
 
-    <!-- Главы и онлайн -->
+    <!-- Главы -->
     <div class="cards-2" x-show="sub === 'more'">
       <div class="subcard">
         <h3>Главы Matroska</h3>
@@ -201,17 +201,6 @@
           <button type="button" class="btn btn-sm" @click="writeChapters()" :disabled="busy || !t.have_eps">Записать главы</button>
           <button type="button" class="btn btn-sm" @click="clearChapters()" :disabled="busy || !t.have_chapters">Убрать главы</button>
         </div>
-      </div>
-      <div class="subcard">
-        <h3>Онлайн-тайминги (AniSkip / TheIntroDB)</h3>
-        <p class="hint">Готовые интро и титры из открытых баз - рядом с найденными локально, в отдельных колонках.
-          В активные переносятся кнопкой<span x-show="rows.length > 1">, по «Применять к»</span>.</p>
-        <div class="row">
-          <button type="button" class="btn btn-sm" @click="openOnline()" :disabled="busy || !t.have_eps">Загрузить онлайн…</button>
-          <button type="button" class="btn btn-sm" @click="manualOp('take_online')" :disabled="busy || !t.have_online">Взять онлайн</button>
-          <button type="button" class="btn btn-sm" @click="manualOp('take_local')" :disabled="busy || !t.have_eps">Вернуть локальные</button>
-        </div>
-        <p class="small muted" x-show="t.online_status" x-text="t.online_status"></p>
       </div>
     </div>
   </section>
@@ -353,62 +342,6 @@
           <div class="modal-foot">
             <button type="button" class="btn" @click="closeEdit()">Отмена</button>
             <button type="button" class="btn btn-primary" @click="saveEdit()" :disabled="busy">Сохранить</button>
-          </div>
-        </div>
-      </template>
-    </div>
-  </div>
-
-  <!-- Окно: правила онлайн-таймингов. -->
-  <div class="overlay" x-show="online" x-transition.opacity.duration.120ms @mousedown.self="online = null"
-       @keydown.escape.window="online && !$store.ui.dialogs.length && (online = null)">
-    <div class="modal wide">
-      <template x-if="online">
-        <div style="display: contents">
-          <div class="modal-head"><h3>Онлайн-тайминги</h3>
-            <button type="button" class="btn btn-ghost btn-icon btn-sm" @click="online = null"><svg class="icon"><use href="#i-x"/></svg></button>
-          </div>
-          <div class="modal-body stack">
-            <p class="muted small">Правила сопоставления серий с онлайн-базой. Для аниме - AniSkip (ID = MyAnimeList),
-              для сериалов и фильмов - TheIntroDB (ID = TMDb-число или IMDb вида tt…). «Серии от…до» - по номеру E
-              из имени файла; «онлайн E1» - какой серии базы соответствует первая серия диапазона (для AniSkip;
-              лечит склейку двух cours).
-              <span x-text="'Найденные серии: E' + String(online.emin).padStart(2, '0') + '-E' + String(online.emax).padStart(2, '0') + '.'"></span></p>
-            <div class="table-wrap" style="max-height: 40vh">
-              <table class="table">
-                <thead><tr><th>Источник</th><th>ID</th><th>Серии от</th><th>до</th><th>онлайн E1</th><th></th></tr></thead>
-                <tbody>
-                  <template x-for="(r, i) in online.rules" :key="i">
-                    <tr>
-                      <td><select class="input" x-model="r.source"><option>AniSkip</option><option>TheIntroDB</option></select></td>
-                      <td><input class="input mono" style="width: 150px" x-model="r.id" spellcheck="false"></td>
-                      <td><input class="input input-num" x-model="r.from"></td>
-                      <td><input class="input input-num" x-model="r.to"></td>
-                      <td><input class="input input-num" x-model="r.first"></td>
-                      <td><button type="button" class="btn btn-ghost btn-icon btn-sm" title="Убрать правило"
-                                  @click="online.rules.splice(i, 1)"><svg class="icon"><use href="#i-x"/></svg></button></td>
-                    </tr>
-                  </template>
-                </tbody>
-              </table>
-            </div>
-            <div class="row">
-              <button type="button" class="btn btn-sm" @click="addRule()"><svg class="icon"><use href="#i-plus"/></svg>правило</button>
-              <button type="button" class="btn btn-sm" @click="suggest()" :disabled="online.suggesting">
-                <span class="spinner" x-show="online.suggesting"></span>Авто-подобрать
-              </button>
-            </div>
-            <p class="small muted" x-show="online.summary" x-text="online.summary"></p>
-            <div class="notice info" x-show="online.candidates.length">
-              <svg class="icon"><use href="#i-info"/></svg>
-              <div>Проверьте авто-разбивку по сезонам/cours - кандидаты MAL:
-                <template x-for="c in online.candidates" :key="c"><div x-text="'• ' + c"></div></template>
-                Если раскладка серий неверна - поправьте «Серии от…до» и ID вручную.</div>
-            </div>
-          </div>
-          <div class="modal-foot">
-            <button type="button" class="btn" @click="online = null">Отмена</button>
-            <button type="button" class="btn btn-primary" @click="loadOnline()">Загрузить тайминги</button>
           </div>
         </div>
       </template>

@@ -17,7 +17,6 @@ document.addEventListener("alpine:init", () => {
     calcText: "",
     edit: null,           // правка серии
     fr: null,             // полоса кадров в окне правки
-    online: null,         // окно онлайн-правил
 
     get t() { return this.$store.app.tabs.edl || {}; },
     get busy() { return this.$store.app.busy; },
@@ -235,31 +234,6 @@ document.addEventListener("alpine:init", () => {
       }
       const res = await api.post("/api/edl/player", { path: this.edit.path, at });
       if (res) this.fr.note = `Открыто в ${res.player} на ${res.at}.`;
-    },
-
-    // ------------------------------------------ онлайн-тайминги --
-    async openOnline() {
-      const res = await api.post("/api/edl/online/rules");
-      if (!res) return;
-      this.online = { ...res, suggesting: false, summary: "", candidates: [] };
-    },
-    addRule() {
-      this.online.rules.push({ source: "AniSkip", id: "", from: this.online.emin,
-                               to: this.online.emax, first: 1 });
-    },
-    async suggest() {
-      this.online.suggesting = true;
-      try {
-        const res = await api.post("/api/edl/online/suggest");
-        if (res) Object.assign(this.online, { rules: res.rules, summary: res.summary,
-                                              candidates: res.candidates });
-      } finally {
-        if (this.online) this.online.suggesting = false;
-      }
-    },
-    async loadOnline() {
-      const res = await api.post("/api/edl/online/load", { rules: this.online.rules });
-      if (res) this.online = null;
     },
   }));
 });
