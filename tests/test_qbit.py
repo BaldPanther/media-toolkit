@@ -38,6 +38,9 @@ class FakeClient:
             h, files = h.split("btih:")[1].split("&")[0], {}
         self.names[h] = list(files)
         self.sizes[h] = dict(files)
+        # Имя раздачи — её исходная папка; переименования файлов его не меняют.
+        self.titles = getattr(self, "titles", {})
+        self.titles[h] = next(iter(files), h).split("/")[0] if files else h
         self.added_on[h] = self.added_on.get(h, 0) + 1
 
     def torrents(self):
@@ -50,9 +53,14 @@ class FakeClient:
                             "state": "metaDL", "added_on": self.added_on.get(h, 1),
                             "has_metadata": False, "num_seeds": self.seeds.get(h, 0)})
                 continue
+            roots = {n.split("/")[0] for n in names}
             root = names[0].split("/")[0]
-            content = f"{self.remote_save}/{root}" if "/" in names[0] else f"{self.remote_save}/{names[0]}"
-            out.append({"hash": h, "name": root, "category": self.category,
+            # Как у qBittorrent: файлы под разными папками (часть разложена) — содержимое
+            # раздачи вся папка сохранения.
+            content = (f"{self.remote_save}/{root}" if len(roots) == 1 and "/" in names[0]
+                       else f"{self.remote_save}/{names[0]}" if len(names) == 1
+                       else self.remote_save)
+            out.append({"hash": h, "name": self.titles.get(h, root), "category": self.category,
                         "progress": self.progress, "seq_dl": False, "f_l_piece_prio": False,
                         "save_path": self.remote_save, "content_path": content,
                         "state": self.states.get(h, "stoppedDL"),
@@ -75,7 +83,8 @@ class FakeClient:
         if self.lag:
             self.lag -= 1
             return [{"name": "старое"}]
-        return [{"name": n, "size": self.sizes[h].get(n, 1), "progress": 0.5, "index": i}
+        return [{"name": n, "size": self.sizes[h].get(n, 1),
+                 "progress": getattr(self, "file_progress", {}).get(n, 0.5), "index": i}
                 for i, n in enumerate(self.names[h])]
 
     def rename_file(self, h, old, new):

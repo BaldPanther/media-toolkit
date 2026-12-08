@@ -44,10 +44,12 @@ from dataclasses import asdict, dataclass, field, replace
 from pathlib import Path
 
 import arrange
+import core
 import kodisync
 import library
 import metaconf
 import metadata
+import net
 import nfo
 import numbering
 import packs
@@ -55,6 +57,7 @@ import paths
 import qbit
 import search
 import swarm
+import tmdb
 
 _STATE_NAME = "autopilot_state.json"
 INTERVAL = 30            # секунд между проверками
@@ -107,6 +110,7 @@ class Item:
     redo: bool = False             # «Заново»: снять прежние «не загружать» перед раскладкой
     shift: int = 0                 # часть сезона со своей нумерацией (из поиска): к сериям
     shift_upto: int = 0            #   1…shift_upto в файлах прибавить shift (`_part_shift`)
+    later: bool = False            # спецвыпуски раздачи («SP - 01») ждут загрузки (`_later`)
 
 
 # --------------------------------------------------------------------------- #
@@ -176,6 +180,23 @@ def known_tmdb_id(torrent: qbit.Torrent, kind: str) -> int | None:
         root = root.parent
     name = "tvshow.nfo" if kind == library.TV else "movie.nfo"
     return nfo.read_tmdb_id(root / name)
+
+
+def raw_folder(torrent: qbit.Torrent) -> Path | None:
+    """Папка раздачи, которую раскладывать. Обычно — её папка в qBittorrent. Часть файлов
+    уже разложена в папку тайтла, а часть осталась под именами раздачи (спецвыпуски
+    «SP - 01», которых ещё не скачали, — `_later`; «Заново» после галки «и
+    мини-спецвыпуски») — у раздачи два корня, и qBittorrent отдаёт папкой всю папку
+    категории; тогда — её исходная папка с её именем, если там ещё что-то лежит. Файлы
+    раздачи прямо в папке категории — None: раскладывать всю медиатеку нельзя."""
+    folder = torrent.save_path / torrent.name
+    if (torrent.name and folder != torrent.content_path
+            and any(qbit.within(torrent.local(f.rel), folder) and torrent.local(f.rel) != folder
+                    for f in torrent.files)):
+        return folder
+    if torrent.content_path != torrent.save_path:
+        return torrent.content_path
+    return None
 
 
 def is_video_torrent(torrent: qbit.Torrent) -> bool:
@@ -488,6 +509,8 @@ class Autopilot:
                 self._apply_answer(item, index, torrent, client, meta, roots)
         if item.status == NEW:
             self._process(item, torrent, client, meta, roots)
+        if item.status == DONE and item.later:
+            self._later(item, torrent, client, meta, roots)
         if item.status == DONE and item.progress >= 1 and not item.done_notified:
             item.done_notified = True
             self.log(f"Автоматика: скачано - {item.title}")
@@ -632,10 +655,13 @@ class Autopilot:
         tmdb_id, _ = item.candidates[index]
         self._arrange(item, int(tmdb_id), torrent, client, meta, roots)
 
-    def _arrange(self, item: Item, tmdb_id: int, torrent, client, meta, roots) -> None:
+    def _arrange(self, item: Item, tmdb_id: int, torrent, client, meta, roots,
+                 durations: bool = False) -> None:
+        """Раскладка раздачи. `durations` — второй проход по скачанным спецвыпускам
+        раздачи («SP - 01»): номер TMDb — по их длительности (`_later`)."""
         files = qbit.TorrentFiles(client, [torrent])
-        folder = torrent.content_path
-        if folder == torrent.save_path:
+        folder = raw_folder(torrent)
+        if folder is None:
             # Файлы раздачи лежат прямо в папке категории — «папка раздачи» тогда вся
             # медиатека, а раскладывать её целиком нельзя.
             self._fail(item, "у раздачи нет своей папки - разложите на вкладке «Медиатека»")
@@ -675,9 +701,16 @@ class Autopilot:
                     info = metadata.fetch(item.kind, tmdb_id, meta,
                                           seasons=sorted(set(sizes) | set(scan.season_dirs.values())),
                                           season_sizes=sizes)
+                lengths = window = None
+                if durations:
+                    lengths = {v: s for v in scan.videos
+                               if library.release_special(v) is not None and v.is_file()
+                               for s in [core.video_info(v)[1]] if s}
+                    window = self._special_window(item, tmdb_id, meta, overrides)
                 overrides.update(packs.specials(
                     scan, info, self._specials_taken(tmdb_id, meta, files),
-                    packs.tmdb_movies(info, meta.tmdb_key, meta.meta_language), maze))
+                    packs.tmdb_movies(info, meta.tmdb_key, meta.meta_language), maze,
+                    durations=lengths, window=window))
             else:
                 info = metadata.fetch(item.kind, tmdb_id, meta)
             arrange.resolve_name_language(info, meta)
@@ -708,8 +741,16 @@ class Autopilot:
             return
         # Видео, которое план оставил как есть (нет номера серии, два файла на одно
         # имя), — не «разложено»: раздача качалась бы под своими именами мимо медиатеки.
-        stuck = collections.Counter(r.status for r in plan.rows if r.what == "video"
-                                    and r.action == library.A_SKIP and r.status != S_OWNED)
+        rows = [r for r in plan.rows if r.what == "video"
+                and r.action == library.A_SKIP and r.status != S_OWNED]
+        # Спецвыпуски раздачи («SP - 01») без названия: номер TMDb у них — по длительности,
+        # а её не узнать, пока файл не скачан. Раздачу из-за них не держим: остальное
+        # разложено и качается, они — вторым проходом, когда скачаются (`_later`).
+        later = [r for r in rows if library.release_special(r.src) is not None]
+        if later and len(later) == len(rows) and not durations:
+            rows = []
+            item.later = True
+        stuck = collections.Counter(r.status for r in rows)
         if stuck:
             why = ", ".join(f"{status}: {n}" for status, n in stuck.items())
             self._fail(item, f"не разложено видео - {why}; разложите на вкладке «Медиатека»")
@@ -717,7 +758,9 @@ class Autopilot:
         item.status, item.error = DONE, ""
         self.log(f"Автоматика: разложено - {item.title} ({plan.root}), "
                  f"через qBittorrent {out.via_qbit}, .nfo {out.nfo}, картинок {out.art_done}"
-                 + (f", уже есть в медиатеке - не загружать: {owned}" if owned else ""))
+                 + (f", уже есть в медиатеке - не загружать: {owned}" if owned else "")
+                 + (f"; спецвыпуски раздачи без названия ({len(later)}) - разложу по длине, "
+                    f"когда скачаются" if item.later else ""))
         self._kodi(item.root, roots)
 
     @staticmethod
@@ -821,6 +864,41 @@ class Autopilot:
                         info.episodes[(season, episode)] = replace(ep, season=season,
                                                                    episode=episode)
         return info, overrides
+
+    def _later(self, item: Item, torrent, client, meta, roots) -> None:
+        """Спецвыпуски раздачи («SP - 01»), что ждали загрузки, скачались — разложить их
+        вторым проходом: номер TMDb по длительности, как на «Медиатеке». Не сопоставились —
+        ошибка с просьбой разложить на «Медиатеке» (раздача уже качается, не на паузе).
+        Ждать нечего (разложили вручную, «не загружать») — больше не ждём."""
+        folder = raw_folder(torrent)
+        waiting = [f for f in torrent.files if folder is not None
+                   for p in [torrent.local(f.rel)]
+                   if qbit.within(p, folder) and library.is_video(p)
+                   and library.release_special(p) is not None]
+        if not waiting:
+            item.later = False
+            return
+        if any(f.progress < 1 for f in waiting):
+            return
+        item.later = False
+        self.log(f"Автоматика: «{item.name}» - спецвыпуски раздачи скачались ({len(waiting)}), "
+                 f"подбираю номера по длине")
+        self._arrange(item, item.tmdb_id, torrent, client, meta, roots, durations=True)
+
+    def _special_window(self, item: Item, tmdb_id: int, meta, overrides: dict):
+        """Окно дат для спецвыпусков раздачи (`packs.special_window`): от выхода её сезона
+        (из поиска или по разложенным сериям) до следующего — иначе мини-спешлы третьего
+        сезона спутались бы с такими же короткими первого."""
+        seasons = set(item.seasons) | {s for s, _ in overrides.values() if s}
+        if not seasons:
+            return None
+        try:
+            dates = {int(s.get("season_number")): s.get("air_date") or ""
+                     for s in tmdb.tv(tmdb_id, meta.tmdb_key).get("seasons") or []
+                     if s.get("season_number") is not None}
+        except net.NetError:
+            return None
+        return packs.special_window(dates, seasons)
 
     def _specials_taken(self, tmdb_id: int, meta, files) -> set[int]:
         """Номера спецвыпусков, что уже лежат в медиатеке тайтла не от этой раздачи:

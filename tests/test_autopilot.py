@@ -411,6 +411,71 @@ def test_bdrip_with_external_tracks_and_creditless(env, monkeypatch):
     assert getattr(fake, "priorities", []) == []
 
 
+def test_release_specials_wait_for_download_then_numbered_by_length(env, monkeypatch):
+    # «High School DxD BorN» с галкой «и мини-спецвыпуски»: «SP - 01» без названия - номер
+    # TMDb только по длительности, а её не узнать до загрузки. Раздачу из-за них не держим
+    # на паузе: серии разложены и качаются, спецвыпуски - когда скачаются, по длине в окне
+    # дат своего сезона (короткие спешлы 1-го сезона той же длины - мимо).
+    import core
+    import tmdb
+    tv, fake, hits = env
+    hits.clear()
+    info = _info()
+    for n in (1, 2):
+        info.episodes[(3, n)] = metadata.EpisodeInfo(3, n, title=f"Э3{n}", title_en=f"Ep 3x{n}")
+    info.episodes[(0, 2)] = metadata.EpisodeInfo(0, 2, title_en="Old Mini", aired="2012-03-21", runtime=4)
+    info.episodes[(0, 12)] = metadata.EpisodeInfo(0, 12, title_en="Mini One", aired="2015-04-20", runtime=4)
+    info.episodes[(0, 13)] = metadata.EpisodeInfo(0, 13, title_en="Mini Two", aired="2015-05-20", runtime=4)
+    monkeypatch.setattr(metadata, "fetch", lambda kind, tmdb_id, s, **kw: info)
+    monkeypatch.setattr(tmdb, "tv", lambda tmdb_id, key, language="en-US": {"seasons": [
+        {"season_number": 1, "air_date": "2012-01-06"}, {"season_number": 3, "air_date": "2015-04-04"},
+        {"season_number": 4, "air_date": "2018-04-10"}]})
+    monkeypatch.setattr(core, "video_info", lambda path: (1920, 230.0, "HEVC"))
+    root = "[Snow-Raws] Show BorN [BDRip]"
+    files = {f"{root}/[Snow-Raws] Show BorN - {n:02d} [BDRip].mkv": 1000 for n in (1, 2)}
+    files.update({f"{root}/[Snow-Raws] Show BorN SP - {n:02d} [BDRip].mkv": 100 for n in (1, 2)})
+    fake.add("born", files)
+    prefs = search.load_prefs()
+    prefs.minis = True
+    search.save_prefs(prefs)
+    ap = autopilot.Autopilot()
+    ap.expect("born", library.TV, 1, "Шоу: Рождение (ТВ-3) [TV+Special] [2+2 из 2+2]", seasons=[3],
+              hold=True)
+    ap.tick()
+    item = ap.items["born"]
+    assert item.status == autopilot.DONE, item.error
+    assert item.later and ("start", "born") in fake.events          # не на паузе
+    assert sorted(new for _, new in fake.renamed) == [
+        "Show (2026)/Season 03/Show - S03E01 - Ep 3x1.mkv",
+        "Show (2026)/Season 03/Show - S03E02 - Ep 3x2.mkv"]
+    # Не скачались - ждём.
+    fake.renamed.clear()
+    ap.tick()
+    assert fake.renamed == [] and ap.items["born"].later
+    # Скачались: файлы на диске, длина 3:50 - спецвыпуски 3-го сезона, не 1-го.
+    for n in (1, 2):
+        name = f"{root}/[Snow-Raws] Show BorN SP - {n:02d} [BDRip].mkv"
+        fake.file_progress = {**getattr(fake, "file_progress", {}), name: 1.0}
+        (tv / name).parent.mkdir(parents=True, exist_ok=True)
+        (tv / name).write_bytes(b"x")
+    ap.tick()
+    item = ap.items["born"]
+    assert item.status == autopilot.DONE and not item.later, item.error
+    assert sorted(new for _, new in fake.renamed) == [
+        "Show (2026)/Specials/Show - S00E12 - Mini One.mkv",
+        "Show (2026)/Specials/Show - S00E13 - Mini Two.mkv"]
+
+
+def test_raw_folder_when_torrent_has_two_roots(tmp_path):
+    c = FakeClient(tmp_path)
+    c.add("h", {"Show (2026)/Season 01/Show - S01E01.mkv": 1, "Show.S01/Show SP - 01.mkv": 1})
+    t = qbit.torrent_of(c.torrents()[0], c, qbit.PathMap())
+    t.content_path, t.name = t.save_path, "Show.S01"            # так отдаёт qBittorrent
+    assert autopilot.raw_folder(t) == tmp_path / "Show.S01"
+    t.name = "Gone"
+    assert autopilot.raw_folder(t) is None
+
+
 def test_tracks_of_unwanted_season_are_not_downloaded(env, monkeypatch):
     tv, fake, hits = env
     hits.clear()

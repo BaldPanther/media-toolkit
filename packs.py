@@ -227,7 +227,8 @@ def minis(scan) -> set[Path]:
     return {v for v in scan.videos if not _is_episode(scan, v) and scan.size_of(v) < limit}
 
 
-def specials(scan, info, taken=(), movie=None, maze=None) -> dict[Path, tuple[int, list[int]]]:
+def specials(scan, info, taken=(), movie=None, maze=None, durations=None,
+             window=None) -> dict[Path, tuple[int, list[int]]]:
     """Спецвыпуски раздачи, у которых нет номера спецвыпуска TMDb: без номера (OVA) или
     с номером, угаданным по соседним файлам («Break Time 03.01» → «1») — такие номера
     раздача придумала сама. Явный «S00E05» в имени — как есть.
@@ -240,13 +241,14 @@ def specials(scan, info, taken=(), movie=None, maze=None) -> dict[Path, tuple[in
     название из спецвыпусков TVmaze (`maze()`, см. `tvmaze_specials`), нет и там — с
     названием из имени файла. → {видео: (0, [номер])}.
 
-    Спецвыпуски с номером раздачи («SP - 01») — только по названию (`release_specials`,
-    длительностей недокачанных файлов не узнать): не совпало — остаются без номера, и
-    раскладка просит сделать это на «Медиатеке»."""
+    Спецвыпуски с номером раздачи («SP - 01») — по названию, а с `durations` ({видео:
+    секунд}, уже скачанные файлы) — и по длительности в окне дат `window`
+    (`release_specials`); номера `taken` им тоже заняты. Не совпало — остаются без
+    номера: автоматика разложит их, когда скачаются (`Autopilot._later`)."""
     explicit = {library.parse_episodes(v)[1][0] for v in scan.videos
                 if library.parse_episodes(v)[0] == 0 and library.parse_episodes(v)[1]
                 and library.release_special(v) is None}
-    out, _ = release_specials(scan, info, busy=explicit)
+    out, _ = release_specials(scan, info, durations, window, busy=explicit | set(taken))
     loose = [v for v in scan.videos
              if scan.season_of(v) == 0 and library.parse_episodes(v)[0] is None
              and (not library.parse_episodes(v)[1] or v in scan.guessed)]
