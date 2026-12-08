@@ -958,9 +958,15 @@ def detect_season(episodes, fpcalc: str, ffmpeg: str, kinds=("intro", "outro"),
         length = intro_window if kind == "intro" else outro_window
         wide_len = WIDE_INTRO if kind == "intro" else WIDE_OUTRO
         who = [i for i in range(n) if wins[i] is not None and (hits[i] is None or hits[i].group < 0)]
-        if not groups or not who or wide_len < length + 30:
+        # Серии группы, у которых общий кусок выходит за край их окна (титры начались
+        # раньше последних минут, заставка кончилась позже первых): граница у них
+        # досчитана от группы, а своя видна только в окне пошире.
+        cut = [i for i in range(n) if wins[i] is not None and hits[i] is not None
+               and hits[i].group >= 0 and (hits[i].start < wins[i].base + 1.0 if kind == "outro"
+                                           else hits[i].end > wins[i].end - 1.0)]
+        if not groups or not (who or cut) or wide_len < length + 30:
             continue
-        got = windows(kind, wide_len, who, audio_share, wide_share, "широкое окно")
+        got = windows(kind, wide_len, who + cut, audio_share, wide_share, "широкое окно")
         if got is None:
             return eps
         for i, win in got.items():
@@ -968,11 +974,15 @@ def detect_season(episodes, fpcalc: str, ffmpeg: str, kinds=("intro", "outro"),
                 win = detect.after(win, skip.get(i, 0.0))
             if win is None:
                 continue
+            if i in cut:
+                detect.own_bounds_in(hits[i], i, win, groups[hits[i].group], wins)
+                continue
             wide[i] = win
             for gid, g in enumerate(groups):
                 res = detect.match_template(win, g, wins[g.ref], gid)
                 if res:
                     hits[i], g.members[i] = res
+                    detect.own_bounds_in(hits[i], i, win, g, wins)
                     break
 
     # 3. Титров в конце нет, а звучит там опенинг (первая серия, финал): серия

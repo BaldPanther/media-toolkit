@@ -122,6 +122,55 @@ def test_own_bound_is_kept_when_it_differs_from_the_season():
     assert hits[0].own_start is None
 
 
+def _start(h):
+    return h.own_start if h.own_start is not None else h.start
+
+
+def test_two_versions_of_ending_keep_their_own_start():
+    """Re:Zero: у эндинга две версии со своим вступлением (13 с) и общей серединой.
+
+    Группа одна — по середине, но у кого вступление совпало хоть с одной серией, у
+    того начало своё: медиана по якорям отдала бы середину, а из двух — их среднее.
+    """
+    rng = np.random.default_rng(21)
+    middle = _noise(rng, 550)
+    one, two = (np.concatenate([_noise(rng, 105), middle]) for _ in range(2))
+    at = [300, 420, 360, 500, 250]
+    pieces = [one, one, two, two, two]
+    hits, groups = detect.match_season([_window(rng, p, x) for p, x in zip(pieces, at)])
+    assert len(groups) == 1 and len(groups[0].members) == 5
+    for h, x in zip(hits, at):
+        assert abs(_start(h) - x / IPS) < 0.5
+
+
+def test_ending_song_over_a_scene_does_not_pull_the_start():
+    """У двух серий песня эндинга вступила ещё поверх сцены, на минуту раньше: общий
+    звук у них длиннее, но это сцена — начало остаётся по сезону."""
+    rng = np.random.default_rng(22)
+    song = _noise(rng, 727)
+    early = np.concatenate([_noise(rng, 485), song])           # +60 с песни поверх сцены
+    wins = [_window(rng, early, 300), _window(rng, early, 250)]
+    wins += [_window(rng, song, x) for x in (600, 700, 650)]
+    hits, groups = detect.match_season(wins)
+    assert len(groups) == 1
+    assert abs(_start(hits[0]) - 785 / IPS) < 0.5 and abs(_start(hits[1]) - 735 / IPS) < 0.5
+
+
+def test_own_start_found_in_a_wider_window():
+    """Титры начались раньше окна серии — своё вступление видно только в окне пошире."""
+    rng = np.random.default_rng(23)
+    middle = _noise(rng, 550)
+    one, two = (np.concatenate([_noise(rng, 105), middle]) for _ in range(2))
+    wins = [_window(rng, one, 300), _window(rng, one, -200, base=100.0),
+            _window(rng, two, 360), _window(rng, two, 500)]
+    hits, groups = detect.match_season(wins)
+    h = hits[1]
+    assert h.group == 0 and h.own_start is None                # в своём окне начала не видно
+    wide = _window(rng, one, 300, total=2400, base=100.0 - 500 / IPS)
+    detect.own_bounds_in(h, 1, wide, groups[0], wins)
+    assert abs(h.own_start - (100.0 - 200 / IPS)) < 0.5
+
+
 def test_after_drops_what_goes_before_the_moment():
     rng = np.random.default_rng(21)
     win = Window(_noise(rng, 1900), 0.0, 600.0)

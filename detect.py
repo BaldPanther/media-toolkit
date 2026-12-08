@@ -37,6 +37,7 @@ MIN_LEN_S = 10.0               # общий кусок короче — не з�
 W_CLIP = 6.0                   # вклад одного отпечатка в сумму совпадения не больше этого
 MIN_DENSITY = 2.5              # средний вклад отпечатка в найденном куске не меньше этого
 SNAP_TOL_S = 3.0               # своя граница серии ближе этого к общей — берётся общая
+OWN_EXTRA_S = 30.0             # … а дальше этого наружу — не своё вступление эндинга, а его песня поверх сцены
 MAX_ANCHORS = 8                # со сколькими сериями сезона сравнивается каждая
 EDGE = 3                       # ближе стольких отпечатков к краю окна — кусок обрезан окном
 IDENT_MAX_S = 30.0             # общий кусок с самого начала файла не длиннее — заставка канала, а не интро
@@ -332,8 +333,7 @@ def match_season(windows, min_len_s: float = MIN_LEN_S, bit_thr: int = BIT_THR,
         groups.append(group)
         for i, off in group.members.items():
             hit = Hit(start=g_start + off, end=g_end + off, group=gid, open_end=open_end)
-            if i != r:
-                _own_bounds(hit, i, off, group, anchors, pairs)
+            _own_bounds(hit, i, off, group, anchors, pairs)
             hits[i] = hit
             left.discard(i)
 
@@ -349,7 +349,18 @@ def match_season(windows, min_len_s: float = MIN_LEN_S, bit_thr: int = BIT_THR,
 
 
 def _own_bounds(hit: Hit, i: int, off: float, group: Group, anchors, pairs) -> None:
-    """Свои границы серии — по якорям её же группы; расходятся с общими — запоминаем."""
+    """Свои границы серии — по якорям её же группы; расходятся с общими — запоминаем.
+
+    Своя граница — самая дальняя, какую подтвердил хоть один якорь. У эндинга бывает
+    несколько версий (у части серий своё вступление), и группа собирает их по общей
+    середине; медиана по якорям отдала бы серии эту середину, а при двух якорях — их
+    среднее, которого нет ни у кого. Эталону — тоже: его общая граница — медиана по
+    всем сериям, а не его собственная.
+
+    Наружу — не дальше OWN_EXTRA_S: вступления версий расходятся на секунды (Re:Zero —
+    13-15 с), а на минуту общий звук двух серий уходит, когда в одной песня эндинга
+    началась ещё поверх сцены, — там пропускать нельзя.
+    """
     own_s, own_e = [], []
     for a in anchors:
         p = pairs.get((i, a))
@@ -362,10 +373,29 @@ def _own_bounds(hit: Hit, i: int, off: float, group: Group, anchors, pairs) -> N
             own_s.append(p.start)
         if not p.cut_end:
             own_e.append(p.end)
-    if own_s and not group.open_start and abs(_median(own_s) - hit.start) > SNAP_TOL_S:
-        hit.own_start = _median(own_s)
-    if own_e and not group.open_end and abs(_median(own_e) - hit.end) > SNAP_TOL_S:
-        hit.own_end = _median(own_e)
+    own_s = [s for s in own_s if s >= hit.start - OWN_EXTRA_S]
+    own_e = [e for e in own_e if e <= hit.end + OWN_EXTRA_S]
+    if own_s and not group.open_start and abs(min(own_s) - hit.start) > SNAP_TOL_S:
+        hit.own_start = min(own_s)
+    if own_e and not group.open_end and abs(max(own_e) - hit.end) > SNAP_TOL_S:
+        hit.own_end = max(own_e)
+
+
+def own_bounds_in(hit: Hit, i: int, window: Window, group: Group, windows,
+                  bit_thr: int = BIT_THR) -> None:
+    """Свои границы серии, чью заставку нашли в другом окне (`match_template`).
+
+    Её обычное окно заставку не застало, пар с сезоном у неё нет — сравниваем это
+    окно с сериями группы и дальше как у остальных (`_own_bounds`).
+    """
+    pairs = {}
+    for a in group.members:
+        if a < 0 or a == i or windows[a] is None:
+            continue
+        m = best_match(window.fp, windows[a].fp, bit_thr)
+        if m is not None and m.length >= MIN_LEN_S * IPS:
+            pairs[(i, a)] = _pair(m, window, windows[a])
+    _own_bounds(hit, i, group.members[i], group, [a for _, a in pairs], pairs)
 
 
 def match_template(window: Window, group: Group, ref: Window, gid: int = -1,
