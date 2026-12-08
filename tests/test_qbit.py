@@ -289,6 +289,56 @@ def test_apply_torrent_with_tracks_and_creditless_before_download(tmp_path):
     assert tf.owns(tmp_path / "Show (2026)" / "Extras" / "NC")
 
 
+def test_torrent_target_folders_opened_before_rename(tmp_path, monkeypatch):
+    import arrange
+    root = "Show.S01"
+    c, tf = _torrent(tmp_path, {f"{root}/Show - 01 [BD].mkv": 100,
+                                f"{root}/RUS Sound/Show - 01 [BD].mka": 10,
+                                f"{root}/NC/Show OP - 01 [BD].mkv": 5})
+    s = metaconf.Settings(tv_roots=[str(tmp_path)])
+    plan = library.build_tv_plan(tmp_path / root, _info(), s, extra=tf.extra())
+    opened = []
+    monkeypatch.setattr(qbit, "open_dirs", lambda d, base: opened.append((d, base)))
+    assert arrange.open_torrent_dirs(plan, tf) == []
+    show = tmp_path / "Show (2026)"
+    assert {d for d, _ in opened} == {show, show / "Season 01", show / "Season 01" / "RUS Sound",
+                                      show / "Extras" / "NC"}
+    assert {base for _, base in opened} == {tmp_path}       # папка раздачи у qBittorrent
+
+
+def test_open_dirs_gives_root_made_folders_rights_of_library_root(tmp_path, monkeypatch):
+    # Папка тайтла 755 root (её завела программа при раскладке скачанного) — права корня
+    # 777; папку qBittorrent (775, его владелец) не трогаем.
+    from types import SimpleNamespace
+    base, show = tmp_path / "tv", tmp_path / "tv" / "Show (2026)"
+    season = show / "Season 02"
+    season.mkdir(parents=True)
+    fake = {base: (0o777, 0, 0), show: (0o755, 0, 0), season: (0o775, 1000, 1001)}
+    real_stat = Path.stat
+
+    def stat(self, *a, **kw):
+        if self in fake:
+            mode, uid, gid = fake[self]
+            return SimpleNamespace(st_mode=0o40000 | mode, st_uid=uid, st_gid=gid)
+        return real_stat(self, *a, **kw)
+
+    calls = []
+    monkeypatch.setattr(Path, "stat", stat)
+    monkeypatch.setattr(os, "geteuid", lambda: 0, raising=False)
+    monkeypatch.setattr(os, "chmod", lambda p, m: calls.append(("chmod", Path(p).name, m)))
+    monkeypatch.setattr(os, "chown", lambda p, u, g: calls.append(("chown", Path(p).name, u, g)),
+                        raising=False)
+    qbit.open_dirs(season / "RUS Sound", base)
+    assert (season / "RUS Sound").is_dir()
+    assert ("chmod", "Show (2026)", 0o777) in calls
+    assert not [c for c in calls if c[1] == "Season 02"]
+    # Не от root — только создать недостающее.
+    calls.clear()
+    monkeypatch.setattr(os, "geteuid", lambda: 1000, raising=False)
+    qbit.open_dirs(season / "RUS Subs", base)
+    assert (season / "RUS Subs").is_dir() and not [c for c in calls if c[1] == "Show (2026)"]
+
+
 def test_torrent_folder_moves_with_downloaded_files(tmp_path):
     c, tf = _torrent(tmp_path, {"Show.S01/Show.S01E01.mkv": 1, "Show.S01/Scans/01.jpg": 1,
                                 "Show.S01/Scans/inner/02.jpg": 1},

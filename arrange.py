@@ -135,6 +135,30 @@ class Outcome:
         return [r for r in self.results if not r.ok]
 
 
+def open_torrent_dirs(plan, torrents) -> list[str]:
+    """Папки, куда qBittorrent положит файлы раздачи (серии, их дорожки, Extras), и папки
+    под .nfo серий — до переименования: скачанное он переносит сразу. Права — как у папки
+    раздачи в qBittorrent (корень категории, `qbit.open_dirs`): созданные от root, они не
+    пустили бы его положить туда ещё не скачанные серии. → ошибки для журнала."""
+    dirs = {plan.root} | {r.dst.parent for r in plan.rows if r.what == "video"
+                          and r.dst is not None and r.action != library.A_SKIP}
+    for r in plan.rows:
+        if (r.changes and r.dst is not None and (r.what != "junk" or r.selected)
+                and torrents.owns(r.src)):
+            dirs |= {b.parent for _, b in torrents.moves(r.src, r.dst)}
+    errors = []
+    for d in sorted(dirs):
+        base = next((t.save_path for t in torrents.torrents if qbit.within(d, t.save_path)), None)
+        try:
+            if base is not None:
+                qbit.open_dirs(d, base)
+            else:
+                qbit.make_dirs(d)
+        except OSError as e:
+            errors.append(f"{d}: {e}")
+    return errors
+
+
 def apply(plan, info, chosen: dict, policy: str, delete_junk: bool = False,
           torrents=None, stop=None, progress=None, status=None, force_art=(),
           art_backup=None) -> Outcome:
@@ -157,19 +181,11 @@ def apply(plan, info, chosen: dict, policy: str, delete_junk: bool = False,
             preserve.setdefault("original_filename", video.src.name)
     if torrents is not None:
         status("переименование через qBittorrent…")
+        out.errors += open_torrent_dirs(plan, torrents)
     out.results = library.apply_plan(plan, delete_junk=delete_junk, stop=stop,
                                      progress=progress, files=torrents)
     if torrents is not None:
         out.via_qbit = sum(1 for r in out.results if r.ok and torrents.owns(r.row.dst))
-        # Папки под .nfo и картинки — с правами родителя: созданные от root,
-        # они не пустили бы qBittorrent положить туда ещё не скачанные серии.
-        dirs = {plan.root} | {r.dst.parent for r in plan.rows if r.what == "video"
-                              and r.dst is not None and r.action != library.A_SKIP}
-        for d in sorted(dirs):
-            try:
-                qbit.make_dirs(d)
-            except OSError as e:
-                out.errors.append(f"{d}: {e}")
     if not stop():
         status("запись .nfo…")
         out.nfo = write_episode_nfo(plan, info, policy)

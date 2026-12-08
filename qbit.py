@@ -277,7 +277,8 @@ def _parts(path) -> tuple[str, ...]:
     return Path(_key(path)).parts
 
 
-def _within(path, parent) -> bool:
+def within(path, parent) -> bool:
+    """`path` внутри `parent` (или он сам) — по частям пути в одной юникод-форме."""
     p, root = _parts(path), _parts(parent)
     return p[:len(root)] == root
 
@@ -404,7 +405,7 @@ def find_torrents(folder, client: Client, pmap: PathMap) -> list[Torrent]:
     found = []
     for item in client.torrents():
         content = pmap.to_local(str(item.get("content_path") or ""))
-        if content is None or not (_within(content, folder) or _within(folder, content)):
+        if content is None or not (within(content, folder) or within(folder, content)):
             continue
         torrent = torrent_of(item, client, pmap)
         if torrent is not None:
@@ -520,6 +521,35 @@ def make_dirs(path) -> None:
         os.chmod(d, parent.st_mode & 0o7777)
         if hasattr(os, "geteuid") and os.geteuid() == 0:
             os.chown(d, parent.st_uid, parent.st_gid)
+
+
+def open_dirs(path, base) -> None:
+    """Папки от `base` (корень медиатеки) до `path`, куда qBittorrent положит файлы
+    раздачи. Недостающие создаются с правами родителя (`make_dirs`), а уже лежащие, что
+    создала сама программа от root с другими правами, чем у корня, получают права и
+    владельца корня: папка тайтла 755 root, заведённая при раскладке уже скачанного, не
+    пустила бы qBittorrent положить туда новый сезон — раздача встала бы с «Permission
+    denied» (так было у второго сезона «High School DxD»). Папки других владельцев
+    (qBittorrent, Samba) у них и так работают — не трогаем. Программа не от root —
+    только `make_dirs`."""
+    path, base = Path(path), Path(base)
+    make_dirs(path)
+    if not (hasattr(os, "geteuid") and os.geteuid() == 0):
+        return
+    try:
+        rel = path.relative_to(base).parts
+    except ValueError:
+        return
+    want = base.stat()
+    for i in range(1, len(rel) + 1):
+        d = base.joinpath(*rel[:i])
+        have = d.stat()
+        if have.st_uid != 0:
+            continue
+        if have.st_mode & 0o7777 != want.st_mode & 0o7777:
+            os.chmod(d, want.st_mode & 0o7777)
+        if (have.st_uid, have.st_gid) != (want.st_uid, want.st_gid):
+            os.chown(d, want.st_uid, want.st_gid)
 
 
 # --------------------------------------------------------------------------- #
