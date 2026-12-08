@@ -475,6 +475,9 @@ def test_detect_season_needs_two_episodes():
     ep = edl.EpisodeEdl.from_path("Show.S01E01.mkv", duration=600.0)
     edl.detect_season([ep], "fpcalc", "ffmpeg")
     assert ep.note == "нужно ≥2 серий в сезоне"
+    ova = edl.EpisodeEdl.from_path("Show - S00E11.mkv", duration=1500.0)
+    edl.detect_season([ova], "fpcalc", "ffmpeg")
+    assert ova.note == "спецвыпуск один - выделите вместе с сериями его сезона"
 
 
 def test_detect_season_puts_channel_ident_into_recap():

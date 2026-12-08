@@ -874,7 +874,9 @@ def detect_season(episodes, fpcalc: str, ffmpeg: str, kinds=("intro", "outro"),
     n = len(eps)
     if n < 2:
         for e in eps:
-            e.note = "нужно ≥2 серий в сезоне"
+            # Спецвыпуск один — его можно сравнить с его сезоном (`detect_groups`).
+            e.note = ("спецвыпуск один - выделите вместе с сериями его сезона"
+                      if parse_season_episode(e.path)[0] == 0 else "нужно ≥2 серий в сезоне")
         return eps
     stats = stats if stats is not None else {}
     stopped = stop or (lambda: False)
