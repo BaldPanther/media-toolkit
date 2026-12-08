@@ -73,6 +73,21 @@ def group_by_season(paths) -> dict[int | None, list[Path]]:
     return groups
 
 
+def detect_groups(paths, joint: bool = False) -> dict[int | None, list[Path]]:
+    """Группы для детекта: серии по сезонам (`group_by_season`).
+
+    `joint` — серии выделены вместе: спецвыпуски, выделенные с сериями одного сезона,
+    сравниваются в его группе (после его серий). OVA, что идёт серией сезона, —
+    у «High School DxD New» S00E11 с теми же интро и титрами — одна в «сезоне 0»
+    сравнить не с чем («нужно ≥2 серий в сезоне»). В выделении сезонов больше одного —
+    спецвыпуски отдельно, как без выделения: к какому их, не понять."""
+    groups = group_by_season(paths)
+    regular = [s for s in groups if s not in (0, None)]
+    if joint and 0 in groups and len(regular) == 1:
+        groups[regular[0]] += groups.pop(0)
+    return groups
+
+
 # --------------------------------------------------------------------------- #
 # Сегменты и padding
 # --------------------------------------------------------------------------- #

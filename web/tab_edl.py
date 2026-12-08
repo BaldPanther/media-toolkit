@@ -818,7 +818,8 @@ def detect():
     # Свежий прогон — свежие заметки: detect_season дописывает через «; ».
     for e in scope:
         e.note, e.check = "", False
-    seasons = edl.group_by_season([e.path for e in scope])
+    # Выделили серии сезона вместе со спецвыпуском — сравнить их вместе (`detect_groups`).
+    seasons = edl.detect_groups([e.path for e in scope], joint=data.get("scope") == "sel")
     by_path = {str(e.path): e for e in scope}
     prefer = t.prefer_lang()
     win_in, win_out = t.window_val("intro"), t.window_val("outro")

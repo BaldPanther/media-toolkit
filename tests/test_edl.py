@@ -39,6 +39,19 @@ def test_group_by_season_sorts_by_episode():
     assert [p.name for p in groups[None]] == ["random.mkv"]
 
 
+def test_detect_groups_special_selected_with_one_season_joins_it():
+    # «High School DxD»: выделены 2-й сезон и OVA S00E11 (серия 13 сезона по сути) -
+    # сравниваются вместе; без выделения и с двумя сезонами - спецвыпуски отдельно.
+    s2 = [Path(f"Show - S02E{n:02d}.mkv") for n in (2, 1)]
+    ova = Path("Show - S00E11.mkv")
+    groups = edl.detect_groups(s2 + [ova], joint=True)
+    assert set(groups) == {2}
+    assert [p.name for p in groups[2]] == ["Show - S02E01.mkv", "Show - S02E02.mkv", ova.name]
+    assert set(edl.detect_groups(s2 + [ova])) == {0, 2}
+    assert set(edl.detect_groups(s2 + [ova, Path("Show - S01E01.mkv")], joint=True)) == {0, 1, 2}
+    assert set(edl.detect_groups([ova, Path("Show - S00E02.mkv")], joint=True)) == {0}
+
+
 # --------------------------------------------------------------- padding --
 
 def test_apply_padding_none_passthrough():
