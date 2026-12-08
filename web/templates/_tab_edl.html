@@ -212,7 +212,6 @@
     <div class="card-head">
       <h2>Серии</h2>
       <span class="sub" x-text="t.status"></span>
-      <span class="sub change-text" x-show="t.diff" x-text="t.diff"></span>
       <span class="small muted" x-show="t.have_eps">· двойной клик по строке - правка вручную; Shift или Ctrl/⌘ - выделить несколько</span>
     </div>
     <div class="empty" x-show="!t.have_eps && !$store.app.workspace.summary_warn">
@@ -226,7 +225,7 @@
       <div x-text="$store.app.workspace.summary"></div>
     </div>
     <!-- Сколько длится пропуск: видно, одна ли длина у серий и что дали отступы. -->
-    <p class="row edl-lengths" x-show="t.have_eps && (lens('intro').length > 0 || lens('outro').length > 0)"
+    <p class="row edl-lengths" x-show="t.have_eps && (lens('intro').length > 0 || lens('outro').length > 0 || !!t.diff)"
        title="Длина с отступами - как пойдёт в .edl. Отступы в «Настройках пропуска» меняют её сразу у всех серий: «конец интро» −2 оставит последние 2 с заставки.">
       <template x-for="k in [['intro', 'Интро:'], ['outro', 'Титры:']]" :key="k[0]">
         <span x-show="lens(k[0]).length > 0">
@@ -238,6 +237,9 @@
                 x-text="'· ' + ((t.lengths && t.lengths.tail) || '')"></span>
         </span>
       </template>
+      <!-- Запишется не то, что в .edl: сколько таких серий (сами ячейки жёлтые). -->
+      <span class="change-text" x-show="!!t.diff" x-text="t.diff"
+            title="Наведите на жёлтое время в таблице - там видно, что записано в .edl и что найдено"></span>
     </p>
     <div class="table-wrap edl-table" x-show="t.have_eps">
       <table class="table">
