@@ -717,12 +717,15 @@ def mux_apply():
             else:
                 st.log.add(f"  ✗ {name}: {res.message} - оригинал не тронут")
         # Отдельные файлы — прочь только у склеенных; шрифты — если они больше не
-        # нужны ни одному ещё не склеенному файлу.
+        # нужны ни одному ещё не склеенному файлу: ни в этой папке, ни в других папках
+        # сериала (субтитры спецвыпусков в Specials, что ещё не вшиты, `mux.fonts_still_needed`).
         done_ids = {id(p) for p in done_plans}
         left = [p for p in t.mux.values() if id(p) not in done_ids]
         keep = {f for p in left for f in p.fonts}
         fonts = {f for p in done_plans for f in p.fonts} - keep
-        sources = [s for p in done_plans for s in p.sources] + sorted(fonts)
+        gone = [s for p in done_plans for s in p.sources]
+        fonts -= mux.fonts_still_needed(fonts, gone)
+        sources = gone + sorted(fonts)
         try:
             where = mux.dispose(sources, base)
             if where:

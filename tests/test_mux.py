@@ -143,6 +143,32 @@ def test_season_subfolder_with_own_videos_is_not_searched(tmp_path):
     assert mux.find([f], "rus", probe_of({})) == []
 
 
+def test_fonts_from_other_folder_of_the_show(tmp_path):
+    # «High School DxD BorN»: папка fonts раздачи уехала к сериям в Season 03, а
+    # спецвыпуски той же раздачи - в Specials со своими субтитрами ASS: шрифты для них -
+    # из Season 03; выбрасывать их рано, пока в сериале есть невшитые ASS.
+    show = tmp_path / "Show (2015)"
+    font = put(show / "Season 03" / "RUS Subs" / "fonts" / "tahoma.ttf")
+    ep = video(show / "Season 03" / "Show - S03E01.mkv")
+    put(show / "Season 03" / "RUS Subs" / "Show - S03E01.ass", ASS)
+    sp = video(show / "Specials" / "Show - S00E12.mkv")
+    sp_subs = put(show / "Specials" / "RUS Subs" / "Show - S00E12.ass", ASS)
+    plans = {p.file.path.name: p for p in mux.find([ep, sp], "rus", probe_of({}))}
+    assert plans["Show - S03E01.mkv"].fonts == [font]
+    assert plans["Show - S00E12.mkv"].fonts == [font]
+    # Вшили только третий сезон - в Specials ещё невшитые ASS: шрифт не выбрасываем.
+    gone = plans["Show - S03E01.mkv"].sources
+    assert mux.fonts_still_needed([font], gone) == {font}
+    # Вшили и спецвыпуск - больше не нужен.
+    assert mux.fonts_still_needed([font], gone + [sp_subs]) == set()
+    # Фильм (не в сезоне) - как раньше, без поиска по папкам.
+    film = video(tmp_path / "Film (2020)" / "Film (2020).mkv")
+    put(tmp_path / "Film (2020)" / "RUS Subs" / "Film (2020).ass", ASS)
+    put(tmp_path / "Other" / "fonts" / "x.ttf")
+    plan, = mux.find([film], "rus", probe_of({}))
+    assert plan.fonts == []
+
+
 def test_length_mismatch_is_a_warning(tmp_path):
     f = video(tmp_path / "Show - 01.mkv", duration=1500)
     put(tmp_path / "Show - 01.mka")

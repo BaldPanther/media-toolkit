@@ -9,7 +9,8 @@
 расширением («Серия 01.mka», «Серия 01.AniDub.mka», «Серия 01.надписи.ass») в папке
 видео или в её подпапках без своих видео. Субтитры, которые лежат рядом с видео сами по
 себе, Kodi и так показывает — их вшиваем только вместе с озвучкой или субтитрами из
-подпапок. Шрифты — из папок «fonts»/«шрифты» там же, если вшиваются субтитры ASS/SSA.
+подпапок. Шрифты — из папок «fonts»/«шрифты» там же, если вшиваются субтитры ASS/SSA, а
+нет их там — из других папок того же сериала (`title_fonts`).
 
 Язык — из самой дорожки, из слов в имени и папках («RUS Sound», «.eng.»), у текстовых
 субтитров — по буквам; не узнали у части файлов одной раскладки — как у остальных.
@@ -187,6 +188,50 @@ def _fonts_in(tree: list[Path], folder: Path) -> list[Path]:
     return fonts
 
 
+def title_root(path: Path) -> Path | None:
+    """Папка сериала, в котором лежит `path`: над папкой сезона («Season 03», «Specials»).
+    Не в сезоне (фильм, папка раздачи) — None."""
+    for parent in Path(path).parents:
+        if library.season_of_dir(parent.name) is not None:
+            return parent.parent
+    return None
+
+
+def title_fonts(title: Path) -> list[Path]:
+    """Шрифты из папок «fonts» во всём сериале. Раздача кладёт их одной папкой, а
+    раскладка увозит её к сериям (`Season 03/RUS Subs/fonts`) — спецвыпускам той же
+    раздачи в `Specials` они нужны не меньше. Корзина и скрытые папки — не в счёт."""
+    out: list[Path] = []
+    for top, dirs, files in os.walk(title):
+        dirs[:] = [d for d in dirs if not d.startswith(".")]
+        top_path = Path(top)
+        if top_path.name.casefold() in FONT_DIRS:
+            out += [top_path / f for f in files if Path(f).suffix.lower() in FONT_EXTS]
+    return sorted(out)
+
+
+def fonts_still_needed(fonts, gone) -> set[Path]:
+    """Шрифты сериала, которые выбрасывать рано: в сериале ещё лежат субтитры ASS/SSA,
+    которых нет среди `gone` (то, что сейчас уходит в корзину), — их ещё вшивать (те же
+    спецвыпуски раздачи в `Specials`, что скачаются позже). Шрифты фильма и раздачи вне
+    сезона — как раньше, решает сама склейка."""
+    gone = {_nfc(str(p)) for p in gone}
+    keep: set[Path] = set()
+    by_title: dict[Path, list[Path]] = {}
+    for f in fonts:
+        title = title_root(f)
+        if title is not None:
+            by_title.setdefault(title, []).append(f)
+    for title, own in by_title.items():
+        for top, dirs, files in os.walk(title):
+            dirs[:] = [d for d in dirs if not d.startswith(".")]
+            if any(Path(f).suffix.lower() in _STYLED_SUBS and _nfc(str(Path(top) / f)) not in gone
+                   for f in files):
+                keep.update(own)
+                break
+    return keep
+
+
 def _own_files(video: Path, tree: list[Path]) -> list[Path]:
     """Отдельные дорожки видео: имя начинается с имени видео и точки."""
     stem = _nfc(video.stem)
@@ -284,6 +329,7 @@ def find(files, pref_lang: str = "rus", probe=None) -> list[MuxPlan]:
     в тестах)."""
     probe = probe or _probe
     trees: dict[Path, list[Path]] = {}
+    shared: dict[Path, list[Path]] = {}
     plans: list[MuxPlan] = []
     for f in files:
         if f.error:
@@ -301,6 +347,12 @@ def find(files, pref_lang: str = "rus", probe=None) -> list[MuxPlan]:
         plan = MuxPlan(f, add)
         if any(e.path.suffix.lower() in _STYLED_SUBS for e in add):
             plan.fonts = _fonts_in(trees[folder], folder)
+            title = title_root(f.path) if not plan.fonts else None
+            if title is not None:
+                # Рядом шрифтов нет — из других папок сериала (`title_fonts`).
+                if title not in shared:
+                    shared[title] = title_fonts(title)
+                plan.fonts = list(shared[title])
         plans.append(plan)
     _share_languages(plans)
     for plan in plans:
