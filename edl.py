@@ -834,6 +834,12 @@ def _clock(s: float) -> str:
     return f"{s // 60}:{s % 60:02d}"
 
 
+def _quiet(note: str) -> bool:
+    """Заметка только сообщает, глазами смотреть не просит: граница по звуку, в том числе
+    своя — у серии своя версия вступления, и её подтвердила другая серия (`_own_bounds`)."""
+    return note == "начало по звуку" or note.endswith("чем в сезоне - по звуку")
+
+
 def _long_tails(group, eps) -> tuple[dict, float]:
     """У каких серий после титров осталось заметно больше обычного → ({серия: хвост}, обычный хвост)."""
     import numpy as np
@@ -1173,10 +1179,10 @@ def detect_season(episodes, fpcalc: str, ffmpeg: str, kinds=("intro", "outro"),
                 end = start + length
         if not exact_s and hit is not None and hit.own_start is not None:
             out.append(f"начало на {abs(start - g.start - off):.0f} с "
-                       f"{'позже' if start > g.start + off else 'раньше'}, чем в сезоне, - проверьте")
+                       f"{'позже' if start > g.start + off else 'раньше'}, чем в сезоне - по звуку")
         if not exact_e and hit is not None and hit.own_end is not None:
             out.append(f"конец на {abs(end - g.end - off):.0f} с "
-                       f"{'позже' if end > g.end + off else 'раньше'}, чем в сезоне, - проверьте")
+                       f"{'позже' if end > g.end + off else 'раньше'}, чем в сезоне - по звуку")
         if video and not exact_s and not out:
             out.append("начало по звуку")
         return (start, end, exact_s, exact_e), out
@@ -1245,7 +1251,7 @@ def detect_season(episodes, fpcalc: str, ffmpeg: str, kinds=("intro", "outro"),
                 if fixed:
                     why.append(f"после титров ещё {_clock(eps[key].duration - end)} (обычно "
                                f"{_clock(usual)}) - похоже, сцена: пропуск только до конца титров")
-                if why and why != ["начало по звуку"]:
+                if any(not _quiet(w) for w in why):
                     eps[key].check = True
                 if moved:
                     why.insert(0, "начало по картинке - текст на чёрном идёт раньше общего звука")

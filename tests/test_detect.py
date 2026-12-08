@@ -171,6 +171,13 @@ def test_own_start_found_in_a_wider_window():
     assert abs(h.own_start - (100.0 - 200 / IPS)) < 0.5
 
 
+def test_own_bound_note_does_not_ask_to_look():
+    """Своя граница, подтверждённая другой серией, — серая заметка, как «начало по звуку»."""
+    assert edl._quiet("начало по звуку")
+    assert edl._quiet("начало на 15 с раньше, чем в сезоне - по звуку")
+    assert not edl._quiet("картинка титров началась на 12 с позже музыки - проверьте")
+
+
 def test_after_drops_what_goes_before_the_moment():
     rng = np.random.default_rng(21)
     win = Window(_noise(rng, 1900), 0.0, 600.0)
