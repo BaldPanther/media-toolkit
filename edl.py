@@ -158,6 +158,8 @@ class EpisodeEdl:
     file_recap: Segment | None = None
     file_intro: Segment | None = None
     file_outro: Segment | None = None
+    # Какие из recap/intro/outro просто взяты из .edl: поиск их не нашёл, руками не задавали.
+    as_written: set[str] = field(default_factory=set)
 
     @classmethod
     def from_path(cls, path, duration: float | None = None,

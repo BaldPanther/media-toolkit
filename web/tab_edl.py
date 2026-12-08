@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import io
 import math
+import operator
 import secrets
 import sys
 import threading
@@ -266,6 +267,7 @@ class EdlTab:
             if old:
                 e.intro, e.outro, e.recap, e.note = old.intro, old.outro, old.recap, old.note
                 e.outro_fixed_end, e.check = old.outro_fixed_end, old.check
+                e.as_written = set(old.as_written)
             else:
                 # Свежий скан: рабочие тайминги — из уже записанного .edl, можно
                 # править вручную без повторного детекта.
@@ -296,6 +298,25 @@ class EdlTab:
         # и съела сцену после титров.
         e.outro_fixed_end = bool(out and e.duration and out.end < e.duration - edl.END_EPS)
         e.outro = _unpad(out, pad.outro_start, pad.outro_end if e.outro_fixed_end else 0.0)
+        # Взятое из файла страница показывает серым, пока его не нашёл поиск или не задали руками.
+        e.as_written = set(KINDS)
+
+    @staticmethod
+    def snapshot(eps) -> list:
+        """Рабочие тайминги до правки — чтобы после неё понять, что поменялось."""
+        return [(e, {k: getattr(e, k) for k in KINDS}) for e in eps]
+
+    @staticmethod
+    def forget_written(snap, same=operator.is_) -> None:
+        """Поменявшееся с `snapshot` уже не «взято из .edl»: его нашли или задали.
+
+        Поиск и «Задать» кладут новый сегмент, даже если время то же, — сравнение по
+        тождеству; окно правки пересобирает все три, поэтому там — по значению.
+        """
+        for e, was in snap:
+            for k, value in was.items():
+                if not same(getattr(e, k), value):
+                    e.as_written.discard(k)
 
     def planned(self, e: edl.EpisodeEdl):
         """(recap, intro, outro), которые запишутся в .edl серии."""
@@ -416,10 +437,12 @@ class EdlTab:
             _, intro_eff, outro_eff = planned
             first = keep and edl.is_first_of_season(e) and e.intro is not None
             chg = self.changes(e, planned)
+            kept = [k for k in KINDS if k in e.as_written and k not in chg]
 
             def tip(kind, now, exact):
-                # Отличие от .edl — первой строкой, точные границы — второй.
-                lines = [_diff_tip(now, getattr(e, f"file_{kind}"))] if kind in chg else []
+                # Отличие от .edl или «взято из .edl» — первой строкой, точные границы — второй.
+                lines = ([_diff_tip(now, getattr(e, f"file_{kind}"))] if kind in chg
+                         else ["взято из .edl"] if kind in kept and now else [])
                 return "\n".join(lines + ([exact] if exact else []))
 
             out.append({
@@ -435,8 +458,10 @@ class EdlTab:
                 "outro_tip": tip("outro", outro_eff, _seg_tip(outro_eff)),
                 "outro_edl": _seg_txt(e.file_outro),
                 "outro_edl_tip": _seg_tip(e.file_outro),
-                # Запишется не то, что в .edl, — ячейка жёлтая («изменится»).
+                # Запишется не то, что в .edl, — ячейка жёлтая («изменится»); просто
+                # взято из .edl (поиск не нашёл, руками не задавали) — серая.
                 "chg": chg,
+                "kept": kept,
                 "edl": edl.has_external_edl(e.path),
                 "ch": e.chapters,
                 # Пусто — хвоста нет или его не видно (у файла нет статистики дорожек).
@@ -556,6 +581,7 @@ def manual():
 
     eps = t.scope(data)
     word = t.scope_word(data, len(eps))
+    snap = t.snapshot(eps)
     if op == "intro":
         s, e_ = parse_time(v.get("intro_start")), parse_time(v.get("intro_end"))
         if s is None or e_ is None or e_ <= s:
@@ -644,6 +670,8 @@ def manual():
         log(f"Возвращено из .edl у {n} {_plural(n, 'серии', 'серий', 'серий')}.")
     else:
         raise UserError("Неизвестное действие", op)
+    if op != "from_file":
+        t.forget_written(snap)
     return _ok()
 
 
@@ -697,6 +725,7 @@ def episode_save():
     t = _idle()
     data = replies.body()
     e = t.by_path(data.get("path"))
+    snap = t.snapshot([e])
     rc = parse_time(data.get("rc"))
     is_, ie = parse_time(data.get("is")), parse_time(data.get("ie"))
     os_, oe = parse_time(data.get("os")), parse_time(data.get("oe"))
@@ -718,6 +747,7 @@ def episode_save():
         e.outro = None
         e.outro_fixed_end = False
     e.check = False            # серию посмотрели и поправили руками
+    t.forget_written(snap, same=operator.eq)
     return _ok()
 
 
@@ -861,6 +891,7 @@ def detect():
     # Свежий прогон — свежие заметки: detect_season дописывает через «; ».
     for e in scope:
         e.note, e.check = "", False
+    snap = t.snapshot(scope)
     # Выделили серии сезона вместе со спецвыпуском — сравнить их вместе (`detect_groups`).
     seasons = edl.detect_groups([e.path for e in scope], joint=data.get("scope") == "sel")
     by_path = {str(e.path): e for e in scope}
@@ -895,6 +926,8 @@ def detect():
                               cache_dir=cache, stats=stats, video=video)
 
     def done(job, _):
+        # Найденное — уже не «взято из .edl»; не нашлось — осталось записанное, серым.
+        t.forget_written(snap)
         fi = sum(1 for e in scope if e.intro)
         fo = sum(1 for e in scope if e.outro)
         look = sum(1 for e in scope if e.check)

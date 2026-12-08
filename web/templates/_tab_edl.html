@@ -258,10 +258,10 @@
               <td class="check-cell" @click.stop><label class="check"><input type="checkbox" :checked="sel[r.path]" @change="toggleRow(r, i)"></label></td>
               <td class="file" x-text="r.file" :title="r.path"></td>
               <td class="time" x-text="r.se"></td>
-              <td class="time" :class="{ 'change-text': r.chg.includes('recap') }" x-text="r.recap" :title="r.recap_tip"></td>
-              <td class="time" :class="r.chg.includes('intro') ? 'change-text' : { muted: r.first }" x-text="r.intro" :title="r.intro_tip"></td>
+              <td class="time" :class="r.chg.includes('recap') ? 'change-text' : { muted: r.kept.includes('recap') }" x-text="r.recap" :title="r.recap_tip"></td>
+              <td class="time" :class="r.chg.includes('intro') ? 'change-text' : { muted: r.first || r.kept.includes('intro') }" x-text="r.intro" :title="r.intro_tip"></td>
               <td class="time muted" x-text="r.intro_edl" :title="r.intro_edl_tip"></td>
-              <td class="time" :class="{ 'change-text': r.chg.includes('outro') }" x-text="r.outro" :title="r.outro_tip"></td>
+              <td class="time" :class="r.chg.includes('outro') ? 'change-text' : { muted: r.kept.includes('outro') }" x-text="r.outro" :title="r.outro_tip"></td>
               <td class="time muted" x-text="r.outro_edl" :title="r.outro_edl_tip"></td>
               <td><span class="badge ok" x-show="r.edl">есть</span></td>
               <td class="num" x-text="r.ch || '-'"></td>

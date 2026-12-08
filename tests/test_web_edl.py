@@ -54,6 +54,9 @@ def test_scan_reads_existing_edl(env):
     assert row["intro_edl"] == "1:30-3:00" and row["outro_edl"] == "21:40-22:30"
     assert row["chg"] == [] and t["diff"] == "" and t["have_diff"] == 0
     assert t["rows"][0]["intro_edl"] == "-"
+    # Поиска не было - рабочие тайминги просто взяты из .edl, страница красит их серым.
+    assert row["kept"] == ["recap", "intro", "outro"]
+    assert row["intro_tip"].splitlines() == ["взято из .edl", "1:30-3:00 · 90.0 с"]
     # Титры не доходят до конца файла — значит, конец задан руками.
     assert _ep(st, 1).outro_fixed_end is True
     assert t["outro_end_active"] is True
@@ -90,6 +93,8 @@ def test_detect_compared_with_written_edl(env, monkeypatch):
     assert "Отличается от .edl: интро у 1, титры у 1 (жёлтым)." in st.jobs.last.summary
     t = _tab(c)
     assert [r["chg"] for r in t["rows"]] == [[], ["intro", "outro"], []]
+    # Найденное - белым, даже совпав с .edl; не нашлось - осталось записанное, серым.
+    assert [r["kept"] for r in t["rows"]] == [["recap", "outro"], ["recap"], ["recap", "intro", "outro"]]
     assert t["diff"] == "Отличается от .edl: интро у 1, титры у 1" and t["have_diff"] == 1
     row = t["rows"][1]
     assert row["intro"] == "1:32-3:02" and row["intro_edl"] == "1:30-3:00"
@@ -105,6 +110,11 @@ def test_detect_compared_with_written_edl(env, monkeypatch):
     t = _tab(c)
     assert [r["chg"] for r in t["rows"]] == [["intro"], [], []]
     assert _ep(st, 1).intro == edl.Segment(90, 180) and _ep(st, 1).outro_fixed_end is False
+    assert t["rows"][1]["kept"] == ["recap", "intro", "outro"]         # снова взято из .edl
+    # Окно правки: поменяли интро - белым только оно, титры остаются серыми.
+    got = c.post("/api/edl/episode/get", json={"path": str(files[2].path)}).get_json()
+    c.post("/api/edl/episode", json={**got, "path": str(files[2].path), "is": "1:31", "ie": "3:01"})
+    assert _tab(c)["rows"][2]["kept"] == ["recap", "outro"]
     res = c.post("/api/edl/manual", json={"op": "from_file", "scope": "sel",
                                           "selected": [str(files[2].path)]}).get_json()
     assert res["message"]["title"] == "Нечего возвращать"
