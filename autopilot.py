@@ -850,8 +850,9 @@ class Autopilot:
         """Файлам, которые не нужны, — «не загружать»: сезонам сборника, которые не
         выбраны в поиске, и мини-спецвыпускам (`packs.minis`), если их не просили.
         Остальные спецвыпуски не трогаем: их в поиске не выбрать, а качается по
-        умолчанию всё, чего нет. → их пути, чтобы не раскладывать то, чего не будет
-        на диске."""
+        умолчанию всё, чего нет. Отдельные дорожки ненужных серий («RUS Sound/Серия
+        05.mka») — тоже «не загружать». → их пути, чтобы не раскладывать то, чего не
+        будет на диске."""
         if item.kind != library.TV:
             return set()
         tracker = tracker or {}
@@ -870,10 +871,25 @@ class Autopilot:
                 continue
             skip.add(path)
             ids.append(f.index)
+        videos = len(ids)
+        # Дорожка — того видео, чьё имя с точкой длиннее всех совпало с началом её имени.
+        stems = sorted(((library.norm(p.stem) + ".", p) for f in torrent.files if skip
+                        for p in [torrent.local(f.rel)] if library.is_video(p)),
+                       key=lambda sp: -len(sp[0]))
+        for f in torrent.files if skip else ():
+            path = torrent.local(f.rel)
+            if path.suffix.lower() not in library.TRACK_EXTS or library.is_video(path):
+                continue
+            name = library.norm(path.name)
+            owner = next((v for s, v in stems if name.startswith(s)), None)
+            if owner in skip:
+                skip.add(path)
+                ids.append(f.index)
         if ids:
             client.set_file_priority(torrent.hash, ids, 0)
-            why = [f"нужны сезоны {', '.join(map(str, item.wanted))}"] if len(ids) > mini else []
+            why = [f"нужны сезоны {', '.join(map(str, item.wanted))}"] if videos > mini else []
             why += [f"мини-спецвыпусков: {mini}"] if mini else []
+            why += [f"их дорожек: {len(ids) - videos}"] if len(ids) > videos else []
             self.log(f"Автоматика: «{item.name}» - не загружать файлов: {len(ids)} "
                      f"({'; '.join(why)})")
         return skip

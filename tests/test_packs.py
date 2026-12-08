@@ -143,8 +143,11 @@ def test_tvmaze_specials_only_not_regular(monkeypatch):
 def test_minis_by_size(tmp_path):
     scan = _scan(tmp_path, {
         "[S01]/Show 01.mkv": 1000, "[S01]/Show 02.mkv": 1100,
-        "[S01]/SPs/Show NCOP1.mkv": 90, "[OVA]/Show OVA.mkv": 900})
-    assert {p.name for p in packs.minis(scan)} == {"Show NCOP1.mkv"}
+        "[S01]/SPs/Show Menu1.mkv": 90, "[OVA]/Show OVA.mkv": 900,
+        "[S01]/SPs/Show NCOP1.mkv": 90})
+    assert {p.name for p in packs.minis(scan)} == {"Show Menu1.mkv"}
+    # Заставка без титров — не видео раздачи, а мусор: уедет в Extras.
+    assert "Show NCOP1.mkv" in {p.name for p in scan.junk_files}
 
 
 def test_specials_match_title_or_go_after_tmdb(tmp_path):

@@ -417,6 +417,98 @@ def test_junk_inside_junk_folder_moves_with_it(tmp_path):
     assert (extras / "Sample" / "nested" / "deep.txt").is_file()
 
 
+# ----------------------------------------- заставки без титров и дорожки --
+
+def test_creditless_names_and_folders():
+    root = Path("/tv/[Snow-Raws] Show New [BDRip]")
+    for name in ("[Snow-Raws] Show New OP - 01 [BDRip 1920x1080 HEVC FLAC].mkv",
+                 "[Snow-Raws] Show New ED - 02 [BDRip].mkv", "[VCB-Studio] Show [NCOP01][Ma10p].mkv",
+                 "Show NCED2.mkv", "Show - Creditless Opening.mkv", "Show [NC ED v2].mkv"):
+        assert library.is_creditless(root / name, root), name
+    for folder in ("NC", "NCOP & NCED", "OP-ED", "Creditless", "Openings and Endings"):
+        assert library.is_creditless(root / folder / "Show 01.mkv", root), folder
+    for name in ("[Snow-Raws] Show New - 01 [BDRip].mkv", "Ed, Edd n Eddy - 05.mkv",
+                 "Show - 03 - Opening Night.mkv", "Show S01E01 OP.mkv", "Show - 01.mka"):
+        assert not library.is_creditless(root / name, root), name
+    # Папка выше раздачи не в счёт.
+    assert not library.is_creditless(Path("/NC/Show/Show - 01.mkv"), Path("/NC/Show"))
+
+
+def _snow(src):
+    """Раздача BDRip аниме с отдельными дорожками («[RUS(ext)]»): видео с японским звуком,
+    русская озвучка, субтитры и надписи, шрифты и заставки без титров — по папкам."""
+    for n in (1, 2):
+        stem = f"[Snow-Raws] Show New - {n:02d} [BDRip]"
+        touch(src / f"{stem}.mkv", b"video")
+        touch(src / "RUS Sound" / f"{stem}.mka", b"audio")
+        touch(src / "RUS Subs" / f"{stem}.ass", b"subs")
+        touch(src / "RUS Subs" / "надписи" / f"{stem}.надписи.ass", b"signs")
+        touch(src / "NC" / f"[Snow-Raws] Show New OP - {n:02d} [BDRip].mkv", b"op")
+    touch(src / "RUS Subs" / "fonts" / "tahoma.ttf", b"font")
+    touch(src / "RUS Subs" / "readme.txt", b"txt")
+
+
+def test_tracks_in_subfolders_move_with_episode(tmp_path):
+    tv = tmp_path / "tv"
+    src = tv / "[Snow-Raws] Show New [BDRip]"
+    _snow(src)
+    info = show_info("Show", 2020, [(1, 1, "Pilot"), (1, 2, "Second")])
+    plan = library.build_tv_plan(src, info, make_settings())
+    assert not plan.conflicts() and not plan.unmatched
+    season = tv / "Show (2020)" / "Season 01"
+    assert dst_of(plan, "Show New - 01 [BDRip].mka") == \
+        season / "RUS Sound" / "Show - S01E01 - Pilot.mka"
+    assert dst_of(plan, "Show New - 02 [BDRip].ass") == \
+        season / "RUS Subs" / "Show - S01E02 - Second.ass"
+    assert dst_of(plan, "Show New - 01 [BDRip].надписи.ass") == \
+        season / "RUS Subs" / "надписи" / "Show - S01E01 - Pilot.надписи.ass"
+    assert dst_of(plan, "tahoma.ttf") == season / "RUS Subs" / "fonts" / "tahoma.ttf"
+    junk = {r.src.name: r for r in plan.rows if r.what == "junk"}
+    # Заставки без титров — не серии 1 и 2: папкой в Extras.
+    assert set(junk) == {"NC", "readme.txt"}
+    assert junk["NC"].dst == tv / "Show (2020)" / "Extras" / "NC"
+    assert junk["NC"].note == "заставки без титров"
+
+    results = library.apply_plan(plan)
+    assert all(r.ok for r in results), [r.error for r in results]
+    assert (season / "RUS Subs" / "надписи" / "Show - S01E02 - Second.надписи.ass").read_bytes() \
+        == b"signs"
+    assert (tv / "Show (2020)" / "Extras" / "NC" / "[Snow-Raws] Show New OP - 01 [BDRip].mkv").exists()
+    assert not src.exists()
+    # Повторный прогон по разложенному ничего не трогает.
+    again = library.build_tv_plan(tv / "Show (2020)", info, make_settings())
+    assert [r for r in again.rows if r.changes] == []
+
+
+def test_audio_next_to_video_is_sidecar(tmp_path):
+    src = tmp_path / "tv" / "Show.S01"
+    touch(src / "Show.S01E01.mkv")
+    touch(src / "Show.S01E01.rus.mka")
+    plan = library.build_tv_plan(src, show_info("Show", 2020, [(1, 1, "Pilot")]), make_settings())
+    row = next(r for r in plan.rows if r.src.name == "Show.S01E01.rus.mka")
+    assert row.what == "sidecar" and row.dst.name == "Show - S01E01 - Pilot.rus.mka"
+
+
+def test_track_goes_to_longest_matching_video(tmp_path):
+    src = tmp_path / "tv" / "Show"
+    touch(src / "Show - 1.mkv")
+    touch(src / "Show - 1.5.mkv")
+    touch(src / "Sound" / "Show - 1.5.mka")
+    scan = library.scan_folder(src)
+    assert [p.name for p in scan.sidecars[src / "Show - 1.5.mkv"]] == ["Show - 1.5.mka"]
+    assert scan.sidecars[src / "Show - 1.mkv"] == []
+
+
+def test_tracks_are_not_pulled_out_of_extras_or_other_video_folders(tmp_path):
+    root = tmp_path / "tv" / "Show (2020)"
+    touch(root / "Season 01" / "Show - S01E01 - Pilot.mkv")
+    touch(root / "Show - S01E01 - Pilot.mkv")
+    touch(root / "Extras" / "Show - S01E01 - Pilot.rus.mka")
+    scan = library.scan_folder(root)
+    # Видео в корне: Extras — отложенное, «Season 01» — папка своих видео.
+    assert scan.sidecars[root / "Show - S01E01 - Pilot.mkv"] == []
+
+
 def test_guess_title_year_drops_release_group():
     # Метка группы в начале имени - не название.
     assert library.guess_title_year("[Snow-Raws] High School DxD [BDRip 1920x1080 HEVC FLAC]") \

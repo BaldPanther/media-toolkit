@@ -367,6 +367,69 @@ def test_new_anime_title_goes_by_tracker_seasons(env, monkeypatch):
 
 # -------------------------------------------------------- сборник VCB-Studio --
 
+def test_bdrip_with_external_tracks_and_creditless(env, monkeypatch):
+    # Как «[Snow-Raws] High School DxD New» («[RUS(ext)]»): второй сезон плоской папкой,
+    # русская озвучка, субтитры, надписи и шрифты — в подпапках, заставки без титров —
+    # в «NC» («OP - 01» раньше сталкивался с первой серией, а папки дорожек
+    # переносились на диске, которого у раздачи на паузе ещё нет).
+    tv, fake, hits = env
+    hits.clear()
+    info = _info()
+    for n in (1, 2):
+        info.episodes[(2, n)] = metadata.EpisodeInfo(2, n, title=f"Э2{n}", title_en=f"Ep 2x{n}")
+    monkeypatch.setattr(metadata, "fetch", lambda kind, tmdb_id, s, **kw: info)
+    root = "[Snow-Raws] Show New [BDRip 1920x1080 HEVC FLAC]"
+    files = {f"{root}/NC/[Snow-Raws] Show New OP - 01 [BDRip].mkv": 60,
+             f"{root}/NC/[Snow-Raws] Show New ED - 01 [BDRip].mkv": 60,
+             f"{root}/RUS Subs/fonts/tahoma.ttf": 1}
+    for n in (1, 2):
+        stem = f"[Snow-Raws] Show New - {n:02d} [BDRip]"
+        files[f"{root}/{stem}.mkv"] = 1000
+        files[f"{root}/RUS Sound/{stem}.mka"] = 40
+        files[f"{root}/RUS Subs/{stem}.ass"] = 1
+        files[f"{root}/RUS Subs/надписи/{stem}.надписи.ass"] = 1
+    fake.add("snow", files)
+    ap = autopilot.Autopilot()
+    ap.expect("snow", library.TV, 1, "Шоу (ТВ-2) [TV] [2 из 2] [RUS(ext), JAP+Sub] [BDRip]",
+              seasons=[2], hold=True)
+    ap.tick()
+    item = ap.items["snow"]
+    assert item.status == autopilot.DONE, item.error
+    got = _renamed(fake)
+    season = "Show (2026)/Season 02"
+    assert got["[Snow-Raws] Show New - 01 [BDRip].mkv"] == f"{season}/Show - S02E01 - Ep 2x1.mkv"
+    assert got["[Snow-Raws] Show New - 02 [BDRip].mka"] == \
+        f"{season}/RUS Sound/Show - S02E02 - Ep 2x2.mka"
+    assert got["[Snow-Raws] Show New - 01 [BDRip].ass"] == \
+        f"{season}/RUS Subs/Show - S02E01 - Ep 2x1.ass"
+    assert got["[Snow-Raws] Show New - 01 [BDRip].надписи.ass"] == \
+        f"{season}/RUS Subs/надписи/Show - S02E01 - Ep 2x1.надписи.ass"
+    assert got["tahoma.ttf"] == f"{season}/RUS Subs/fonts/tahoma.ttf"
+    assert got["[Snow-Raws] Show New OP - 01 [BDRip].mkv"] == \
+        "Show (2026)/Extras/NC/[Snow-Raws] Show New OP - 01 [BDRip].mkv"
+    assert len(fake.renamed) == len(files)
+    assert getattr(fake, "priorities", []) == []
+
+
+def test_tracks_of_unwanted_season_are_not_downloaded(env, monkeypatch):
+    tv, fake, hits = env
+    hits.clear()
+    info = _info()
+    info.episodes[(2, 1)] = metadata.EpisodeInfo(2, 1, title="Э21", title_en="Ep 2x1")
+    monkeypatch.setattr(metadata, "fetch", lambda kind, tmdb_id, s, **kw: info)
+    fake.add("pk", {"Show.S01-02/Show.S01E01.mkv": 100, "Show.S01-02/Show.S02E01.mkv": 100,
+                    "Show.S01-02/RUS Sound/Show.S01E01.mka": 10,
+                    "Show.S01-02/RUS Sound/Show.S02E01.mka": 10})
+    ap = autopilot.Autopilot()
+    ap.expect("pk", library.TV, 1, "Show S01-02", wanted=[2])
+    ap.tick()
+    assert ap.items["pk"].status == autopilot.DONE, ap.items["pk"].error
+    assert fake.priorities == [("pk", [0, 2], 0)]       # S01E01 и его озвучка
+    assert sorted(new for _, new in fake.renamed) == [
+        "Show (2026)/Season 02/RUS Sound/Show - S02E01 - Ep 2x1.mka",
+        "Show (2026)/Season 02/Show - S02E01 - Ep 2x1.mkv"]
+
+
 def _vcb(env, monkeypatch):
     """Как «Re:Zero» S01–03 + OVA от VCB-Studio: первый сезон — режиссёрская версия (13
     серий из 25 ТВ, первая ТВ-серия — 50 минут), дальше нумерация своя сквозная: второй

@@ -433,7 +433,22 @@ class TorrentFiles:
         return {t.local(f.rel): f.size for t in self.torrents for f in t.files}
 
     def owns(self, path) -> bool:
-        return path is not None and _key(path) in self._owner
+        """Файл раздачи — или папка, где лежат её файлы («RUS Subs», «NC»)."""
+        return path is not None and (_key(path) in self._owner or bool(self.files_in(path)))
+
+    def files_in(self, folder) -> list[Path]:
+        """Файлы раздачи внутри папки `folder` — все уровни."""
+        prefix = os.path.join(_key(folder), "")
+        return sorted(Path(k) for k in self._owner if k.startswith(prefix))
+
+    def moves(self, src, dst) -> list[tuple[Path, Path]]:
+        """Что переименовать в раздаче, чтобы `src` стал `dst`: сам файл или, у папки, —
+        каждый её файл на то же место внутри `dst`. qBittorrent переносит файлы, а не
+        папки, и на диске папки ещё может не быть: раздача на паузе, ничего не скачано."""
+        if _key(src) in self._owner:
+            return [(Path(src), Path(dst))]
+        base = len(Path(_key(src)).parts)
+        return [(p, Path(dst).joinpath(*p.parts[base:])) for p in self.files_in(src)]
 
     def owner(self, path) -> Torrent | None:
         """Раздача, в которой лежит файл; None — файл не из раздачи."""

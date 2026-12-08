@@ -20,6 +20,7 @@
 """
 from __future__ import annotations
 
+import collections
 import os
 import re
 import shutil
@@ -38,6 +39,16 @@ SUB_EXTS = {".srt", ".ass", ".ssa", ".sub", ".idx", ".vtt"}
 # .edl и скачанные .ru.srt отвяжутся от серий.
 SIDECAR_EXTS = {".nfo", ".edl"} | SUB_EXTS
 SIDECAR_SUFFIXES = ("-thumb.jpg", "-fanart.jpg", "-thumb.png")
+# Отдельная озвучка «Серия 01.mka» — та же, что вшивает «Вшить в MKV» (`mux`).
+AUDIO_EXTS = {".mka", ".ac3", ".eac3", ".dts", ".aac", ".flac", ".m4a", ".mp3", ".opus",
+              ".ogg", ".wav", ".thd", ".mlp"}
+# Отдельные дорожки видео: озвучка и субтитры (`.sup` — картинками). Рядом с видео и в
+# подпапках раздачи («RUS Sound/Серия 01.mka», «RUS Subs/надписи/Серия 01.надписи.ass»)
+# они переезжают вместе с ним — под новое имя, в ту же подпапку рядом с серией.
+TRACK_EXTS = AUDIO_EXTS | SUB_EXTS | {".sup"}
+# Шрифты к субтитрам ASS: «RUS Subs/fonts/…ttf» — общие для папки серий, едут туда же.
+FONT_EXTS = {".ttf", ".otf", ".ttc"}
+FONT_DIRS = {"fonts", "font", "шрифты"}
 
 SPECIALS_DIR = "Specials"
 # .nfo и превью одной серии многосерийного файла: «Show - S01E02-E03 - Title-S01E02.nfo»,
@@ -261,6 +272,41 @@ _RELEASE_SPECIAL = re.compile(
     r"(?i)(?<![^\W_])(sp|ova|oad|specials?|спецвыпуск)[\s._#-]*(\d{1,3})(?!\d)")
 
 
+# Заставка без титров (NCOP/NCED, «non-credit») из BD-раздачи аниме: «Show NCOP1»,
+# «[NCED02]», «Show New OP - 01 [BDRip …]», «Creditless Opening». Голые OP и ED — только
+# заглавными и отдельным словом: «Ed, Edd n Eddy» и «Opening Night» — не заставки.
+_CREDITLESS_NAME = re.compile(
+    r"(?i:(?<![^\W_])(?:nc[\s._-]*(?:op|ed)|creditless|textless|non[\s._-]?credit))"
+    r"|(?<![^\W_])(?:OP|ED)(?:[\s._-]*\d{1,3}[a-z]?)?(?:v\d)?(?![^\W_])")
+# Папка с ними: «NC», «NCOP & NCED», «OP-ED», «Creditless», «Openings and Endings».
+_CREDITLESS_WORDS = {"nc", "ncs", "ncop", "nced", "op", "ed", "oped", "creditless",
+                     "textless", "opening", "openings", "ending", "endings"}
+
+
+def _creditless_dir(name: str) -> bool:
+    words = re.findall(r"[^\W_]+", name.casefold())
+    words = [w for w in words if not w.isdigit() and w not in ("and", "clean")]
+    return bool(words) and set(words) <= _CREDITLESS_WORDS
+
+
+def is_creditless(path, root=None) -> bool:
+    """Видео — заставка без титров (`_CREDITLESS_NAME`) или лежит в папке таких внутри
+    `root`. Это не серия: «OP - 01» читалось бы первой серией и сталкивалось с настоящей.
+    Файл с «S01E05» в имени — серия, как бы ни лежал."""
+    path = Path(path)
+    if not is_video(path) or edl.parse_season_episode(path)[1] is not None:
+        return False
+    if _CREDITLESS_NAME.search(path.stem):
+        return True
+    if root is None:
+        return False
+    try:
+        folders = path.relative_to(root).parts[:-1]
+    except ValueError:
+        return False
+    return any(_creditless_dir(d) for d in folders)
+
+
 def release_special(path) -> tuple[str, int] | None:
     """(вид, номер) спецвыпуска с номером раздачи — «SP - 01» → ("sp", 1), «OVA 2» →
     ("ova", 2); у имени с «S00E05» и обычной серии — None. Вид разделяет нумерации:
@@ -385,7 +431,8 @@ def find_sidecars(video: Path, siblings=None) -> list[Path]:
     """Файлы-спутники рядом с видео: те же имя+точка и известное расширение.
 
     Ловит и `Show - S01E01.ru.srt`, и `Show - S01E01-thumb.jpg` — у первого между
-    именем и расширением вклинивается языковой код, у второго дефис-суффикс.
+    именем и расширением вклинивается языковой код, у второго дефис-суффикс. Отдельная
+    озвучка `Show - S01E01.rus.mka` — тоже спутник.
     `siblings` — уже известные файлы той же папки; без них папка читается с диска.
     """
     stem = video.stem
@@ -400,9 +447,59 @@ def find_sidecars(video: Path, siblings=None) -> list[Path]:
         rest = name[len(stem):]
         if rest.lower().endswith(SIDECAR_SUFFIXES) or _EPISODE_SIDECAR.match(rest):
             out.append(p)
-        elif rest.startswith(".") and p.suffix.lower() in SIDECAR_EXTS:
+        elif rest.startswith(".") and p.suffix.lower() in SIDECAR_EXTS | TRACK_EXTS:
             out.append(p)
     return out
+
+
+def _track_trees(videos, files, extras_name: str) -> dict[Path, list[Path]]:
+    """Файлы подпапок каждой папки с видео, где своих видео нет («RUS Sound», «RUS
+    Subs/надписи»), — там отдельные дорожки и шрифты этих видео. Так же их ищет «Вшить
+    в MKV» (`mux._tree`); `Extras`, папки картинок и скрытые не в счёт: отложенное туда
+    к сериям не возвращается. → {папка видео: файлы}."""
+    video_dirs = {v.parent for v in videos}
+    trees: dict[Path, list[Path]] = {d: [] for d in video_dirs}
+    for p in files:
+        for folder in video_dirs:
+            if p.parent == folder or folder not in p.parents:
+                continue
+            rel = p.relative_to(folder).parts[:-1]
+            if any(d.casefold() == extras_name.casefold() or d in _ART_DIRS
+                   or d.startswith(".") for d in rel):
+                continue
+            if any(folder.joinpath(*rel[:i]) in video_dirs for i in range(1, len(rel) + 1)):
+                continue                 # подпапка со своими видео — дорожки оттуда не эти
+            trees[folder].append(p)
+    return trees
+
+
+def _deep_tracks(scan: Scan, files, extras_name: str) -> set[Path]:
+    """Отдельные дорожки из подпапок — в спутники своих видео (`Scan.sidecars`), шрифты
+    при них — в `Scan.fonts`. Дорожка — файл с именем видео и точкой в начале; подходит
+    нескольким видео («Серия 1» и «Серия 1.5») — тому, чьё имя длиннее. → что забрали."""
+    taken: set[Path] = set()
+    trees = _track_trees(scan.videos, files, extras_name)
+    for folder, tree in trees.items():
+        stems = sorted(((norm(v.stem), v) for v in scan.videos if v.parent == folder),
+                       key=lambda sv: -len(sv[0]))
+        found = False
+        for p in tree:
+            if p.suffix.lower() not in TRACK_EXTS:
+                continue
+            name = norm(p.name)
+            video = next((v for stem, v in stems
+                          if name.startswith(stem) and name[len(stem):].startswith(".")), None)
+            if video is not None:
+                scan.sidecars[video].append(p)
+                taken.add(p)
+                found = True
+        if found:
+            fonts = [p for p in tree if p.suffix.lower() in FONT_EXTS
+                     and any(d.casefold() in FONT_DIRS for d in p.relative_to(folder).parts[:-1])]
+            if fonts:
+                scan.fonts[folder] = fonts
+                taken.update(fonts)
+    return taken
 
 
 @dataclass
@@ -418,6 +515,9 @@ class Scan:
     sizes: dict[Path, int] = field(default_factory=dict)
     # Номера серий без маркера, угаданные по соседям (`sibling_numbers`).
     guessed: dict[Path, int] = field(default_factory=dict)
+    # Шрифты к отдельным субтитрам по папкам видео (`_deep_tracks`): едут туда, куда
+    # уехали серии этой папки.
+    fonts: dict[Path, list[Path]] = field(default_factory=dict)
 
     def size_of(self, path: Path) -> int:
         if path in self.sizes:
@@ -522,14 +622,17 @@ def _list_tree(root: Path, extra: dict[Path, int], sizes: dict[Path, int]):
     return sorted(files.values()), sorted(dirs.values())
 
 
-def scan_folder(folder, extra=None) -> Scan:
+def scan_folder(folder, extra=None, extras_name: str = "Extras") -> Scan:
     """Обходит папку тайтла: видео, спутники, артефакты медиатеки, мусор.
 
     Спутники в результат не попадают отдельной строкой — они привязаны к своему
-    видео и переезжают вместе с ним (`Scan.sidecars`).
+    видео и переезжают вместе с ним (`Scan.sidecars`), как и отдельные дорожки из
+    подпапок раздачи (`_deep_tracks`). Заставки без титров (`is_creditless`) — не
+    видео, а мусор: уедут в `Extras`.
 
     `extra` — {путь: размер} файлов, которых на диске может ещё не быть: раздача
     qBittorrent знает весь свой список сразу, а серии создаёт по мере загрузки.
+    `extras_name` — папка Extras тайтла (`Settings.extras_folder`).
     """
     root = Path(folder)
     scan = Scan(root=root)
@@ -549,10 +652,12 @@ def scan_folder(folder, extra=None) -> Scan:
         by_dir.setdefault(path.parent, []).append(path)
     sidecars: set[Path] = set()
     for path in files:
-        if is_video(path):
+        if is_video(path) and not is_creditless(path, root):
             scan.videos.append(path)
             scan.sidecars[path] = find_sidecars(path, by_dir[path.parent])
             sidecars.update(scan.sidecars[path])
+    sidecars |= _deep_tracks(scan, [p for p in files if p not in sidecars], extras_name)
+    videos = set(scan.videos)
     scan.guessed = sibling_numbers(scan.videos)
     for path in dirs:
         s = season_of_dir(path.name)
@@ -561,7 +666,7 @@ def scan_folder(folder, extra=None) -> Scan:
         if s is not None:
             scan.season_dirs[path] = s
     for path in files:
-        if path in sidecars or path in scan.videos:
+        if path in sidecars or path in videos:
             continue
         if is_art_file(path):
             scan.arts.append(path)
@@ -573,8 +678,9 @@ def scan_folder(folder, extra=None) -> Scan:
             scan.junk_files.append(path)
     for path in dirs:
         if path.name not in _ART_DIRS and path not in scan.season_dirs:
-            has_video = any(is_video(p) for p in files if path in p.parents)
-            if not has_video:
+            # Папка с сериями или с дорожками и шрифтами к ним — не мусор; с одними
+            # заставками без титров («NC») — мусор целиком.
+            if not any((p in videos or p in sidecars) for p in files if path in p.parents):
                 scan.junk_dirs.append(path)
     return scan
 
@@ -798,16 +904,38 @@ def _add_with_sidecars(rows: list[Row], video: Path, dst: Path, sidecars: list[P
 
     У серий `S01E01.nfo` и `S01E01-thumb.jpg` — единственно верные имена,
     поэтому для сериала правило не включается.
+
+    Отдельная дорожка из подпапки («RUS Sound/Серия 01.mka») остаётся в такой же
+    подпапке рядом с видео: «Season 01/RUS Sound/Show - S01E01 - Title.mka».
     """
     rows.append(_row_for(video, dst, "video"))
     for side in sidecars:
-        rest = side.name[len(video.stem):].lower()
-        if movie_extras is not None and (rest == ".nfo" or rest.endswith(SIDECAR_SUFFIXES)):
+        rest = norm(side.name)[len(norm(video.stem)):]
+        if movie_extras is not None and side.parent == video.parent and (
+                rest.lower() == ".nfo" or rest.lower().endswith(SIDECAR_SUFFIXES)):
             rows.append(Row(side, movie_extras / side.name, A_JUNK, S_JUNK, "junk",
                             note="дубль комплекта в папке тайтла"))
             continue
-        rows.append(_row_for(side, dst.with_name(dst.stem + side.name[len(video.stem):]),
-                             "sidecar"))
+        where = dst.parent.joinpath(*side.parent.relative_to(video.parent).parts)
+        rows.append(_row_for(side, where / (dst.stem + rest), "sidecar"))
+
+
+def _font_rows(plan: Plan, scan: Scan) -> list[Row]:
+    """Шрифты к отдельным субтитрам («RUS Subs/fonts») — с теми же подпапками туда, куда
+    уехали серии их папки: оттуда их берёт «Вшить в MKV». Ни одна серия папки не
+    разложена — шрифты остаются на месте."""
+    rows = []
+    for folder, fonts in scan.fonts.items():
+        targets = collections.Counter(
+            r.dst.parent for r in plan.rows
+            if r.what == "video" and r.src is not None and r.src.parent == folder
+            and r.dst is not None and r.action in (A_RENAME, A_KEEP))
+        if not targets:
+            continue
+        target = targets.most_common(1)[0][0]
+        rows += [_row_for(p, target.joinpath(*p.relative_to(folder).parts), "art")
+                 for p in fonts]
+    return rows
 
 
 def _art_rows(scan: Scan, target_root: Path, settings) -> list[Row]:
@@ -846,7 +974,8 @@ def _junk_rows(scan: Scan, target_root: Path, settings) -> list[Row]:
             # Если такой файл попал в мусор — значит видео с таким именем нет,
             # и молча увозить его в Extras нельзя: пропуск заставок и субтитры
             # к серии отвяжутся незаметно.
-            note = ("спутник без своего видео - проверьте имя"
+            note = ("заставка без титров" if is_video(p)
+                    else "спутник без своего видео - проверьте имя"
                     if p.suffix.lower() in SIDECAR_EXTS else "")
             rows.append(Row(p, extras / p.name, A_JUNK, S_JUNK, "junk", note=note))
     for d in scan.junk_dirs:
@@ -855,8 +984,11 @@ def _junk_rows(scan: Scan, target_root: Path, settings) -> list[Row]:
             continue                    # содержимое уже обработано выше
         if any(other in d.parents for other in scan.junk_dirs):
             continue                    # вложенная в другую мусорную папку — поедет с ней
-        rows.append(Row(d, extras / d.name, A_JUNK, S_JUNK, "junk",
-                        note="папка без видео"))
+        # Видео в мусорной папке бывают только заставками без титров («NC»).
+        note = ("заставки без титров" if any(is_video(p) and d in p.parents
+                                             for p in scan.junk_files)
+                else "папка без видео")
+        rows.append(Row(d, extras / d.name, A_JUNK, S_JUNK, "junk", note=note))
     return rows
 
 
@@ -887,7 +1019,7 @@ def build_tv_plan(folder, info, settings, overrides=None, extra=None) -> Plan:
     номер или список номеров (склеенные серии режиссёрской версии: [2, 3] → «S01E02-E03»).
     `extra` — файлы раздачи, которых на диске может ещё не быть (`scan_folder`)."""
     folder = Path(folder)
-    scan = scan_folder(folder, extra)
+    scan = scan_folder(folder, extra, settings.extras_folder)
     overrides = overrides or {}
     show = info.folder_title
     target_name = title_with_year(show, info.year)
@@ -936,6 +1068,7 @@ def build_tv_plan(folder, info, settings, overrides=None, extra=None) -> Plan:
         if note:
             plan.rows[-1].note = note
 
+    plan.rows += _font_rows(plan, scan)
     plan.rows += _art_rows(scan, show_root, settings)
     plan.rows += _junk_rows(scan, show_root, settings)
     _mark_conflicts(plan)
@@ -945,7 +1078,7 @@ def build_tv_plan(folder, info, settings, overrides=None, extra=None) -> Plan:
 def build_movie_plan(path, info, settings, overrides=None, extra=None) -> Plan:
     """План для фильма. Путь может быть как папкой, так и одиночным файлом."""
     path = Path(path)
-    scan = scan_folder(path, extra)
+    scan = scan_folder(path, extra, settings.extras_folder)
     # И для одиночного файла, и для папки раздачи целевая папка фильма создаётся
     # рядом: `…/movies/Deadpool.2024.WEB-DL` и `…/movies/Deadpool.2024.mkv` дают
     # один и тот же `…/movies/Deadpool & Wolverine (2024)`.
@@ -979,6 +1112,7 @@ def build_movie_plan(path, info, settings, overrides=None, extra=None) -> Plan:
             # Сам фильм угадан по размеру, остальное уезжает в Extras.
             plan.rows.append(Row(video, movie_root / settings.extras_folder / video.name,
                                  A_JUNK, S_JUNK, "junk", note="лишнее видео в папке фильма"))
+    plan.rows += _font_rows(plan, scan)
     plan.rows += _art_rows(scan, movie_root, settings)
     plan.rows += _junk_rows(scan, movie_root, settings)
     _mark_conflicts(plan)
@@ -1092,10 +1226,15 @@ class ApplyResult:
 
 
 def _torrent_move(files, src: Path, dst: Path) -> None:
-    # Проверка — наша: libtorrent переименовывает поверх существующего файла молча.
-    if dst.exists() and not _same_name_ci(src, dst):
-        raise FileExistsError(f"уже существует: {dst}")
-    files.rename(src, dst)
+    """Файл раздачи — или папку с её файлами («NC» в Extras) по файлу: переносит их
+    qBittorrent (`TorrentFiles.moves`), на диске папки может ещё не быть."""
+    moves = files.moves(src, dst)
+    for a, b in moves:
+        # Проверка — наша: libtorrent переименовывает поверх существующего файла молча.
+        if b.exists() and not _same_name_ci(a, b):
+            raise FileExistsError(f"уже существует: {b}")
+    for a, b in moves:
+        files.rename(a, b)
 
 
 def apply_plan(plan: Plan, delete_junk: bool = False,
@@ -1207,6 +1346,11 @@ def _cleanup_empty_dirs(plan: Plan) -> None:
     от старого имени незачем.
     """
     roots = {r.src.parent for r in plan.rows if r.src is not None}
+    # Папку мусора из раздачи qBittorrent переносит по файлу — сама она и её подпапки
+    # остаются пустыми.
+    for r in plan.rows:
+        if r.what == "junk" and r.selected and r.src is not None and r.src.is_dir():
+            roots |= {r.src} | {p for p in r.src.rglob("*") if p.is_dir()}
     for d in sorted(roots, key=lambda p: len(p.parts), reverse=True):
         try:
             if d == plan.root or not d.is_dir():

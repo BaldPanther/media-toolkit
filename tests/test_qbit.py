@@ -258,6 +258,52 @@ def test_apply_refuses_to_overwrite_existing_file(tmp_path):
     assert taken.read_bytes() == b"old"
 
 
+def test_apply_torrent_with_tracks_and_creditless_before_download(tmp_path):
+    # Как «[Snow-Raws] High School DxD New» на паузе: на диске ничего нет. Папки «NC» и
+    # дорожек раньше переносились на диске - «No such file or directory», а «OP - 01»
+    # сталкивался с первой серией.
+    root = "Show.S01"
+    files = {f"{root}/NC/Show OP - 01 [BD].mkv": 5, f"{root}/NC/Show ED - 01 [BD].mkv": 5,
+             f"{root}/RUS Subs/fonts/a.ttf": 1}
+    for n in (1, 2):
+        files[f"{root}/Show - {n:02d} [BD].mkv"] = 100
+        files[f"{root}/RUS Sound/Show - {n:02d} [BD].mka"] = 10
+        files[f"{root}/RUS Subs/надписи/Show - {n:02d} [BD].надписи.ass"] = 1
+    c, tf = _torrent(tmp_path, files)
+    assert tf.owns(tmp_path / root / "NC") and not tf.owns(tmp_path / root / "NO")
+    s = metaconf.Settings(tv_roots=[str(tmp_path)])
+    plan = library.build_tv_plan(tmp_path / root, _info(), s, extra=tf.extra())
+    results = library.apply_plan(plan, delete_junk=True, files=tf)
+    assert results and all(r.ok for r in results), [r.error for r in results]
+    assert sorted(new for _, new in c.renamed) == [
+        "Show (2026)/Extras/NC/Show ED - 01 [BD].mkv",
+        "Show (2026)/Extras/NC/Show OP - 01 [BD].mkv",
+        "Show (2026)/Season 01/RUS Sound/Show - S01E01 - Ep 1.mka",
+        "Show (2026)/Season 01/RUS Sound/Show - S01E02 - Ep 2.mka",
+        "Show (2026)/Season 01/RUS Subs/fonts/a.ttf",
+        "Show (2026)/Season 01/RUS Subs/надписи/Show - S01E01 - Ep 1.надписи.ass",
+        "Show (2026)/Season 01/RUS Subs/надписи/Show - S01E02 - Ep 2.надписи.ass",
+        "Show (2026)/Season 01/Show - S01E01 - Ep 1.mkv",
+        "Show (2026)/Season 01/Show - S01E02 - Ep 2.mkv"]
+    # Папка мусора раздачи — не удалена галкой «удалять»: qBittorrent скачал бы её заново.
+    assert tf.owns(tmp_path / "Show (2026)" / "Extras" / "NC")
+
+
+def test_torrent_folder_moves_with_downloaded_files(tmp_path):
+    c, tf = _torrent(tmp_path, {"Show.S01/Show.S01E01.mkv": 1, "Show.S01/Scans/01.jpg": 1,
+                                "Show.S01/Scans/inner/02.jpg": 1},
+                     on_disk=["Show.S01/Show.S01E01.mkv", "Show.S01/Scans/01.jpg",
+                              "Show.S01/Scans/inner/02.jpg"])
+    s = metaconf.Settings(tv_roots=[str(tmp_path)])
+    plan = library.build_tv_plan(tmp_path / "Show.S01", _info(), s, extra=tf.extra())
+    results = library.apply_plan(plan, files=tf)
+    assert all(r.ok for r in results), [r.error for r in results]
+    extras = tmp_path / "Show (2026)" / "Extras"
+    assert (extras / "Scans" / "01.jpg").is_file() and (extras / "Scans" / "inner" / "02.jpg").is_file()
+    assert ("Show.S01/Scans/inner/02.jpg", "Show (2026)/Extras/Scans/inner/02.jpg") in c.renamed
+    assert not (tmp_path / "Show.S01").exists()
+
+
 def test_rename_outside_save_path_is_refused(tmp_path):
     c, tf = _torrent(tmp_path, {"Show.S01/Show.S01E01.mkv": 1})
     with pytest.raises(qbit.QbitError):

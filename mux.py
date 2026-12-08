@@ -43,11 +43,11 @@ import trim
 AUDIO = "audio"
 SUBS = "subtitles"
 
-AUDIO_EXTS = {".mka", ".ac3", ".eac3", ".dts", ".aac", ".flac", ".m4a", ".mp3", ".opus",
-              ".ogg", ".wav", ".thd", ".mlp"}
+# Те же, что раскладка увозит вместе с серией (`library.TRACK_EXTS`, шрифты — к ним).
+AUDIO_EXTS = library.AUDIO_EXTS
 SUB_EXTS = {".ass", ".ssa", ".srt", ".vtt", ".sup"}
-FONT_EXTS = {".ttf", ".otf", ".ttc"}
-FONT_DIRS = {"fonts", "font", "шрифты"}
+FONT_EXTS = library.FONT_EXTS
+FONT_DIRS = library.FONT_DIRS
 _TEXT_SUBS = {".ass", ".ssa", ".srt", ".vtt"}
 _STYLED_SUBS = {".ass", ".ssa"}
 
