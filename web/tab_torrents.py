@@ -146,7 +146,8 @@ class TorrentsTab:
             return False
         if self.title.kind == library.MOVIE:
             return bool(self.library_dir)
-        numbers = rel.seasons or self.seasons
+        # Раздача одних OVA — не выбранный сезон, даже если он весь в медиатеке.
+        numbers = rel.seasons or ([] if search.specials_only(rel) else self.seasons)
         seasons = [self.title.season(n) for n in numbers]
         return bool(numbers) and all(s is not None and s.episodes
                                      and self.have.get(s.number, 0) >= s.episodes for s in seasons)

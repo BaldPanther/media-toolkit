@@ -146,6 +146,33 @@ def test_rank_prefers_episodes_missing_from_library():
     assert search.rank([first, second, third], _stone(), search.Prefs(), [4])[0] is first
 
 
+def test_specials_release_is_not_selected_season():
+    # «High School DxD»: выбран 2-й сезон, а раздача OVA без сезона («[OVA] [4 из 4]»,
+    # годы 2012-2015) видна по году - её «4 из 4» не серии сезона, звёздочки ей не надо,
+    # даже с Remux и сидами побольше.
+    title = search.Title(library.TV, 1, "High School DxD", 2012, names=["High School DxD"],
+                         seasons=[search.Season(1, 12, 2012), search.Season(2, 12, 2013)])
+    ova = search.Release("1" * 40, "Демоны старшей школы (OBA) / High School DxD OAD [OVA] [4 из 4] "
+                         "[RUS(ext), JAP+Sub] [2012-2015, BDRemux] [1080p]", "m", seeds=13,
+                         quality=1080, source="Remux", episodes=[1, 4, 4])
+    tv2 = search.Release("2" * 40, "Старшая школа DxD New (ТВ-2) / High School DxD New [TV] "
+                         "[12 из 12] [RUS(ext), JAP+Sub] [2013, BDRip] [1080p]", "m", seeds=5,
+                         quality=1080, source="BDRip", seasons=[2], episodes=[1, 12, 12])
+    ranked = search.rank([ova, tv2], title, search.Prefs(), [2])
+    assert ranked == [tv2, ova] and tv2.recommended and not ova.recommended
+    assert "спецвыпуски - не серии сезона" in ova.notes
+    # Сам по себе набор OVA полный: «Следить» за ним незачем.
+    assert search.complete(ova, title, [2])
+    # Без выбранного сезона - обычная раздача.
+    assert search.rank([ova], title, search.Prefs())[0].recommended
+    for name, only in (("Show OVA (2 серии из 2) / 2013 / BDRip", True), ("Show [Movie] [1080p]", True),
+                       ("Show [TV+Special] [12+6 из 12+6]", False),
+                       ("Show [ТВ-2] [2013, TV + OVA, 12 + 1]", False),
+                       ("Show (1-2 сезоны: 24 серий из 24 + OVA)", False),
+                       ("Nova (2 сезон: 1-8 серии из 8)", False)):
+        assert search.specials_only(search.Release("x", name, "m")) is only, name
+
+
 def test_season_parts_from_air_dates(monkeypatch):
     import datetime
     import tmdb

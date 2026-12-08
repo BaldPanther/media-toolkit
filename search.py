@@ -1648,6 +1648,27 @@ def _picture_rank(rel: Release, prefs: Prefs) -> int:
     return 1 if rel.hdr and prefs.hdr else 2
 
 
+# Раздача одних спецвыпусков: «[OVA] [4 из 4]», «Show OVA (2 серии из 2)», «(OBA)» у
+# rutracker (латиницей), «[Special]», «[Movie]» — и ни ТВ, ни сезона в названии:
+# «[TV+Special]», «[ТВ-2] [TV + OVA, 12 + 1]», «1-2 сезоны + OVA» — сезоны со спецвыпусками.
+_SPECIALS = re.compile(
+    r"(?i)(?<![^\W_])(?:ovas?|ова|oad|оад)(?![^\W_])|\((?:oba|ова)\)"
+    r"|\[\s*(?:special|sp|movie)s?\s*\]")
+_TV_OR_SEASON = re.compile(r"(?i)(?<![^\W_])(?:tv|тв)(?![^\W_])|сезон|season")
+
+
+def specials_only(rel: Release) -> bool:
+    """В раздаче только спецвыпуски (OVA, фильмы) — серий ни одного сезона в ней нет."""
+    return bool(_SPECIALS.search(rel.title)) and not _TV_OR_SEASON.search(rel.title)
+
+
+def off_season(rel: Release, title: Title, seasons=()) -> bool:
+    """Раздача спецвыпусков без сезона под выбранным сезоном: видна по году, но «4 из
+    4» у OVA — не серии этого сезона, и рекомендовать её вместо сезона нельзя."""
+    return (title.kind == library.TV and bool(seasons) and not rel.seasons
+            and specials_only(rel))
+
+
 def complete(rel: Release, title: Title, seasons=()) -> bool:
     """Все серии выбранных сезонов: «1-9 из 9», сезон уже весь вышел в сборнике или
     английский «S01» без серий у вышедшего целиком сезона."""
@@ -1662,7 +1683,9 @@ def complete(rel: Release, title: Title, seasons=()) -> bool:
         first, last, total = rel.episodes
         # Без сезона в названии («… / 2022 / [1-10]» у AniLiberty) раздача показана под
         # выбранным сезоном (по году, `fits`) — серии сверяются с ним, в раздачу не пишутся.
-        own = rel.seasons or (list(seasons) if len(seasons) == 1 else [])
+        # Кроме раздачи одних спецвыпусков: её «4 из 4» — свои, не серии сезона.
+        own = rel.seasons or (list(seasons) if len(seasons) == 1 and not specials_only(rel)
+                              else [])
         s = title.season(own[0]) if len(own) == 1 else None
         if first <= 1 and s is not None and s.episodes and last >= s.episodes:
             # Сезон аниме выходит частями: трекер пишет «1-12 из 24», а TMDb пока
@@ -1708,7 +1731,10 @@ def rank(releases: list[Release], title: Title, prefs: Prefs, seasons=(), have=N
             count = max(0, r.episodes[1] - max(r.episodes[0] - 1, owned))
             if not count:
                 had.add(id(r))
-        r.score = (1 if r.stale or r.dead else 0, 0 if russian(r) else 1, 0 if full else 1,
+        # OVA под выбранным сезоном — ниже всех раздач сезона, даже неполных.
+        off = off_season(r, title, seasons)
+        r.score = (1 if r.stale or r.dead else 0, 0 if russian(r) else 1, 1 if off else 0,
+                   0 if full else 1,
                    -quality_of(r), -count, _picture_rank(r, prefs), _voice_rank(r, prefs.voices),
                    SOURCE_RANK.get(r.source, _UNKNOWN_SOURCE_RANK),
                    0 if r.codec in CODEC_FACTOR else 1, 0 if r.seeds >= 1 else 1, -r.seeds)
@@ -1729,6 +1755,8 @@ def rank(releases: list[Release], title: Title, prefs: Prefs, seasons=(), have=N
                            "легче AVC")
         if title.kind == library.TV and seasons and r.seasons and not set(r.seasons) <= set(seasons):
             r.notes.append("сборник: сезоны " + _ranges(r.seasons))
+        if off:
+            r.notes.append("спецвыпуски - не серии сезона")
         if title.kind == library.TV and r.episodes and not full:
             r.notes.append("не все серии: " + (f"сезон {max(r.seasons)} - " if len(r.seasons) > 1 else "")
                            + _episodes_text(r))
@@ -1737,9 +1765,10 @@ def rank(releases: list[Release], title: Title, prefs: Prefs, seasons=(), have=N
         r.recommended = False
         r.why = _why(r, prefs)
     releases.sort(key=lambda r: r.score)
-    # Раздача, где нет ни одной серии, которой нет в медиатеке, - не рекомендация.
+    # Раздача, где нет ни одной серии, которой нет в медиатеке, - не рекомендация, как и
+    # OVA вместо выбранного сезона.
     best = next((r for r in releases if r.seeds >= 1 and not r.stale and not r.dead
-                 and id(r) not in had), None)
+                 and id(r) not in had and not off_season(r, title, seasons)), None)
     if best is not None:
         best.recommended = True
     return releases
