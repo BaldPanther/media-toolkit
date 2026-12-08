@@ -132,6 +132,8 @@ def _seg_txt(seg) -> str:
 DIFF_S = 1.0
 KINDS = ("recap", "intro", "outro")
 KIND_LABEL = {"recap": "recap", "intro": "интро", "outro": "титры"}
+# «Вернуть из .edl»: действие → что возвращать.
+FROM_FILE = {"from_file": KINDS, "from_file_intro": ("intro",), "from_file_outro": ("outro",)}
 
 
 def differs(now, was) -> bool:
@@ -282,24 +284,27 @@ class EdlTab:
         self.update_status()
 
     # ----------------------------------------------------------- помощники --
-    def from_file(self, e: edl.EpisodeEdl) -> None:
+    def from_file(self, e: edl.EpisodeEdl, kinds=KINDS) -> None:
         """Записанное в .edl → в рабочие тайминги, так что запись даст тот же файл.
 
         В файле лежат готовые границы, с отступами сезона, а рабочие — без них:
         отступы ложатся при записи. Поэтому здесь они вычитаются, иначе легли бы
-        второй раз.
+        второй раз. kinds — что возвращать (recap, intro, outro).
         """
         pad = self.padding()
-        e.recap = e.file_recap
-        e.intro = _unpad(e.file_intro, pad.intro_start, pad.intro_end)
-        out = e.file_outro
-        # Титры, не доходящие до конца файла, кто-то задал руками — иначе их дотянули
-        # бы до самого конца. Не пометив это, следующая запись растянула бы их обратно
-        # и съела сцену после титров.
-        e.outro_fixed_end = bool(out and e.duration and out.end < e.duration - edl.END_EPS)
-        e.outro = _unpad(out, pad.outro_start, pad.outro_end if e.outro_fixed_end else 0.0)
+        if "recap" in kinds:
+            e.recap = e.file_recap
+        if "intro" in kinds:
+            e.intro = _unpad(e.file_intro, pad.intro_start, pad.intro_end)
+        if "outro" in kinds:
+            out = e.file_outro
+            # Титры, не доходящие до конца файла, кто-то задал руками — иначе их
+            # дотянули бы до самого конца. Не пометив это, следующая запись растянула
+            # бы их обратно и съела сцену после титров.
+            e.outro_fixed_end = bool(out and e.duration and out.end < e.duration - edl.END_EPS)
+            e.outro = _unpad(out, pad.outro_start, pad.outro_end if e.outro_fixed_end else 0.0)
         # Взятое из файла страница показывает серым, пока его не нашёл поиск или не задали руками.
-        e.as_written = set(KINDS)
+        e.as_written |= set(kinds)
 
     @staticmethod
     def snapshot(eps) -> list:
@@ -475,6 +480,7 @@ class EdlTab:
     def to_dict(self) -> dict:
         rows = self.rows()
         missing = edl.missing_tools()
+        counts = self.diff_counts(self.eps)
         self.update_status()
         return {
             "rows": rows,
@@ -483,7 +489,8 @@ class EdlTab:
             "lengths": self.lengths(),
             "have_eps": bool(self.eps),
             "have_files": sum(1 for r in rows if r["edl"]),
-            "diff": diff_text(self.diff_counts(self.eps)),
+            "diff": diff_text(counts),
+            "diff_by": counts,
             "have_diff": sum(1 for r in rows if r["chg"]),
             "have_chapters": sum(1 for e in self.eps if e.chapters),
             "tools_missing": missing,
@@ -656,21 +663,26 @@ def manual():
             ep.intro = ep.outro = ep.recap = None
             ep.outro_fixed_end = False
         log(f"Сброшены интро/титры/recap у {len(eps)} серий.")
-    elif op == "from_file":
+    elif op in FROM_FILE:
         # Записанное → в рабочие: где найденное хуже того, что уже лежит в .edl.
-        back = [ep for ep in eps if t.changes(ep)]
+        kinds = FROM_FILE[op]
+        what = {"from_file": "то, что запишется, не отличается", "from_file_intro": "интро не отличается",
+                "from_file_outro": "титры не отличаются"}[op]
+        back = [ep for ep in eps if set(t.changes(ep)) & set(kinds)]
         if not back:
             raise Info("Нечего возвращать",
-                       "У этих серий то, что запишется, не отличается от записанного в .edl."
+                       f"У этих серий {what} от записанного в .edl."
                        if any(ep.file_recap or ep.file_intro or ep.file_outro for ep in eps)
                        else "У этих серий нет .edl.")
         for ep in back:
-            t.from_file(ep)
+            t.from_file(ep, kinds)
         n = len(back)
-        log(f"Возвращено из .edl у {n} {_plural(n, 'серии', 'серий', 'серий')}.")
+        done = {"from_file": "Возвращено", "from_file_intro": "Интро возвращено",
+                "from_file_outro": "Титры возвращены"}[op]
+        log(f"{done} из .edl у {n} {_plural(n, 'серии', 'серий', 'серий')}.")
     else:
         raise UserError("Неизвестное действие", op)
-    if op != "from_file":
+    if op not in FROM_FILE:
         t.forget_written(snap)
     return _ok()
 

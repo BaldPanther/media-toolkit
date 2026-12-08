@@ -57,6 +57,9 @@ document.addEventListener("alpine:init", () => {
       });
     },
 
+    // Ячейка тайминга: в .edl кусок есть, а запишется без него — «убрано» (жёлтый «-» не видно).
+    cell(r, kind) { return r[kind] === "-" && r.chg.includes(kind) ? "убрано" : r[kind]; },
+
     // Длина интро ("intro") или титров ("outro") для строки над таблицей.
     lens(kind) { return (this.t.lengths || {})[kind] || []; },
 

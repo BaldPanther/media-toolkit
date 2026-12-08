@@ -105,7 +105,15 @@ def test_detect_compared_with_written_edl(env, monkeypatch):
     # Пропало у найденного то, что в .edl есть, - тоже отличие.
     c.post("/api/edl/manual", json={"op": "clear_intro", "scope": "sel", "selected": [str(files[0].path)]})
     assert _tab(c)["rows"][0]["intro_tip"] == "в .edl 1:30-3:00, теперь нет"
-    # «Вернуть из .edl» по «Применять к»: записанное - обратно в рабочие.
+    assert _tab(c)["diff_by"] == {"recap": 0, "intro": 2, "outro": 1}
+    # «Вернуть из .edl: титры» - только титры, интро остаётся найденным.
+    c.post("/api/edl/manual", json={"op": "from_file_outro", "scope": "sel", "selected": [str(files[1].path)]})
+    assert _tab(c)["rows"][1]["chg"] == ["intro"]
+    assert _tab(c)["rows"][1]["kept"] == ["recap", "outro"]
+    res = c.post("/api/edl/manual", json={"op": "from_file_outro", "scope": "sel",
+                                          "selected": [str(files[1].path)]}).get_json()
+    assert res["message"]["text"] == "У этих серий титры не отличаются от записанного в .edl."
+    # «Вернуть из .edl: всё» по «Применять к»: записанное - обратно в рабочие.
     c.post("/api/edl/manual", json={"op": "from_file", "scope": "sel", "selected": [str(files[1].path)]})
     t = _tab(c)
     assert [r["chg"] for r in t["rows"]] == [["intro"], [], []]
