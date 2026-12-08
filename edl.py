@@ -1244,7 +1244,7 @@ def detect_season(episodes, fpcalc: str, ffmpeg: str, kinds=("intro", "outro"),
                     continue
                 if fixed:
                     why.append(f"после титров ещё {_clock(eps[key].duration - end)} (обычно "
-                               f"{_clock(usual)}) - оставлено, проверьте")
+                               f"{_clock(usual)}) - похоже, сцена: пропуск только до конца титров")
                 if why and why != ["начало по звуку"]:
                     eps[key].check = True
                 if moved:
@@ -1274,7 +1274,7 @@ def detect_season(episodes, fpcalc: str, ffmpeg: str, kinds=("intro", "outro"),
                     if fixed:
                         notes[i].append(f"титры: после титров ещё {_clock(tail)}"
                                         + (f" (обычно {_clock(list_usual)})" if list_usual >= 1.0 else "")
-                                        + " - оставлено, проверьте")
+                                        + " - похоже, сцена: пропуск только до конца титров")
                         eps[i].check = True
                     continue
             if hit is not None and put(kind, i, hit.start, hit.end, False, False, to_end=hit.open_end):

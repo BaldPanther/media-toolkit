@@ -565,7 +565,8 @@ def test_detect_season_finds_credits_on_black_by_picture():
         assert "титры: по картинке - текст на чёрном" in ep.note
     long_tail = show.eps[3]                                     # после титров ещё 1:10
     assert long_tail.outro_fixed_end and long_tail.check
-    assert "после титров ещё 1:10 (обычно 0:10)" in long_tail.note
+    assert ("после титров ещё 1:10 (обычно 0:10) - похоже, сцена: пропуск только до конца титров"
+            in long_tail.note)
     assert not any(ep.check for k, ep in enumerate(show.eps) if k != 3)
     # Без сверки по кадрам картинку не смотрим вовсе.
     plain = FakeShow(list_credits=True)
