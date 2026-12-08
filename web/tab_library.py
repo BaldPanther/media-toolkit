@@ -988,7 +988,7 @@ def apply():
             st.set_path(str(plan.root))
             try:
                 job.progress(0, 0, "сканирование папки…")
-                files = core.scan_folder(plan.root, recursive)
+                files = core.scan_folder(plan.root, recursive, skip=t.settings.extras_folder)
             except FileNotFoundError:
                 return None                   # нет MKVToolNix — вкладкам «Дорожки»/EDL нечем
             st.summary = f"Найдено MKV: {len(files)}."

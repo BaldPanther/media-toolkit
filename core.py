@@ -296,22 +296,34 @@ def video_info(path) -> tuple[int, float | None, str]:
     return width, (dur_ns / 1e9 if isinstance(dur_ns, (int, float)) else None), codec
 
 
-def list_mkv(folder, recursive: bool) -> list[Path]:
+def in_skipped(path: Path, folder: Path, skip: str) -> bool:
+    """Файл лежит ниже `folder` в папке с именем `skip` (любой глубины, регистр не важен)."""
+    if not skip:
+        return False
+    skip = skip.casefold()
+    return any(part.casefold() == skip for part in path.relative_to(folder).parts[:-1])
+
+
+def list_mkv(folder, recursive: bool, skip: str = "") -> list[Path]:
     """Список MKV по пути. Путь может быть и одним файлом — вернётся он сам.
 
     Одиночный файл — это фильм, лежащий в корне библиотеки без своей папки.
     Дорожки и субтитры в нём настраиваются ровно так же, как в сериале, так
     что запрещать такой выбор незачем.
+
+    `skip` — папка, в которую ниже выбранной не заходить: Extras тайтла (заставки
+    без титров, прежние версии фильма) — не серии. Выбрана она сама — список как обычно.
     """
     path = Path(folder)
     if path.is_file():
         return [path] if path.suffix.lower() == ".mkv" else []
     globber = path.rglob if recursive else path.glob
-    return sorted(p for p in globber("*.mkv") if p.is_file())
+    return sorted(p for p in globber("*.mkv") if p.is_file() and not in_skipped(p, path, skip))
 
 
-def scan_folder(folder, recursive: bool, progress=None, stop=None) -> list[MkvFile]:
-    """Читает дорожки всех MKV папки; порядок результата — как в list_mkv.
+def scan_folder(folder, recursive: bool, progress=None, stop=None,
+                skip: str = "") -> list[MkvFile]:
+    """Читает дорожки всех MKV папки; порядок результата — как в list_mkv (и `skip` его).
 
     mkvmerge -J — короткие внешние процессы, поэтому файлы обрабатываются пулом
     потоков (GIL не мешает: потоки ждут subprocess). progress(i, total, path)
@@ -319,7 +331,7 @@ def scan_folder(folder, recursive: bool, progress=None, stop=None) -> list[MkvFi
     stop() -> True прерывает работу: возвращается прочитанное к этому моменту.
     """
     mkvmerge, _ = find_tools()
-    paths = list_mkv(folder, recursive)
+    paths = list_mkv(folder, recursive, skip)
     total = len(paths)
     results: dict[int, MkvFile] = {}
     with ThreadPoolExecutor(max_workers=min(8, os.cpu_count() or 1)) as ex:

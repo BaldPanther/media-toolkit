@@ -183,6 +183,20 @@ def test_list_mkv_single_file_of_other_format(tmp_path):
     assert core.list_mkv(other, recursive=False) == []
 
 
+def test_list_mkv_skips_extras_below(tmp_path):
+    """Extras тайтла (заставки без титров, прежние версии) - не серии; выбрана сама - как обычно."""
+    show = tmp_path / "High School DxD (2012)"
+    for rel in ("Season 01/S01E01.mkv", "Extras/NCED - 01.mkv", "Season 01/extras/NCOP.mkv",
+                "Specials/S00E01.mkv"):
+        (show / rel).parent.mkdir(parents=True, exist_ok=True)
+        (show / rel).write_bytes(b"x")
+    names = [p.name for p in core.list_mkv(show, recursive=True, skip="Extras")]
+    assert names == ["S01E01.mkv", "S00E01.mkv"]
+    assert len(core.list_mkv(show, recursive=True)) == 4               # без skip - всё
+    assert [p.name for p in core.list_mkv(show / "Extras", recursive=True, skip="Extras")] == [
+        "NCED - 01.mkv"]
+
+
 def test_list_mkv_folder_unchanged(tmp_path):
     (tmp_path / "a.mkv").write_bytes(b"")
     (tmp_path / "sub").mkdir()

@@ -457,13 +457,15 @@ def remember_path(path: str) -> None:
 
 
 # --------------------------------------------------------- сканирование --
-def other_videos(folder: Path, recursive: bool) -> list[str]:
+def other_videos(folder: Path, recursive: bool, skip: str = "") -> list[str]:
     """Имена видеофайлов папки, которые не MKV (.mp4, .avi…): с ними «Дорожки» и
-    «EDL» не работают, и человеку надо сказать, почему папка «пустая»."""
+    «EDL» не работают, и человеку надо сказать, почему папка «пустая». `skip` — как
+    у `core.list_mkv`: в Extras не заглядываем."""
     try:
         found = folder.rglob("*") if recursive else folder.iterdir()
         return sorted(p.name for p in found
-                      if p.suffix.lower() != ".mkv" and library.is_video(p) and p.is_file())
+                      if p.suffix.lower() != ".mkv" and library.is_video(p) and p.is_file()
+                      and not core.in_skipped(p, folder, skip))
     except OSError:
         return []
 
@@ -472,7 +474,8 @@ def scan_summary(files, target: Path, recursive: bool = True) -> str:
     return scan_report(files, target, recursive)[0]
 
 
-def scan_report(files, target: Path, recursive: bool = True) -> tuple[str, bool]:
+def scan_report(files, target: Path, recursive: bool = True,
+                skip: str = "") -> tuple[str, bool]:
     """Сводка сканирования и признак «обратить внимание»: MKV нет не потому, что
     папка пуста, а потому, что видео в ней другого формата."""
     warn = False
@@ -491,7 +494,7 @@ def scan_report(files, target: Path, recursive: bool = True) -> tuple[str, bool]
     elif not files and target.is_dir():
         # Папка без MKV. Частый случай — фильм лежит файлом .mp4: назвать его прямо,
         # иначе «Найдено MKV: 0» выглядит как поломка.
-        other = other_videos(target, recursive)
+        other = other_videos(target, recursive, skip)
         if other:
             names = ", ".join(f"«{n}»" for n in other[:2]) + (f" и ещё {len(other) - 2}" if len(other) > 2 else "")
             msg = (f"MKV в папке нет. Есть {names} - не MKV: дорожки и заставки программа "
@@ -503,12 +506,17 @@ def scan_report(files, target: Path, recursive: bool = True) -> tuple[str, bool]
 
 
 def start_scan(st, folder: str, recursive: bool, rescan: bool = False, title="Сканирование"):
-    """Сканирует папку в фоне; результат — во вкладки. Возвращает операцию."""
+    """Сканирует папку в фоне; результат — во вкладки. Возвращает операцию.
+
+    Папка Extras тайтла (из настроек медиатеки) в список не попадает: там заставки без
+    титров и прежние версии, а не серии."""
+    extras = metaconf.load_settings().extras_folder
+
     def work(job):
         job.progress(0, 0, "список файлов…")
         try:
             return core.scan_folder(
-                folder, recursive, stop=job.cancelled,
+                folder, recursive, stop=job.cancelled, skip=extras,
                 progress=lambda i, total, p: job.progress(i, total, f"{i}/{total}: {Path(p).name}"))
         except Exception:
             st.summary = "Ошибка сканирования."
@@ -521,7 +529,7 @@ def start_scan(st, folder: str, recursive: bool, rescan: bool = False, title="С
             st.log.add("Сканирование отменено.")
             job.summary = st.summary
             return
-        msg, warn = scan_report(files, Path(folder), recursive)
+        msg, warn = scan_report(files, Path(folder), recursive, extras)
         st.summary = msg
         st.summary_alert = msg if warn else ""
         st.log.add(msg)

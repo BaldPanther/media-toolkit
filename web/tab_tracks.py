@@ -421,7 +421,7 @@ def apply():
         st.log.add(msg + " Обновляю состояние…")
         job.summary = msg
         job.progress(0, 0, "обновляю состояние…")
-        return core.scan_folder(folder, recursive)
+        return core.scan_folder(folder, recursive, skip=metaconf.load_settings().extras_folder)
 
     def done(job, files):
         st.apply_scan(files, rescan=True)
@@ -609,7 +609,7 @@ def strip_apply():
         st.log.add(msg + " Обновляю состояние…")
         job.summary = msg
         job.progress(0, 0, "обновляю состояние…")
-        return core.scan_folder(folder, recursive)
+        return core.scan_folder(folder, recursive, skip=metaconf.load_settings().extras_folder)
 
     def done(job, files):
         st.apply_scan(files, rescan=True)
@@ -738,7 +738,7 @@ def mux_apply():
         st.log.add(msg + " Обновляю состояние…")
         job.summary = msg
         job.progress(0, 0, "обновляю состояние…")
-        return core.scan_folder(folder, recursive)
+        return core.scan_folder(folder, recursive, skip=metaconf.load_settings().extras_folder)
 
     def done(job, files):
         st.apply_scan(files, rescan=True)

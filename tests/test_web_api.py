@@ -330,6 +330,10 @@ def test_scan_summary_names_videos_that_are_not_mkv(tmp_path):
     empty = tmp_path / "empty"
     empty.mkdir()
     assert api.scan_report([], empty) == ("MKV в папке нет.", False)
+    # Видео в Extras - не причина: о нём не говорим.
+    (empty / "Extras").mkdir()
+    (empty / "Extras" / "trailer.mp4").write_bytes(b"x")
+    assert api.scan_report([], empty, skip="Extras") == ("MKV в папке нет.", False)
     # Признак живёт, пока на экране эта сводка: сменилась папка — его нет.
     st = AppState("desktop")
     st.summary = st.summary_alert = text
