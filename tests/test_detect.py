@@ -594,6 +594,36 @@ def test_detect_season_leads_credits_back_over_text_on_black():
         assert ep.check == (k == 3)                             # у E04 - сцена после титров
 
 
+def test_detect_season_puts_sound_bounds_on_the_nearest_cut():
+    """Кадрами не сверить — у каждой серии своя картинка заставки, — и граница по звуку
+    встаёт на склейку рядом: музыка вступает на 0,8 с раньше картинки."""
+    show = FakeShow()
+
+    def frames(ep, t0, t1):
+        i = show.index(ep)
+        d, intro, credits = show.spec[i]
+
+        def picture(t):
+            if intro + 0.8 <= t + 1e-6 < intro + show.INTRO:
+                return _shot(f"intro{i}", int((t - intro) // 2.0))      # своя у каждой серии
+            if credits <= t + 1e-6 < credits + show.CREDITS:
+                return _shot("credits", int((t + 1e-6 - credits) // 2.0))
+            return _shot(f"ep{i}", 0 if t < intro + show.INTRO else 1)  # рядом — без склеек
+
+        k = int(np.ceil(max(0.0, t0) * FPS))
+        times = []
+        while k / FPS < min(t1, d):
+            times.append(k / FPS)
+            k += 1
+        return (np.array(times), np.stack([picture(t) for t in times])) if len(times) > 1 else None
+
+    edl.detect_season(show.eps, "fpcalc", "ffmpeg", fingerprint=show.fingerprint, frames=frames)
+    for e, (_, intro, _) in zip(show.eps, show.spec):
+        assert abs(e.intro.start - (intro + 0.8)) < 0.05, (e.path.name, e.intro)
+        assert abs(e.intro.end - (intro + show.INTRO)) < 0.05
+        assert "начало по звуку" not in e.note
+
+
 def test_detect_season_short_files_get_credits_not_intro():
     """Мини-спецвыпуск короче окна интро: файл целиком попадает и в окно интро, и в окно
     титров, и общая концовка нашлась бы дважды. Во второй половине файла - титры."""

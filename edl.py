@@ -460,6 +460,11 @@ INTRO_WINDOW = 240.0          # сек от начала, где ищем инт
 OUTRO_WINDOW = 240.0          # сек от конца, где ищем титры
 WIDE_INTRO = 600.0            # окно для серий, где заставка в обычном не нашлась
 WIDE_OUTRO = 420.0
+# Граница по одному звуку — к ближайшей смене плана: где её искать относительно звука, с.
+# Музыка вступает раньше картинки, поэтому начало ищем больше вперёд, конец — больше назад
+# (замер на эталонах, `notes/edl-замеры/snap_exp.py`).
+SNAP_START = (0.7, 2.5)       # начало пропуска: до звука, после него
+SNAP_END = (1.0, 0.7)         # конец пропуска: до звука, после него
 TAIL_EXTRA_S = 20.0           # после титров осталось на столько больше обычного — там, похоже, сцена
 
 
@@ -1188,6 +1193,7 @@ def detect_season(episodes, fpcalc: str, ffmpeg: str, kinds=("intro", "outro"),
         return (start, end, exact_s, exact_e), out
 
     placed: set[tuple[str, int]] = set()      # что поставил этот прогон: (вид, серия)
+    loose: list[tuple[str, int, str]] = []    # границы по одному звуку: (вид, серия, "start"/"end")
 
     def put(kind: str, i: int, start: float, end: float, exact_s: bool, exact_e: bool,
             fixed_end: bool = False, to_end: bool = False) -> bool:
@@ -1206,6 +1212,8 @@ def detect_season(episodes, fpcalc: str, ffmpeg: str, kinds=("intro", "outro"),
         else:
             e.outro, e.outro_fixed_end = seg, fixed_end
         placed.add((kind, i))
+        loose.extend((kind, i, side) for side, exact in (("start", exact_s), ("end", exact_e))
+                     if not exact)
         stats["bounds"] = stats.get("bounds", 0) + 2
         stats["exact"] = stats.get("exact", 0) + int(exact_s) + int(exact_e)
         return True
@@ -1290,6 +1298,40 @@ def detect_season(episodes, fpcalc: str, ffmpeg: str, kinds=("intro", "outro"),
                 notes[i].append(f"{ru}: нет отпечатка")
             else:
                 notes[i].append(missing(kind, i))
+    # 6. Граница, которую кадрами сверить не вышло, стоит по звуку, а он ошибается на
+    #    секунду, и чаще в одну сторону: музыка вступает раньше картинки. Ставим её на
+    #    ближайшую смену плана рядом (на эталонах — в 0,3 с от границы по кадрам 340 из
+    #    493 вместо 13). Склейки рядом нет (наплыв, затемнение) — остаётся по звуку.
+    if video and loose and not stopped():
+        jobs_s = []
+        for kind, i, side in loose:
+            seg = eps[i].intro if kind == "intro" else eps[i].outro
+            if seg is None:
+                continue
+            at = seg.start if side == "start" else seg.end
+            before, after_ = SNAP_START if side == "start" else SNAP_END
+            jobs_s.append((kind, i, side, at, at - before, at + after_))
+        got_s = frames_fn([(i, lo - 0.5, hi + 0.5) for _, i, _, _, lo, hi in jobs_s])
+        for (kind, i, side, at, lo, hi), got in zip(jobs_s, got_s):
+            cuts = [c for c in detect.find_cuts(*got) if lo <= c <= hi] if got is not None else []
+            if not cuts:
+                continue
+            new = min(cuts, key=lambda c: abs(c - at))
+            e = eps[i]
+            seg = e.intro if kind == "intro" else e.outro
+            start, end = (new, seg.end) if side == "start" else (seg.start, new)
+            if end - start < 1.0:
+                continue
+            seg = Segment(round(start, 3), round(end, 3))
+            if kind == "intro":
+                e.intro = seg
+            else:
+                e.outro = seg
+            stats["exact"] = stats.get("exact", 0) + 1
+            if side == "start":
+                # Начало теперь на склейке — «по звуку» про него уже не скажешь.
+                notes[i] = [w for w in notes[i] if w != f"{KIND_RU[kind]}: начало по звуку"]
+
     # Файл короче окна интро (мини-спецвыпуск в 3-4 минуты) целиком попадает и в окно
     # интро, и в окно титров: общая концовка находится дважды. Интро и титры одной серии
     # пересеклись — оставляем то, чему место по положению: во второй половине файла —
