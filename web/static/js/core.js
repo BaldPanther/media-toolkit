@@ -131,15 +131,25 @@ function rowSelection() {
         this.sel = only ? {} : { [row.path]: true };
         this.anchor = i;
       }
+      this.selChanged();
     },
     toggleRow(row, i) {
       this.sel[row.path] = !this.sel[row.path];
       this.anchor = i;
+      this.selChanged();
     },
     allSelected() { return this.rows.length > 0 && this.selected().length === this.rows.length; },
     toggleAll() {
       if (this.allSelected()) this.sel = {};
       else this.sel = Object.fromEntries(this.rows.map((r) => [r.path, true]));
+      this.selChanged();
+    },
+    // Выделили строку — значит, обрабатывать хотят её: «Применять к» само переходит на
+    // «к выделенным», забытый переключатель не обработает все серии разом. Сняли
+    // выделение — на «ко всем» само не возвращается: случайное «Применить» тогда задело
+    // бы всё. Одна строка — переключателя нет, его не трогаем.
+    selChanged() {
+      if (this.scope === "all" && this.rows.length > 1 && this.selected().length) this.scope = "sel";
     },
     // Пересканировали — выделение по путям, которых больше нет, снимаем.
     pruneSelection(rows) {
