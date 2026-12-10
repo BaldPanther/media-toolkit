@@ -64,7 +64,7 @@ class Numbering:
 
     def to_tmdb(self, season: int, episode: int) -> tuple[int, int]:
         s = self.span(season)
-        if s is None:
+        if s is None or episode < 1:        # серия 00 — не последняя серия прошлого сезона
             return season, episode
         return s.tmdb_season, s.first + episode - 1
 

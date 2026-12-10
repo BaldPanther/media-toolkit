@@ -395,6 +395,7 @@
               <td>
                 <span class="badge" :class="badge(i.status)" x-text="i.status_label"></span>
                 <div class="small danger-text" style="margin-top: 4px" x-show="i.error" x-text="i.error"></div>
+                <div class="small warn-text" style="margin-top: 4px" x-show="i.note" x-text="i.note"></div>
                 <div class="row" style="margin-top: 6px" x-show="i.status === 'ask'">
                   <template x-for="(c, n) in i.candidates" :key="n">
                     <button type="button" class="btn btn-sm" @click="answer(i.hash, n)" x-text="c"></button>

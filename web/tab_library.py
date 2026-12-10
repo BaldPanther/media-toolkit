@@ -375,7 +375,8 @@ class LibraryTab:
             return
         self.plan = library.build_plan(folder, self.info.kind, self.info,
                                        self.settings, {**self.auto_specials, **self.overrides},
-                                       extra=self.torrents.extra() if self.torrents else None)
+                                       extra=self.torrents.extra() if self.torrents else None,
+                                       manual=set(self.overrides))
         for row in self.plan.rows:
             if row.src in self.special_notes and row.action == library.A_SKIP:
                 row.note = self.special_notes[row.src]
@@ -388,6 +389,11 @@ class LibraryTab:
             msg += f", без номера серии: {len(self.plan.unmatched)}"
         if conflicts:
             msg += f", конфликтов: {conflicts}"
+        if self.plan.zero_shifted:
+            msg += (", счёт серий с 00 сдвинут на 1 - сезон "
+                    + ", ".join(map(str, self.plan.zero_shifted)))
+        for warning in self.plan.warnings:
+            msg += f"; ⚠ {warning}"
         if any(r.status == library.S_COLLECTION for r in self.plan.rows):
             msg = ("Похоже на папку-сборник: внутри несколько фильмов в своих папках. "
                    "Укажите папку одного фильма.")
@@ -424,14 +430,19 @@ class LibraryTab:
         """Одна строка на все `.nfo` серий: их бывает и полторы сотни."""
         have = sum(1 for r in episodes if self._will_exist(r.dst.with_suffix(".nfo")))
         missing = len(episodes) - have
+        # Сменившая номер серия: .nfo описывает прежнюю - перепишется и при «не трогать».
+        stale = sum(1 for r in episodes if arrange.renumbered(r)
+                    and self._will_exist(r.dst.with_suffix(".nfo")))
         label = f".nfo серий: {len(episodes)}"
         now = f"есть {have}" if have else ""
         if not have:
             return (now, label, f"запишется {missing}", "change")
         if policy == metaconf.POLICY_MISSING:
-            if not missing:
+            if not missing and not stale:
                 return (now, label, "уже есть - пропуск", "nochange")
-            return (now, label, f"допишется {missing}", "change")
+            parts = ([f"допишется {missing}"] if missing else []) + (
+                [f"перезапишется {stale} - сменился номер"] if stale else [])
+            return (now, label, ", ".join(parts), "change")
         if policy == metaconf.POLICY_ASK:
             return (now, label, "спросит при применении", "warn")
         return (now, label, f"перезапишется {have}"

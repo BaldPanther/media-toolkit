@@ -72,6 +72,16 @@ def title_watch_state(plan, info) -> dict:
     return {}
 
 
+def renumbered(row) -> bool:
+    """Серия меняет номер (S04E01 → S04E02): её .nfo, переехавший вместе с видео, описывает
+    прежнюю серию."""
+    if row.action != library.A_RENAME or row.src is None or row.dst is None:
+        return False
+    season, numbers = library.parse_episodes(row.src)
+    to_season, to_numbers = library.parse_episodes(row.dst)
+    return season is not None and (season, numbers[:1]) != (to_season, to_numbers[:1])
+
+
 def write_episode_nfo(plan, info, policy: str) -> int:
     if info.kind != library.TV:
         return 0
@@ -91,8 +101,9 @@ def write_episode_nfo(plan, info, policy: str) -> int:
             if own.is_file():
                 own.unlink()
         # Старый .nfo файла из нескольких серий — по блоку на серию: Kodi взял бы первый.
+        # У серии, сменившей номер, он от прежней — пишется заново при любой политике.
         if (path.exists() and policy == metaconf.POLICY_MISSING
-                and nfo.episode_blocks(path) <= 1):
+                and nfo.episode_blocks(path) <= 1 and not renumbered(row)):
             continue
         preserve = nfo.read_watch_state(path)
         if row.action == library.A_RENAME and row.src is not None:

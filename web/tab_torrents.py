@@ -282,7 +282,7 @@ class TorrentsTab:
                                  else autopilot.STATUS_LABELS.get(i.status, i.status)
                                  + (" - на паузе" if i.hold and i.status in (autopilot.ERROR,
                                                                              autopilot.ASK) else "")),
-                "title": i.title, "root": i.root, "error": i.error,
+                "title": i.title, "root": i.root, "error": i.error, "note": i.note,
                 "candidates": [label for _, label in i.candidates],
                 "progress": i.progress,
             } for i in ap.recent()],

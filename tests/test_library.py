@@ -6,6 +6,7 @@
 """
 from pathlib import Path
 
+import arrange
 import library
 import metaconf
 from metadata import EpisodeInfo, MediaInfo
@@ -234,6 +235,93 @@ def test_tv_plan_conflict_when_two_files_map_to_one_name(tmp_path):
     plan = library.build_tv_plan(src, info, make_settings())
     assert len(plan.conflicts()) == 2
     assert all(r.action == library.A_SKIP for r in plan.conflicts())
+
+
+HERO = [(4, 1, "Holiness"), (4, 2, "Kyoto"), (4, 3, "Attack")]
+
+
+def test_release_counted_from_zero_shifts_to_tmdb(tmp_path):
+    # «High School DxD HERO 00»…«12»: у TMDb те же серии с первой, и без сдвига каждая
+    # получала бы название предыдущей, а нулевая - никакого.
+    src = tmp_path / "tv" / "HERO" / "Season 4"
+    for n in range(3):
+        touch(src / f"[Raws] HERO 0{n} [BDRip 1080p].mkv")
+    plan = library.build_tv_plan(tmp_path / "tv" / "HERO", show_info("DxD", 2012, HERO),
+                                 make_settings())
+    assert dst_of(plan, "HERO 00").name == "DxD - S04E01 - Holiness.mkv"
+    assert dst_of(plan, "HERO 02").name == "DxD - S04E03 - Attack.mkv"
+    assert plan.zero_shifted == [4] and plan.warnings == []
+    assert all("номер сдвинут на 1" in r.note for r in plan.rows if r.what == "video")
+
+
+def _hero_laid_out_wrong(root):
+    """Сезон, который уже разложен без сдвига: у каждой серии имя, .nfo и .edl."""
+    season = root / "Season 04"
+    for stem in ("S04E00", "S04E01 - Holiness", "S04E02 - Kyoto"):
+        n = stem[5]
+        touch(season / f"DxD - {stem}.mkv", f"video{n}".encode())
+        if n != "0":
+            touch(season / f"DxD - {stem}.edl", f"edl{n}".encode())
+            touch(season / f"DxD - {stem}.nfo",
+                  f"<episodedetails><title>old</title><season>4</season><episode>{n}</episode>"
+                  f"<playcount>{n}</playcount></episodedetails>".encode())
+    return season
+
+
+def test_laid_out_season_counted_from_zero_is_fixed_with_its_nfo(tmp_path):
+    root = tmp_path / "tv" / "DxD (2012)"
+    season = _hero_laid_out_wrong(root)
+    info = show_info("DxD", 2012, HERO)
+    plan = library.build_tv_plan(root, info, make_settings())
+    assert [bool(r.note) for r in plan.rows] == [r.what == "video" for r in plan.rows]
+    out = arrange.apply(plan, info, {}, metaconf.POLICY_MISSING)
+    assert not out.failed and out.nfo == 4          # три серии и tvshow.nfo
+    assert (season / "DxD - S04E01 - Holiness.mkv").read_bytes() == b"video0"
+    assert (season / "DxD - S04E02 - Kyoto.mkv").read_bytes() == b"video1"
+    assert (season / "DxD - S04E03 - Attack.mkv").read_bytes() == b"video2"
+    # Тайминги и отметка просмотра - у своего видео, описание - от нового номера.
+    assert not (season / "DxD - S04E01 - Holiness.edl").exists()
+    assert (season / "DxD - S04E03 - Attack.edl").read_bytes() == b"edl2"
+    text = (season / "DxD - S04E03 - Attack.nfo").read_text("utf-8")
+    assert "<title>Attack</title>" in text and "<episode>3</episode>" in text
+    assert "<playcount>2</playcount>" in text
+    # Повторный прогон ничего не меняет.
+    again = library.build_tv_plan(root, info, make_settings())
+    assert again.changed() == [] and again.zero_shifted == []
+
+
+def test_zero_episode_is_not_shifted_when_counts_differ(tmp_path):
+    # 00-02 при двух сериях TMDb: нулевая - скорее спецвыпуск, остальные на своих местах.
+    root = tmp_path / "tv" / "DxD (2012)"
+    _hero_laid_out_wrong(root)
+    plan = library.build_tv_plan(root, show_info("DxD", 2012, HERO[:2]), make_settings())
+    assert plan.changed() == [] and plan.zero_shifted == []
+    assert plan.warnings == ["серии 00 нет в TMDb (сезон 4: в TMDb серий 2, здесь 3) - "
+                             "номера не сдвинуты, проверьте"]
+    assert [r.note for r in plan.rows if r.what == "video"] == [plan.warnings[0], "", ""]
+
+
+def test_zero_episode_known_to_tmdb_stays(tmp_path):
+    root = tmp_path / "tv" / "DxD (2012)"
+    touch(root / "Season 04" / "DxD.S04E00.mkv")
+    touch(root / "Season 04" / "DxD.S04E01.mkv")
+    info = show_info("DxD", 2012, [(4, 0, "Prologue"), (4, 1, "Kyoto")])
+    plan = library.build_tv_plan(root, info, make_settings())
+    assert dst_of(plan, "S04E00").name == "DxD - S04E00 - Prologue.mkv"
+    assert dst_of(plan, "S04E01").name == "DxD - S04E01 - Kyoto.mkv"
+    assert plan.warnings == []
+
+
+def test_zero_episode_set_by_hand_is_respected(tmp_path):
+    src = tmp_path / "tv" / "HERO"
+    videos = [touch(src / f"DxD.S04E0{n}.mkv") for n in range(3)]
+    plan = library.build_tv_plan(src, show_info("DxD", 2012, HERO), make_settings(),
+                                 overrides={videos[0]: (0, 5)}, manual={videos[0]})
+    assert dst_of(plan, "S04E00").name == "DxD - S00E05.mkv"
+    assert dst_of(plan, "S04E01").name == "DxD - S04E01 - Holiness.mkv"
+    plan = library.build_tv_plan(src, show_info("DxD", 2012, HERO), make_settings(),
+                                 overrides={videos[0]: (4, 0)}, manual={videos[0]})
+    assert plan.zero_shifted == []
 
 
 def test_art_files_follow_show_folder_rename(tmp_path):

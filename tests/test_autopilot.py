@@ -293,6 +293,43 @@ def test_part_of_season_numbered_from_one_shifts_to_its_episodes(env, monkeypatc
         "Show (2026)/Season 01/Show - S01E04 - Ep 4.mkv"]
 
 
+def test_release_counted_from_zero_is_shifted(env):
+    tv, fake, _ = env
+    root = "Show Hero [BDRip 1080p]"
+    fake.add("z", {f"{root}/[Raws] Show HERO 0{n} [BDRip].mkv": 100 for n in (0, 1)})
+    log = []
+    ap = autopilot.Autopilot(log=log.append)
+    ap.tick()
+    item = ap.items["z"]
+    assert item.status == autopilot.DONE and item.note == "", item.error
+    assert sorted(new for _, new in fake.renamed) == [
+        "Show (2026)/Season 01/Show - S01E01 - Ep 1.mkv",
+        "Show (2026)/Season 01/Show - S01E02 - Ep 2.mkv"]
+    assert any("счёт серий с 00" in line for line in log)
+
+
+def test_zero_episode_that_does_not_fit_is_reported(env):
+    # 00-02, а в TMDb две серии: раскладывается как есть, но с заметкой, а не молча.
+    tv, fake, _ = env
+    fake.add("z", {f"Show.S01/Show.S01E0{n}.mkv": 100 for n in (0, 1, 2)})
+    log = []
+    ap = autopilot.Autopilot(log=log.append)
+    ap.tick()
+    item = ap.items["z"]
+    assert item.status == autopilot.DONE and "серии 00 нет в TMDb" in item.note, item.error
+    assert any(line.startswith("⚠") and "серии 00" in line for line in log)
+    assert "Show (2026)/Season 01/Show - S01E01 - Ep 1.mkv" in [new for _, new in fake.renamed]
+
+
+def test_part_of_season_counted_from_zero(env):
+    # Вторая часть сезона (S01E03-04) с номерами [00], [01].
+    scan = library.Scan(Path("x"), videos=[Path("x/Show_[00].mkv"), Path("x/Show_[01].mkv")])
+    scan.guessed = {v: n for n, v in enumerate(scan.videos)}
+    item = autopilot.Item("h", "Show", library.TV, shift=2, shift_upto=2)
+    out = autopilot.Autopilot._part_shift(item, scan, {}, 1)
+    assert list(out.values()) == [(1, [3]), (1, [4])]
+
+
 fetched = []           # аргументы metadata.fetch в тестах аниме
 
 
@@ -363,6 +400,21 @@ def test_new_anime_title_goes_by_tracker_seasons(env, monkeypatch):
         "Show (2026)/Season 02/Show - S02E01 - Ep 3.mkv",
         "Show (2026)/Season 02/Show - S02E02 - Ep 4.mkv"]
     assert fetched[-1]["art_seasons"] == [2]                # постер Season 02, а не сезона TMDb
+
+
+@pytest.mark.parametrize("layout, folder, names", [
+    ([(1, 1), (1, 2), (2, 1), (2, 2)], "Season 03", ["S03E01 - Ep 5", "S03E02 - Ep 6"]),
+    ([(1, 1), (1, 2), (1, 3), (1, 4)], "Season 01", ["S01E05 - Ep 5", "S01E06 - Ep 6"])])
+def test_anime_season_counted_from_zero(env, monkeypatch, layout, folder, names):
+    # «ТВ-3 - 00, 01» — серии 5 и 6 TMDb; нулевая не должна стать последней серией ТВ-2.
+    tv, fake = _anime(env, monkeypatch, layout)
+    fake.add("t3", {"[ТВ-3] Show/Show - 00.mkv": 100, "[ТВ-3] Show/Show - 01.mkv": 100})
+    ap = autopilot.Autopilot()
+    ap.expect("t3", library.TV, 1, "[ТВ-3] Show")
+    ap.tick()
+    assert ap.items["t3"].status == autopilot.DONE, ap.items["t3"].error
+    assert sorted(new for _, new in fake.renamed) == [
+        f"Show (2026)/{folder}/Show - {n}.mkv" for n in names]
 
 
 # -------------------------------------------------------- сборник VCB-Studio --

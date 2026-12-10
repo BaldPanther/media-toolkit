@@ -110,6 +110,7 @@ class Item:
     redo: bool = False             # «Заново»: снять прежние «не загружать» перед раскладкой
     shift: int = 0                 # часть сезона со своей нумерацией (из поиска): к сериям
     shift_upto: int = 0            #   1…shift_upto в файлах прибавить shift (`_part_shift`)
+    note: str = ""                 # разложено, но стоит проверить (`library.zero_based`)
     later: bool = False            # спецвыпуски раздачи («SP - 01») ждут загрузки (`_later`)
 
 
@@ -424,7 +425,7 @@ class Autopilot:
             item = self.items.get(torrent_hash)
             if item is not None and item.status in (ERROR, SKIP, DONE, ASK):
                 item.status, item.error, item.warned = NEW, "", False
-                item.redo = True
+                item.note, item.redo = "", True
         self._wake.set()
 
     # ------------------------------------------------------------ проверка --
@@ -756,6 +757,12 @@ class Autopilot:
             self._fail(item, f"не разложено видео - {why}; разложите на вкладке «Медиатека»")
             return
         item.status, item.error = DONE, ""
+        item.note = "; ".join(plan.warnings)
+        if plan.zero_shifted:
+            self.log(f"Автоматика: {item.title} - в раздаче счёт серий с 00, номера сдвинуты "
+                     f"на 1 (сезон {', '.join(map(str, plan.zero_shifted))})")
+        for warning in plan.warnings:
+            self.log(f"⚠ Автоматика: {item.title} - {warning}")
         self.log(f"Автоматика: разложено - {item.title} ({plan.root}), "
                  f"через qBittorrent {out.via_qbit}, .nfo {out.nfo}, картинок {out.art_done}"
                  + (f", уже есть в медиатеке - не загружать: {owned}" if owned else "")
@@ -812,11 +819,14 @@ class Autopilot:
             if season not in (None, single):
                 return tracker
             local[v] = numbers
-        if not local or max(n for numbers in local.values() for n in numbers) > item.shift_upto:
+        found = {n for numbers in local.values() for n in numbers}
+        if not found or max(found) > item.shift_upto:
             return tracker
+        # Часть, посчитанная с нуля («[00]»-«[12]»), — как у `library.zero_based`.
+        zero = 1 if found == set(range(item.shift_upto)) else 0
         out = dict(tracker)
         for v, numbers in local.items():
-            out[v] = (single, [n + item.shift for n in numbers])
+            out[v] = (single, [n + item.shift + zero if n or zero else 0 for n in numbers])
         return out
 
     def _tracker_episodes(self, item: Item, scan, nb, pack=None, single=None) -> dict:
@@ -833,7 +843,8 @@ class Autopilot:
             explicit = self._explicit_season(scan, v)
             season, episode = nb.place(numbers[0], season if explicit else single)
             out[v] = (season, [episode])
-        return out
+        return library.zero_based(
+            out, {s.season: set(range(1, s.count + 1)) for s in nb.spans})[0]
 
     def _grouped_info(self, tmdb_id: int, meta, nb, scan, tracker: dict):
         """Карточка и номера серий в медиатеке для аниме со сквозной нумерацией.
@@ -849,7 +860,7 @@ class Autopilot:
             if v in videos:
                 placed = [numbering.to_library(nb, s, e, grouped_disk) for e in eps]
                 overrides[v] = (placed[0][0], [e for _, e in placed])
-        seasons = {nb.to_tmdb(s, e)[0] for s, eps in tracker.values() for e in eps}
+        seasons = {nb.to_tmdb(s, max(e, 1))[0] for s, eps in tracker.values() for e in eps}
         specials = {0} if any(scan.season_of(v) == 0 for v in scan.videos) else set()
         # По сезонам трекеров — и постеры их сезонов (Season 02…), а не одного сезона TMDb.
         art = sorted({s for s, _ in overrides.values()} | specials) if grouped_disk else None

@@ -865,6 +865,8 @@ class Plan:
     root: Path               # папка тайтла после применения плана
     rows: list[Row] = field(default_factory=list)
     unmatched: list[Path] = field(default_factory=list)   # видео без номера серии
+    zero_shifted: list[int] = field(default_factory=list)  # сезоны, где счёт с 00 сдвинут
+    warnings: list[str] = field(default_factory=list)      # проверить глазами (`zero_based`)
 
     def changed(self) -> list[Row]:
         return [r for r in self.rows if r.changes]
@@ -1014,9 +1016,39 @@ def _show_root_for(folder: Path, target_name: str) -> Path:
     return base if base.name == target_name else base.parent / target_name
 
 
-def build_tv_plan(folder, info, settings, overrides=None, extra=None) -> Plan:
-    """План для сериала. `overrides` — ручные (season, episode) по путям видео; episode —
+def zero_based(placed: dict, known: dict[int, set[int]]) -> tuple[dict, dict[int, str]]:
+    """Сезон, который раздача считает с нуля: «High School DxD HERO 00»…«12», а у TMDb
+    те же 13 серий — с первой. Без сдвига серия 00 осталась бы без описания, а каждая
+    следующая получила бы чужое — предыдущей.
+
+    `placed` — {видео: (сезон, [серии])}, `known` — {сезон: номера серий в TMDb}. → (те
+    же серии, в таких сезонах — со сдвигом на 1; {сезон: заметка} — где серия 00 есть, а
+    сдвигать нельзя: число серий другое, и это, вероятно, спецвыпуск, а не начало счёта).
+    """
+    found: dict[int, set[int]] = {}
+    for season, numbers in placed.values():
+        if season:
+            found.setdefault(season, set()).update(numbers)
+    out, doubts = dict(placed), {}
+    for season, numbers in found.items():
+        theirs = known.get(season) or set()
+        if 0 not in numbers or 0 in theirs:
+            continue
+        count = len(numbers)
+        if numbers == set(range(count)) and theirs == set(range(1, count + 1)):
+            for video, (s, eps) in placed.items():
+                if s == season:
+                    out[video] = (s, [n + 1 for n in eps])
+        elif theirs:
+            doubts[season] = (f"серии 00 нет в TMDb (сезон {season}: в TMDb серий {len(theirs)}, "
+                              f"здесь {count}) - номера не сдвинуты, проверьте")
+    return out, doubts
+
+
+def build_tv_plan(folder, info, settings, overrides=None, extra=None, manual=()) -> Plan:
+    """План для сериала. `overrides` — (season, episode) по путям видео; episode —
     номер или список номеров (склеенные серии режиссёрской версии: [2, 3] → «S01E02-E03»).
+    `manual` — видео, чей номер задал человек: сдвиг счёта с нуля (`zero_based`) не для них.
     `extra` — файлы раздачи, которых на диске может ещё не быть (`scan_folder`)."""
     folder = Path(folder)
     scan = scan_folder(folder, extra, settings.extras_folder)
@@ -1026,11 +1058,24 @@ def build_tv_plan(folder, info, settings, overrides=None, extra=None) -> Plan:
     show_root = _show_root_for(folder, target_name)
 
     plan = Plan(kind=TV, root=show_root)
+    placed: dict[Path, tuple[int | None, list[int]]] = {}
     for video in scan.videos:
         if video in overrides:
             season, ep = overrides[video]
-            numbers = sorted(ep) if isinstance(ep, (list, tuple)) else [ep]
-        elif release_special(video) is not None:
+            placed[video] = season, sorted(ep) if isinstance(ep, (list, tuple)) else [ep]
+        elif release_special(video) is None:
+            placed[video] = scan.episodes_of(video)
+    known_numbers: dict[int, set[int]] = {}
+    for season, number in info.episodes:
+        known_numbers.setdefault(season, set()).add(number)
+    counted, doubts = zero_based({v: se for v, se in placed.items() if v not in manual},
+                                 known_numbers)
+    plan.zero_shifted = sorted({se[0] for v, se in counted.items() if se != placed[v]})
+    plan.warnings += doubts.values()
+    placed.update(counted)
+
+    for video in scan.videos:
+        if video not in placed:
             # «SP - 01»: номер раздачи, а не TMDb. Сопоставленный (`packs.release_specials`)
             # приходит в overrides; нет — назвать его S00E01 значило бы ошибиться.
             plan.rows.append(Row(video, None, A_SKIP, S_NOEP, "video",
@@ -1038,8 +1083,7 @@ def build_tv_plan(folder, info, settings, overrides=None, extra=None) -> Plan:
                                       "двойной клик - задать вручную"))
             plan.unmatched.append(video)
             continue
-        else:
-            season, numbers = scan.episodes_of(video)
+        season, numbers = placed[video]
         if season is None or not numbers:
             plan.rows.append(Row(video, None, A_SKIP, S_NOEP, "video",
                                  note="двойной клик - задать вручную"))
@@ -1062,11 +1106,16 @@ def build_tv_plan(folder, info, settings, overrides=None, extra=None) -> Plan:
             title = existing_episode_title(video)
             note = ("серии нет в TMDb - название оставлено прежним" if title
                     else "серии нет в TMDb - имя без названия")
+        if season in plan.zero_shifted and video not in manual:
+            note = "счёт серий с 00 - номер сдвинут на 1" + (f"; {note}" if note else "")
+        elif numbers == [0] and season in doubts:
+            note = doubts[season]
         dst = show_root / season_dir_name(season) / episode_file_name(
             show, season, numbers, title, video.suffix.lower())
+        at = len(plan.rows)                 # строка видео, за ней — его спутники
         _add_with_sidecars(plan.rows, video, dst, scan.sidecars.get(video, []))
         if note:
-            plan.rows[-1].note = note
+            plan.rows[at].note = note
 
     plan.rows += _font_rows(plan, scan)
     plan.rows += _art_rows(scan, show_root, settings)
@@ -1119,10 +1168,10 @@ def build_movie_plan(path, info, settings, overrides=None, extra=None) -> Plan:
     return plan
 
 
-def build_plan(path, kind: str, info, settings, overrides=None, extra=None) -> Plan:
+def build_plan(path, kind: str, info, settings, overrides=None, extra=None, manual=()) -> Plan:
     if kind == MOVIE:
         return build_movie_plan(path, info, settings, overrides, extra)
-    return build_tv_plan(path, info, settings, overrides, extra)
+    return build_tv_plan(path, info, settings, overrides, extra, manual)
 
 
 def _mark_conflicts(plan: Plan) -> None:
