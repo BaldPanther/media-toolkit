@@ -96,7 +96,10 @@ EDL-заметки, разборы конкретных сериалов — в�
 git tag v1.2.0 && git push origin v1.2.0
 ```
 `.github/workflows/release.yml`: тесты → сборки Windows (zip), macOS arm64 (zip с .app),
-Docker (теги `1.2.0`, `1.2`, `latest`) → GitHub Release с файлами. Ручной запуск
+Docker (теги `1.2.0`, `1.2`, `latest`) → GitHub Release с файлами. Релиз ждёт только
+Windows и Docker: машину под macOS GitHub выдаёт не всегда, её архив докладывает в
+готовый релиз отдельный шаг (`release-macos`). Не выдал — прогон красный, но релиз есть;
+архив добавит «Re-run failed jobs» на странице прогона. Ручной запуск
 (`gh workflow run release`) — те же сборки без релиза, образ с тегом `dev`.
 Тег с дефисом (`v1.2.0-rc.1`) — пробная версия: pre-release, образ без `latest`.
 Compose-файлы тянут `:latest`: после релиза на ZimaOS — «⋯» → Manage → Save.

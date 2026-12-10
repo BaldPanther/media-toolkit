@@ -165,20 +165,20 @@ jobs:
           cache-from: type=gha
           cache-to: type=gha,mode=max
 
+  # macOS релиз не держит: машину под неё GitHub выдаёт не всегда («not acquired by
+  # Runner» после 15 минут ожидания), а архив докладывает в готовый релиз `release-macos`.
   release:
     if: github.ref_type == 'tag'
-    needs: [windows, macos, docker]
+    needs: [windows, docker]
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
       contents: write
     steps:
-      # Только архивы сборок: build-push-action кладёт в прогон ещё и свой отчёт .dockerbuild.
       - uses: actions/download-artifact@v8
         with:
-          pattern: build-*
+          name: build-windows
           path: dist
-          merge-multiple: true
       - name: Релиз
         env:
           GH_TOKEN: ${{ github.token }}
@@ -187,3 +187,20 @@ jobs:
           pre=(); [[ "$GITHUB_REF_NAME" == *-* ]] && pre=(--prerelease)
           gh release create "$GITHUB_REF_NAME" dist/* --repo "$GITHUB_REPOSITORY" \
             --title "Media Toolkit $GITHUB_REF_NAME" --generate-notes "${pre[@]}"
+
+  release-macos:
+    if: github.ref_type == 'tag'
+    needs: [macos, release]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: build-macos
+          path: dist
+      - name: Архив macOS — в релиз
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release upload "$GITHUB_REF_NAME" dist/* --repo "$GITHUB_REPOSITORY" --clobber
