@@ -65,6 +65,32 @@ def test_path_change_guesses_title(env):
     assert (t["query"], t["year"]) == ("Archer", "")
 
 
+@pytest.mark.parametrize("folder", ["Season 04", "Specials"])
+def test_season_folder_is_searched_by_show_name(env, monkeypatch, folder):
+    # По словам «Season 04» TMDb находил «Digimon Frontier».
+    st, c, raw, hits = env
+    season = raw.parent / "High School DxD (2012)" / folder
+    season.mkdir(parents=True)
+    asked = []
+    monkeypatch.setattr(metadata, "search",
+                        lambda kind, q, s, year=None: asked.append((q, year)) or list(hits))
+    c.post("/api/path", json={"path": str(season)})
+    assert (_tab(c)["query"], _tab(c)["year"]) == ("High School DxD", "2012")
+    c.post("/api/library/find", json={})
+    assert st.jobs.wait()
+    assert asked == [("High School DxD", 2012)]
+
+
+def test_season_folder_in_library_root_has_no_guess(env, monkeypatch):
+    st, c, raw, _ = env
+    season = raw.parent / "Season 04"
+    season.mkdir()
+    monkeypatch.setattr(metadata, "search", lambda *a, **kw: pytest.fail("искать нечего"))
+    c.post("/api/path", json={"path": str(season)})
+    assert _tab(c)["query"] == ""
+    assert c.post("/api/library/find", json={}).get_json()["error"]["title"] == "Нет названия"
+
+
 def test_find_single_hit_loads_info_and_plan(env):
     st, c, raw, _ = env
     c.post("/api/path", json={"path": str(raw)})

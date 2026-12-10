@@ -208,10 +208,17 @@ class LibraryTab:
         self.year = str(year) if year else ""
         self._auto_query = title
 
-    @staticmethod
-    def _guess_name(path: Path) -> str:
+    def _guess_name(self, path: Path) -> str:
         # У одиночного файла фильма расширение в название попасть не должно.
-        return path.stem if path.is_file() else path.name
+        if path.is_file():
+            return path.stem
+        if library.season_of_dir(path.name) is None:
+            return path.name
+        # Папка сезона: название — у папки сериала. По словам «Season 04» TMDb находит
+        # чужой тайтл, и «Применить» увезло бы сезон в его папку. Сезон прямо в корне
+        # медиатеки — названия нет вовсе, его впишет человек.
+        roots = {library.norm(Path(r)) for r in self.settings.tv_roots + self.settings.movies_roots}
+        return "" if library.norm(path.parent) in roots else path.parent.name
 
     def query_with_group(self, query: str) -> str:
         """Название вместе с меткой группы в начале имени папки — для повторного поиска,
