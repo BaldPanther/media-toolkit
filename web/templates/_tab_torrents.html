@@ -78,6 +78,8 @@
   <section class="card" x-show="view === 'search' && s.title">
     <div class="card-head">
       <h2>Раздачи</h2><span class="sub" x-text="s.status"></span>
+      <span class="sub warn-text" x-show="s.unanswered" x-text="'· ' + s.unanswered"
+            title="Раздач этого сайта в списке нет. Подробности - в журнале"></span>
       <span class="sub" x-show="s.free" x-text="'· свободно на диске: ' + size(s.free)"></span>
     </div>
     <div class="stack filters">
@@ -156,7 +158,8 @@
     </div>
 
     <div class="empty" x-show="!(s.releases || []).length">
-      <div>Ничего не подходит<span x-show="s.total"> - смените качество, снимите фильтры или отметьте «и с другим годом»</span>.</div>
+      <div x-show="s.total || !s.unanswered">Ничего не подходит<span x-show="s.total"> - смените качество, снимите фильтры или отметьте «и с другим годом»</span>.</div>
+      <div x-show="!s.total && s.unanswered" x-text="'Ничего не нашлось: ' + s.unanswered + ' - попробуйте позже.'"></div>
       <div class="row" style="justify-content: center; margin-top: 10px">
         <template x-for="l in s.links || []" :key="l[0]">
           <a class="btn btn-sm" :href="l[1]" target="_blank" rel="noopener">

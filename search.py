@@ -1360,8 +1360,27 @@ def alternatives(rel: Release) -> list[dict]:
             for a in (rel.alts if rel.dead else alive)]
 
 
-def find(title: Title, sources=None, log=None, seasons=()) -> list[Release]:
-    """Все раздачи со всех источников, склеенные. Источник, который не ответил, — в журнал.
+def source_name(source: dict) -> str:
+    """Источник для надписи: сайт без «www.» («jacred.su»), Knaben — по имени."""
+    if source.get("type") == "knaben":
+        return "Knaben"
+    url = str(source.get("url") or "")
+    host = urllib.parse.urlsplit(url).hostname or url
+    return str(source.get("name") or host.removeprefix("www."))
+
+
+def unanswered_text(names: list[str]) -> str:
+    """«jacred.su не ответил», «jacred.su, Knaben не ответили»; никого — пусто."""
+    names = list(dict.fromkeys(names))
+    if not names:
+        return ""
+    return ", ".join(names) + (" не ответили" if len(names) > 1 else " не ответил")
+
+
+def find(title: Title, sources=None, log=None, seasons=(), failed=None) -> list[Release]:
+    """Все раздачи со всех источников, склеенные. Источник, который не ответил, — в журнал
+    и, если передан список `failed`, туда его имя (`source_name`): страница скажет, чьих
+    раздач в выдаче нет, а не «ничего не подходит».
 
     Без явного списка — источники из файла и, если стоит галка «и английские»,
     Knaben. Источники опрашиваются разом — общее ожидание по самому медленному.
@@ -1401,22 +1420,26 @@ def find(title: Title, sources=None, log=None, seasons=()) -> list[Release]:
             state["busy"] = True
         warming.submit(drain)
 
-    def read(source: dict) -> list[Release]:
+    def read(source: dict) -> list[Release] | None:
+        """Раздачи источника; не ответил — None."""
         try:
             if source["type"] == "jacred":
                 return _jacred(source, title, log, on_found=warm)
             return readers[source["type"]](source, title, log)
         except (net.NetError, OSError) as e:
             log(f"⚠ Поиск: {source.get('url')}: {e}")
-            return []
+            return None
 
+    queried = [s for s in sources if s.get("type") in readers]
     with ThreadPoolExecutor(max_workers=max(1, len(sources))) as pool:
-        parts = list(pool.map(read, [s for s in sources if s.get("type") in readers]))
+        parts = list(pool.map(read, queried))
     with lock:
         state["done"] = True
     warming.shutdown(wait=True)     # начатую порцию — дождаться: иначе check_alive спросил бы
                                     # о тех же хешах ещё раз
-    items = [r for part in parts for r in part]
+    if failed is not None:
+        failed.extend(source_name(s) for s, part in zip(queried, parts) if part is None)
+    items = [r for part in parts if part for r in part]
     aniliberty_current(items)
     numbers = [s.number for s in title.seasons]
     for r in items:

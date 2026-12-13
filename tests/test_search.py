@@ -436,12 +436,23 @@ def test_find_uses_sources_and_reports_failures(monkeypatch):
         return [_item("rutor", "Тёмная материя [S01] 1080p")]
 
     monkeypatch.setattr(search.net, "get_json", fake_get_json)
-    logged = []
+    logged, failed = [], []
     rels = search.find(_title(), sources=[{"type": "jacred", "url": "https://jac.red"},
                                           {"type": "jacred", "url": "https://broken"}],
-                       log=logged.append)
+                       log=logged.append, failed=failed)
     assert len(rels) == 1 and "exact=true" in calls[0] and "altname=Dark+Matter" in calls[0]
     assert logged and "broken" in logged[0]
+    # Не ответивший — по имени сайта: страница скажет, чьих раздач в списке нет.
+    assert failed == ["broken"]
+    assert search.unanswered_text(failed) == "broken не ответил"
+
+
+def test_unanswered_text_names_sites():
+    assert search.unanswered_text([]) == ""
+    assert search.source_name({"type": "jacred", "url": "https://www.jacred.su/"}) == "jacred.su"
+    assert search.source_name(search.KNABEN) == "Knaben"
+    assert search.unanswered_text(["jacred.su", "Knaben", "jacred.su"]) == \
+        "jacred.su, Knaben не ответили"
 
 
 def _rezero():
@@ -778,7 +789,7 @@ def web(tmp_path, monkeypatch):
     monkeypatch.setattr(metadata, "search_any", lambda q, s:
                         [metadata.SearchHit(library.TV, 1, "Dark Matter", 2024)])
     monkeypatch.setattr(search, "title_info", lambda kind, tmdb_id, key: _title())
-    monkeypatch.setattr(search, "find", lambda title, sources=None, log=None, seasons=(): _releases([
+    monkeypatch.setattr(search, "find", lambda title, sources=None, log=None, seasons=(), failed=None: _releases([
         _item("rutor", "Тёмная материя (1 сезон: 1-9 серии из 9)", h="1" * 40, seasons=[1]),
         _item("rutor", "Тёмная материя [S01-02]", h="2" * 40, seasons=[1, 2], year=2026),
         _item("rutor", "Тёмная материя (1 сезон: 1-9 серии из 9) HDR10", h="3" * 40, seasons=[1],
@@ -1515,9 +1526,24 @@ def test_versions_from_release_titles():
     assert search.versions_of("Дюна: Часть вторая 2024 WEB-DL 2160p") == []
 
 
+def test_search_tells_which_source_did_not_answer(web, monkeypatch):
+    # Источник лежит — страница говорит об этом, а не «ничего не подходит».
+    st, c, _ = web
+
+    def fake_find(title, sources=None, log=None, seasons=(), failed=None):
+        failed.append("jacred.su")
+        return []
+
+    monkeypatch.setattr(search, "find", fake_find)
+    c.post("/api/torrents/search", json={"query": "Тёмная материя", "kind": "tv"})
+    assert st.jobs.wait() and st.jobs.last.status == "done", st.jobs.last.error
+    assert _search(c)["unanswered"] == "jacred.su не ответил"
+    assert "jacred.su не ответил" in st.jobs.last.summary
+
+
 def test_version_filter_in_search(web, monkeypatch):
     st, c, _ = web
-    monkeypatch.setattr(search, "find", lambda title, sources=None, log=None, seasons=(): _releases([
+    monkeypatch.setattr(search, "find", lambda title, sources=None, log=None, seasons=(), failed=None: _releases([
         _item("rutor", "Тёмная материя [S01] (Режиссёрская версия)", h="1" * 40, seasons=[1]),
         _item("rutor", "Тёмная материя [S01]", h="2" * 40, seasons=[1])]))
     c.post("/api/torrents/search", json={"query": "Тёмная материя", "kind": "tv"})
@@ -1534,7 +1560,7 @@ def test_voice_filter_keeps_releases_with_unknown_voices(web, monkeypatch):
     # rutracker студий в названии не пишет — такую раздачу фильтр не прячет, а ставит
     # ниже и без ⭐; раздача с другой известной озвучкой — мимо.
     st, c, _ = web
-    monkeypatch.setattr(search, "find", lambda title, sources=None, log=None, seasons=(): _releases([
+    monkeypatch.setattr(search, "find", lambda title, sources=None, log=None, seasons=(), failed=None: _releases([
         _item("rutracker", "Тёмная материя [S01] [RUS(int)]", h="1" * 40, sid=90),
         _item("rutor", "Тёмная материя [S01] | Crunchyroll", h="2" * 40, sid=5, voices=["Crunchyroll"]),
         _item("rutor", "Тёмная материя [S01] | AniDUB", h="3" * 40, sid=50, voices=["AniDUB"])]))

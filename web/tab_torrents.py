@@ -62,6 +62,7 @@ class TorrentsTab:
         self.codec = ""                # фильтр кодека: HEVC / AVC / "" — все
         self.version = ""              # фильтр версии: «режиссёрская»… / "" — все
         self.search_status = ""
+        self.unanswered: list[str] = []    # источники, что не ответили на последний поиск
         # Программа открылась с прежней папкой — её название сразу в поиск, как при выборе.
         self.on_path_changed(state.path)
 
@@ -258,6 +259,7 @@ class TorrentsTab:
             "status": (f"Найдено раздач: {len(self.releases)}, под фильтры: {len(shown)}"
                        if title else self.search_status),
             "links": search.tracker_search_links(title.names) if title and not shown else [],
+            "unanswered": search.unanswered_text(self.unanswered) if title else "",
         }
 
     def to_dict(self) -> dict:
@@ -358,9 +360,12 @@ def _select(t: TorrentsTab, hit: metadata.SearchHit, job) -> None:
     t.seasons = t.default_seasons()
     job.progress(0, 0, "поиск раздач…")
     t.with_english = search.load_prefs().english
-    t.releases = search.find(title, log=t.st.log.add, seasons=t.seasons)
+    t.unanswered = []
+    t.releases = search.find(title, log=t.st.log.add, seasons=t.seasons, failed=t.unanswered)
     t.refresh_in_qbit()
+    down = search.unanswered_text(t.unanswered)
     t.search_status = (f"Найдено раздач: {len(t.releases)}"
+                       + (f" - {down}" if down else "")
                        + (f" - в медиатеке: {t.library_dir}" if t.library_dir else ""))
     t.st.log.add(f"Поиск раздач: {library.title_with_year(title.title, title.year)} - "
                  f"{t.search_status}")
@@ -385,7 +390,7 @@ def search_title():
     def work(job):
         job.progress(0, 0, "поиск в TMDb…")
         t.hits, t.hit, t.title, t.releases = metadata.search_any(t.query, meta), None, None, []
-        t.search_status = ""
+        t.search_status, t.unanswered = "", []
         # Название из папки, а в её .nfo — номер TMDb: это и есть тайтл. Найденные по
         # названию остаются в «другой…» — вдруг .nfo ошибается.
         known = (metadata.hit_by_id(*t.folder_tmdb, meta)
@@ -452,11 +457,14 @@ def search_options():
         def work(job):
             job.progress(0, 0, "английские раздачи…")
             title = t.title
-            more = search.find(title, sources=[search.KNABEN], log=t.st.log.add)
+            down: list[str] = []
+            more = search.find(title, sources=[search.KNABEN], log=t.st.log.add, failed=down)
             if t.title is title:
                 t.releases = search.group(t.releases + more)
                 t.with_english = True
-            job.summary = f"Английских раздач: {len(more)}"
+                t.unanswered += down
+            job.summary = (f"Английских раздач: {len(more)}"
+                           + (f" - {search.unanswered_text(down)}" if down else ""))
 
         return jsonify({"job": t.st.jobs.start("Поиск раздач", work, tabs=TABS).to_dict()})
     # Другой сезон — участников rutracker у его раздач могли не спросить (их узнают не у
