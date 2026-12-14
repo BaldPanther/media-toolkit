@@ -243,6 +243,15 @@ class Client:
                 raise
             self._call("torrents/resume", {"hashes": torrent_hash})
 
+    def stop(self, torrent_hash: str) -> None:
+        """Остановить раздачу: в 5.x — `stop`, раньше — `pause`."""
+        try:
+            self._call("torrents/stop", {"hashes": torrent_hash})
+        except QbitError as e:
+            if "HTTP 404" not in str(e):
+                raise
+            self._call("torrents/pause", {"hashes": torrent_hash})
+
     def remove_keep_files(self, torrent_hash: str) -> None:
         """Убрать раздачу из qBittorrent, файлы остаются. Только для старой версии
         обновлённой раздачи: её файлы уже раздаёт новая."""
@@ -358,6 +367,7 @@ class TorrentFile:
     size: int
     progress: float
     index: int = 0    # номер файла в раздаче — для приоритетов
+    priority: int = 1  # 0 — «не загружать»
 
 
 @dataclass
@@ -390,7 +400,8 @@ def torrent_of(item: dict, client: Client, pmap: PathMap) -> Torrent | None:
     if content is None or save is None:
         return None
     files = [TorrentFile(str(f.get("name", "")), int(f.get("size") or 0),
-                         float(f.get("progress") or 0), int(f.get("index", n)))
+                         float(f.get("progress") or 0), int(f.get("index", n)),
+                         int(f.get("priority", 1)))
              for n, f in enumerate(client.files(str(item.get("hash", ""))))]
     if not files:
         return None

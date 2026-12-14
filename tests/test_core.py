@@ -261,3 +261,41 @@ def test_scan_without_ffprobe_leaves_size_unknown(monkeypatch):
     _fake_tools(monkeypatch, mkv, {})
     monkeypatch.setattr(core, "_find_ffprobe", lambda: None)
     assert core.scan_file("mkvmerge", Path("x.mkv")).audio[0].size is None
+
+
+# ----------------------------------------- 10-битный H.264 (приставки не тянут) --
+
+# Так mkvmerge -J отдаёт видео: профиль H.264 — второй байт CodecPrivate (avcC).
+_HI10 = {"type": "video", "codec": "AVC/H.264/MPEG-4p10",
+         "properties": {"codec_id": "V_MPEG4/ISO/AVC", "codec_private_data": "016e0028ffe1"}}
+_HIGH = {"type": "video", "codec": "AVC/H.264/MPEG-4p10",
+         "properties": {"codec_id": "V_MPEG4/ISO/AVC", "codec_private_data": "01640028ffe1"}}
+_HEVC = {"type": "video", "codec": "HEVC/H.265/MPEG-H",
+         "properties": {"codec_id": "V_MPEGH/ISO/HEVC", "codec_private_data": "016e0028ffe1"}}
+
+
+def test_avc_hi10_by_profile_byte():
+    assert core.avc_hi10(_HI10)
+    assert not core.avc_hi10(_HIGH)
+    assert not core.avc_hi10(_HEVC)                 # HEVC 10 бит приставки тянут
+    assert not core.avc_hi10({"type": "video", "codec": "AVC", "properties": {}})
+
+
+def test_scan_marks_hi10_video(monkeypatch):
+    _fake_tools(monkeypatch, {"tracks": [dict(_HI10, id=0)]}, {"streams": []})
+    assert core.scan_file("mkvmerge", Path("a.mkv")).hi10
+    _fake_tools(monkeypatch, {"tracks": [dict(_HIGH, id=0)]}, {"streams": []})
+    assert not core.scan_file("mkvmerge", Path("a.mkv")).hi10
+
+
+def test_video_hi10_waits_for_header(monkeypatch):
+    # Файл только начал качаться: mkvmerge видео в нём не нашёл — ждать (None).
+    monkeypatch.setattr(core, "find_tool", lambda name: "mkvmerge")
+    _fake_tools(monkeypatch, {"tracks": [], "errors": ["unsupported"]}, {})
+    assert core.video_hi10("a.mkv") is None
+    _fake_tools(monkeypatch, {"tracks": [_HI10]}, {})
+    assert core.video_hi10("a.mkv") is True
+    _fake_tools(monkeypatch, {"tracks": [_HIGH]}, {})
+    assert core.video_hi10("a.mkv") is False
+    monkeypatch.setattr(core, "find_tool", lambda name: None)
+    assert core.video_hi10("a.mkv") is False          # нечем узнать — не ждать

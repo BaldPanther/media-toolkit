@@ -12,13 +12,16 @@
    загрузка продолжается под новыми именами, сразу пишутся .nfo и картинки.
    Серии, которые в медиатеке уже есть (по номеру серии), — «не загружать»:
    поверх файла медиатеки раздача не пишет никогда;
-4. просит Kodi просканировать папку; докачалась — ещё раз.
+4. как только скачано начало первой серии, смотрит её видео: 10-битный H.264
+   приставки не тянут — раздачу останавливает (`Autopilot._codec_check`);
+5. просит Kodi просканировать папку; докачалась — ещё раз.
 
 Раздача, добавленная программой (поиск, слежение), встаёт в qBittorrent на паузу,
 как только получен список файлов, и запускается после раскладки — до неё ничего
 не скачано, лишнего на диске нет. Разложить не вышло — остаётся на паузе, и
-программа предупреждает: в журнале, на вкладке и в Telegram. Больше автоматика
-в Telegram не пишет: туда — слежение (`watchlist.py`).
+программа предупреждает: в журнале, на вкладке и в Telegram. Так же — об
+остановленной из-за видео. Больше автоматика в Telegram не пишет: туда — слежение
+(`watchlist.py`).
 
 Торренты программа не удаляет. Исключения:
 
@@ -112,6 +115,8 @@ class Item:
     shift_upto: int = 0            #   1…shift_upto в файлах прибавить shift (`_part_shift`)
     note: str = ""                 # разложено, но стоит проверить (`library.zero_based`)
     later: bool = False            # спецвыпуски раздачи («SP - 01») ждут загрузки (`_later`)
+    codec_checked: bool = False    # видео первой серии проверено (`_codec_check`)
+    hi10: bool = False             # видео — H.264, который приставки не тянут (`core.avc_hi10`)
 
 
 # --------------------------------------------------------------------------- #
@@ -512,6 +517,8 @@ class Autopilot:
             self._process(item, torrent, client, meta, roots)
         if item.status == DONE and item.later:
             self._later(item, torrent, client, meta, roots)
+        if item.status == DONE and not item.codec_checked:
+            self._codec_check(item, torrent, client)
         if item.status == DONE and item.progress >= 1 and not item.done_notified:
             item.done_notified = True
             self.log(f"Автоматика: скачано - {item.title}")
@@ -626,6 +633,43 @@ class Autopilot:
             self.log(f"Автоматика: «{item.name}» - обновлено: уже было {item.progress:.0%}, "
                      f"старая версия убрана из qBittorrent (файлы на месте), докачиваю новое")
             item.replaces, item.update_step = "", ""
+
+    def _codec_check(self, item: Item, torrent, client) -> None:
+        """Видео раздачи — H.264, который приставки не тянут (`core.avc_hi10`): раздачу
+        остановить, пока скачано немного, и предупредить — на вкладке и в Telegram.
+        Название об этом молчит почти всегда (rutracker кодек не пишет), а заголовок
+        файла говорит точно.
+
+        Смотрится первая загружаемая серия: раздача качается последовательно, первые и
+        последние части — первыми, и заголовок приходит в первые секунды. Его ещё нет —
+        следующая проверка. Раздача уже докачана — только предупредить. Проверка одна:
+        запустите раздачу снова — её не остановят."""
+        videos = [f for f in torrent.files
+                  if f.priority and library.is_video(torrent.local(f.rel))]
+        if not videos:
+            item.codec_checked = True
+            return
+        first = min(videos, key=lambda f: f.index)
+        path = torrent.local(first.rel)
+        hi10 = core.video_hi10(path) if path.is_file() else None
+        if hi10 is None:
+            # Файл докачан, а видео в нём не прочиталось — проверять больше нечего.
+            item.codec_checked = first.progress >= 1
+            return
+        item.codec_checked = True
+        if not hi10:
+            return
+        item.hi10 = True
+        running = torrent.progress < 1
+        if running:
+            client.stop(item.hash)
+        why = "Видео - 10-битный H.264: приставки и телевизоры его не тянут, будут рывки."
+        then = ("Раздача остановлена - возьмите другую (лучше HEVC) или запустите эту в "
+                "qBittorrent как есть." if running else "Раздача уже скачана.")
+        item.note = " ".join(filter(None, [item.note, why, then]))
+        self.log(f"⚠ Автоматика: «{item.name}» - {why} {then}")
+        if running:
+            self.notify(f"⏸ Раздача остановлена: {item.name}\n\n{why}\n\n{then}")
 
     def _sequential(self, client: qbit.Client, info: dict) -> None:
         if not info.get("seq_dl"):

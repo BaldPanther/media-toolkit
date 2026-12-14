@@ -75,6 +75,9 @@ class FakeClient:
     def start(self, h):
         self.events.append(("start", h))
 
+    def stop(self, h):
+        self.events.append(("stop", h))
+
     def remove_keep_files(self, h):
         self.events.append(("remove", h))
         del self.names[h], self.sizes[h]
@@ -83,8 +86,13 @@ class FakeClient:
         if self.lag:
             self.lag -= 1
             return [{"name": "старое"}]
+        prio = {}
+        for fh, ids, p in getattr(self, "priorities", []):
+            if fh == h:
+                prio.update(dict.fromkeys(ids, p))
         return [{"name": n, "size": self.sizes[h].get(n, 1),
-                 "progress": getattr(self, "file_progress", {}).get(n, 0.5), "index": i}
+                 "progress": getattr(self, "file_progress", {}).get(n, 0.5), "index": i,
+                 "priority": prio.get(i, 1)}
                 for i, n in enumerate(self.names[h])]
 
     def rename_file(self, h, old, new):

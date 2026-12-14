@@ -4,6 +4,7 @@ import pytest
 
 import artwork
 import autopilot
+import core
 import kodi
 import library
 import metaconf
@@ -39,6 +40,8 @@ def env(tmp_path, monkeypatch):
     monkeypatch.setattr(metadata, "search", lambda kind, q, s, year=None: list(hits))
     monkeypatch.setattr(metadata, "fetch", lambda kind, tmdb_id, s, **kw: _info(tmdb_id))
     monkeypatch.setattr(artwork, "download", lambda tasks, stop=None, progress=None: [])
+    # Видео раздач — обычное: проверка первой серии (`_codec_check`) ничего не останавливает.
+    monkeypatch.setattr(core, "video_hi10", lambda path: False)
     monkeypatch.setattr(numbering, "for_title", lambda tmdb_id, key: numbering.Numbering())
     monkeypatch.setattr(packs, "tmdb_movies", lambda info, key, language: lambda title, year: None)
     monkeypatch.setattr(packs, "tvmaze_specials", lambda tmdb_id, key: lambda: [])
@@ -1119,3 +1122,59 @@ def test_stuck_magnet_without_twin_warns_once(env):
     ap.tick()
     assert len(said) == 1 and "без списка файлов" in said[0]
     assert "old" in fake.names                           # без двойника — не убираем
+
+
+# ------------------------------------------- видео, которое приставки не тянут --
+# Первый проход раскладывает раздачу (файлы переименованы), второй смотрит первую серию.
+
+def test_hi10_video_stops_torrent_and_warns(env, monkeypatch):
+    tv, fake, hits = env
+    said, read = [], []
+    monkeypatch.setattr(core, "video_hi10", lambda path: read.append(path.name) or True)
+    _add(tv, fake)
+    ap = autopilot.Autopilot(notify=lambda text: said.append(text) or True)
+    ap.tick()
+    ap.tick()
+    item = ap.items["h1"]
+    assert item.status == autopilot.DONE and item.hi10 and item.codec_checked
+    assert read == ["Show - S01E01 - Ep 1.mkv"]          # первая серия раздачи
+    assert ("stop", "h1") in fake.events
+    assert "10-битный H.264" in item.note and "остановлена" in item.note
+    assert len(said) == 1 and "остановлена" in said[0] and "10-битный H.264" in said[0]
+    ap.tick()                                           # запустили вручную — не трогаем
+    assert fake.events.count(("stop", "h1")) == 1 and len(said) == 1
+
+
+def test_codec_check_waits_for_file_header(env, monkeypatch):
+    tv, fake, hits = env
+    answers = [None, True]
+    monkeypatch.setattr(core, "video_hi10", lambda path: answers.pop(0))
+    _add(tv, fake)
+    ap = autopilot.Autopilot()
+    ap.tick()
+    ap.tick()
+    item = ap.items["h1"]
+    assert not item.codec_checked and ("stop", "h1") not in fake.events
+    ap.tick()
+    assert item.codec_checked and item.hi10 and ("stop", "h1") in fake.events
+
+
+def test_codec_check_ok_video_and_downloaded_hi10(env, monkeypatch):
+    tv, fake, hits = env
+    _add(tv, fake)
+    ap = autopilot.Autopilot()
+    ap.tick()
+    ap.tick()
+    item = ap.items["h1"]
+    assert item.codec_checked and not item.hi10 and ("stop", "h1") not in fake.events
+    # Уже докачанную раздачу не останавливают — только отмечают.
+    monkeypatch.setattr(core, "video_hi10", lambda path: True)
+    _add(tv, fake, h="h2", root="Other.S01.1080p")
+    fake.progress = 1.0
+    said = []
+    ap.notify = lambda text: said.append(text) or True
+    ap.tick()
+    ap.tick()
+    other = ap.items["h2"]
+    assert other.hi10 and "уже скачана" in other.note
+    assert ("stop", "h2") not in fake.events and said == []

@@ -93,6 +93,8 @@ class Track:
     # битрейту (`estimate_sizes`, тогда size_estimated), а не вышло и так — None.
     size: int | None = None
     size_estimated: bool = False
+    # Видео — H.264, который приставки и телевизоры аппаратно не декодируют (`avc_hi10`).
+    hi10: bool = False
 
     def label(self) -> str:
         return self.name.strip() if self.name.strip() else f"[{self.language or 'und'}]"
@@ -113,6 +115,10 @@ class MkvFile:
     @property
     def subtitles(self) -> list[Track]:
         return [t for t in self.tracks if t.type == "subtitles"]
+
+    @property
+    def hi10(self) -> bool:
+        return any(t.hi10 for t in self.tracks)
 
 
 # --------------------------------------------------------------------------- #
@@ -259,6 +265,7 @@ def scan_file(mkvmerge: str, path: Path) -> MkvFile:
             forced=bool(props.get("forced_track", False)),
             duration=tag_seconds(props.get("tag_duration")),
             size=tag_int(props.get("tag_number_of_bytes")),
+            hi10=t.get("type") == "video" and avc_hi10(t),
         ))
 
     # Длительность контейнера (mkvmerge отдаёт наносекунды) — нужна для конца титров.
@@ -294,6 +301,43 @@ def video_info(path) -> tuple[int, float | None, str]:
             break
     dur_ns = ((data.get("container") or {}).get("properties") or {}).get("duration")
     return width, (dur_ns / 1e9 if isinstance(dur_ns, (int, float)) else None), codec
+
+
+# Профили H.264, которых нет в аппаратных декодерах приставок, телевизоров и видеокарт:
+# High 10 («Hi10P», 10 бит — так в 2010-х часто кодировали аниме), High 4:2:2 и
+# High 4:4:4. Такое видео декодирует процессор, и на приставке 1080p идёт рывками.
+# HEVC и AV1 в 10 битах — не то: их приставки декодируют сами.
+_AVC_HEAVY_PROFILES = {110, 122, 244}
+
+
+def avc_hi10(track: dict) -> bool:
+    """Дорожка из `mkvmerge -J` — H.264 в профиле, который приставки не тянут
+    (`_AVC_HEAVY_PROFILES`). Профиль — второй байт CodecPrivate (avcC), его mkvmerge
+    отдаёт в hex: «016e…» — High 10, «0164…» — обычный High."""
+    if "AVC" not in str(track.get("codec") or "").upper():
+        return False
+    data = str((track.get("properties") or {}).get("codec_private_data") or "")
+    try:
+        return int(data[2:4], 16) in _AVC_HEAVY_PROFILES
+    except ValueError:
+        return False
+
+
+def video_hi10(path) -> bool | None:
+    """Видео файла — H.264, который приставки не тянут (`avc_hi10`). Читается только
+    заголовок, поэтому годится и файл, который ещё качается: профиль виден, как только
+    скачаны первые килобайты. None — заголовка ещё нет (не прочитался, видео в нём
+    нет); нет MKVToolNix — False: узнать нечем."""
+    mkvmerge = find_tool("mkvmerge")
+    if mkvmerge is None:
+        return False
+    try:
+        data = json.loads(_decode(_run([mkvmerge, "-J", str(path)]).stdout))
+    except (OSError, json.JSONDecodeError):
+        return None
+    tracks = data.get("tracks") if isinstance(data, dict) else None
+    video = next((t for t in tracks or [] if t.get("type") == "video"), None)
+    return None if video is None else avc_hi10(video)
 
 
 def in_skipped(path: Path, folder: Path, skip: str) -> bool:

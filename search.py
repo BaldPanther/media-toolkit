@@ -106,6 +106,20 @@ def codec_of(text: str) -> str:
     if not c:
         return ""
     return HEVC if c.group(1) else AVC if c.group(2) else AV1
+
+
+# Видео — 10-битный H.264 («Hi10P»): приставки и телевизоры его аппаратно не декодируют,
+# на них рывки (`core.avc_hi10`). Название говорит об этом редко — rutracker кодек не
+# пишет, тогда раздачу проверит автоматика по первой серии. «10bit» без кодека — обычно
+# HEVC, это не он.
+_HI10 = re.compile(r"\bhi-?10p?\b", re.I)
+_TEN_BIT = re.compile(r"\b10[\s.-]?(?:bit|бит)", re.I)
+
+
+def hi10_of(text: str) -> bool:
+    """По названию видно, что видео — 10-битный H.264 (`_HI10`)."""
+    text = text or ""
+    return bool(_HI10.search(text)) or (codec_of(text) == AVC and bool(_TEN_BIT.search(text)))
 LOW_SEEDS = 5
 # Раздача сериала во столько раз и больше тяжелее того, что в медиатеке, на серию (с
 # поправкой на кодек), — в рекомендации ниже раздач размером как ваша, хоть у неё и Remux:
@@ -417,6 +431,7 @@ class Release:
     codec: str = ""                     # HEVC / AVC — из названия; "" — не указан
     source: str = ""                    # Remux / BDRip / WEB-DL / WEBRip… — из названия
     reencoded: bool = False             # «WEB-DL» в HEVC/AV1, а на деле пережат (mark_reencodes)
+    hi10: bool = False                  # 10-битный H.264 по названию — приставки не тянут
     voices: list[str] = field(default_factory=list)
     seasons: list[int] = field(default_factory=list)
     year: int | None = None
@@ -1453,6 +1468,7 @@ def find(title: Title, sources=None, log=None, seasons=(), failed=None) -> list[
         group(items, live=lambda cards: check_alive([c for c in cards if fits(c, title)], seasons)))
     for r in out:
         count_in_season(r, title)
+        r.hi10 = hi10_of(r.title)
     mark_reencodes(out, title)
     return out
 
@@ -1765,7 +1781,8 @@ def rank(releases: list[Release], title: Title, prefs: Prefs, seasons=(), have=N
         # После любимой озвучки — источник (Remux → BDRip → WEB-DL → WEBRip → HDTV),
         # и только при равном источнике HEVC/AV1: они мельче, но качества не добавляют.
         # Устаревший magnet и мёртвая ссылка — в самый низ: скачалась бы не та версия,
-        # что в названии, или не скачалось бы ничего.
+        # что в названии, или не скачалось бы ничего. Сразу над ними — 10-битный H.264:
+        # скачается, но на приставке не посмотреть, любимая озвучка тут не довод.
         # Среди неполных — где больше серий (у сборника — в его последнем сезоне):
         # пять серий третьего сезона лучше сборника на 48 ГБ с одной.
         count = r.episodes[1] - r.episodes[0] + 1 if r.episodes and not full else 0
@@ -1778,7 +1795,8 @@ def rank(releases: list[Release], title: Title, prefs: Prefs, seasons=(), have=N
         # OVA под выбранным сезоном — ниже всех раздач сезона, даже неполных.
         off = off_season(r, title, seasons)
         heavy = title.kind == library.TV and size_ratio(r, title, mine) >= HEAVY
-        r.score = (1 if r.stale or r.dead else 0, 0 if russian(r) else 1, 1 if off else 0,
+        r.score = (1 if r.stale or r.dead else 0, 1 if r.hi10 else 0,
+                   0 if russian(r) else 1, 1 if off else 0,
                    0 if full else 1,
                    -quality_of(r), -count, _picture_rank(r, prefs), _voice_rank(r, prefs.voices),
                    1 if heavy else 0, SOURCE_RANK.get(r.source, _UNKNOWN_SOURCE_RANK),
@@ -1798,6 +1816,8 @@ def rank(releases: list[Release], title: Title, prefs: Prefs, seasons=(), have=N
         if r.reencoded:
             r.notes.append("пережатый WEB-DL: даже с поправкой на кодек больше чем вдвое "
                            "легче AVC")
+        if r.hi10:
+            r.notes.append("10-битный H.264: приставки и телевизоры не тянут - будут рывки")
         if title.kind == library.TV and seasons and r.seasons and not set(r.seasons) <= set(seasons):
             r.notes.append("сборник: сезоны " + _ranges(r.seasons))
         if off:
@@ -1811,9 +1831,10 @@ def rank(releases: list[Release], title: Title, prefs: Prefs, seasons=(), have=N
         r.why = _why(r, prefs)
     releases.sort(key=lambda r: r.score)
     # Раздача, где нет ни одной серии, которой нет в медиатеке, - не рекомендация, как и
-    # OVA вместо выбранного сезона.
+    # OVA вместо выбранного сезона и 10-битный H.264.
     best = next((r for r in releases if r.seeds >= 1 and not r.stale and not r.dead
-                 and id(r) not in had and not off_season(r, title, seasons)), None)
+                 and not r.hi10 and id(r) not in had and not off_season(r, title, seasons)),
+                None)
     if best is not None:
         best.recommended = True
     return releases

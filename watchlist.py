@@ -373,9 +373,10 @@ class Watcher:
         if w.pin:
             fit = [r for r in fit if {search.page_key(p) for p in pages_of(r)} & set(w.pin)]
         else:
+            # 10-битный H.264 (по названию) приставки не тянут — его не предлагаем.
             fit = [r for r in fit
                    if r.seeds >= 1 and search.picture_ok(r, prefs) and search.russian(r)
-                   and r.quality >= max(min_quality, w.quality)
+                   and not r.hi10 and r.quality >= max(min_quality, w.quality)
                    and (not w.voice or search.has_voice(r, w.voice))
                    and (not min_size
                         or search.avc_equivalent(_per_episode(r, title), r.codec) >= min_size)]

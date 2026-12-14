@@ -173,6 +173,34 @@ def test_specials_release_is_not_selected_season():
         assert search.specials_only(search.Release("x", name, "m")) is only, name
 
 
+def test_hi10_by_title():
+    assert search.hi10_of("[Coalgirls] Show [1080p Hi10P FLAC]")
+    assert search.hi10_of("Show (2018) BDRip 1080p x264 10bit")
+    assert search.hi10_of("Шоу [BDRip 1080p, AVC, 10 бит]")
+    # «10bit» без кодека и в HEVC — не он: HEVC в 10 битах приставки тянут.
+    assert not search.hi10_of("Show.S01.1080p.WEB-DL.x265.10bit")
+    assert not search.hi10_of("Show (2018) BDRip 1080p 10bit")
+    assert not search.hi10_of("Шоу [TV] [13 из 13] [2018, BDRip] [1080p]")
+
+
+def test_rank_hi10_below_favourite_voice_and_not_recommended():
+    # 10-битный H.264 скачается, но на приставке рывки: ниже даже раздачи без любимой
+    # озвучки, и ⭐ ему не ставится, даже если он один.
+    title = search.Title(library.TV, 1, "High School DxD", 2012, names=["High School DxD"],
+                         seasons=[search.Season(4, 13, 2018)])
+    hi10 = search.Release("1" * 40, "BDRip 1080p Hi10P [13 из 13]", "m", seeds=30, quality=1080,
+                          source="BDRip", seasons=[4], episodes=[1, 13, 13], voices=["AniLibria"],
+                          hi10=True)
+    hevc = search.Release("2" * 40, "BDRip-HEVC 1080p [13 из 13]", "m", seeds=5, quality=1080,
+                          source="BDRip", codec=search.HEVC, seasons=[4], episodes=[1, 13, 13],
+                          voices=["WorldArt"])
+    prefs = search.Prefs(voices=["AniLibria"])
+    assert search.rank([hi10, hevc], title, prefs, [4]) == [hevc, hi10]
+    assert hevc.recommended and not hi10.recommended
+    assert any("10-битный H.264" in n for n in hi10.notes)
+    assert not search.rank([hi10], title, prefs, [4])[0].recommended
+
+
 def test_rank_prefers_size_like_library_over_heavy_remux():
     # У вас 1-й сезон DxD — 12 серий BDRip HEVC по 0.9 ГБ: Remux 2-го сезона на 115 ГБ
     # (×6.8 с поправкой на кодек) — ниже BDRip «как ваша», хоть источник и лучше.

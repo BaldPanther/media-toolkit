@@ -46,6 +46,17 @@ def test_scan_result_fills_options_and_rows(env):
     assert [r["status"] for r in t["rows"]] == ["не трогаем", "не трогаем"]
 
 
+def test_hi10_files_counted_for_warning(env):
+    # 10-битный H.264 приставки не тянут — вкладка предупреждает, в скольких файлах.
+    st, c = env
+    hi10 = _file("S01E01.mkv")
+    hi10.tracks[0].hi10 = True
+    st.apply_scan([hi10, _file("S01E02.mkv")])
+    assert _tab(c)["hi10"] == 1
+    st.apply_scan([_file("S01E01.mkv")])
+    assert _tab(c)["hi10"] == 0
+
+
 def test_choice_changes_preview(env):
     st, c = env
     st.apply_scan([_file("S01E01.mkv"), _file("S01E02.mkv", "LostFilm")])

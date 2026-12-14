@@ -134,6 +134,12 @@
       <svg class="icon"><use href="#i-alert"/></svg>
       <div x-text="$store.app.workspace.summary"></div>
     </div>
+    <!-- 10-битный H.264 приставки не декодируют — рывки (core.avc_hi10). -->
+    <div class="notice" style="margin-bottom: 12px" x-show="hasFiles() && t.hi10 > 0">
+      <svg class="icon"><use href="#i-alert"/></svg>
+      <div x-text="'Видео' + (t.hi10 >= rows.length ? '' : ' в ' + t.hi10 + ' ' + fmt.plural(t.hi10, 'файле', 'файлах', 'файлах') + ' из ' + rows.length)
+                   + ' - 10-битный H.264: приставки и телевизоры его не тянут, будут рывки. Лучше взять раздачу в HEVC.'"></div>
+    </div>
     <div class="table-wrap" x-show="hasFiles()">
       <table class="table">
         <thead>

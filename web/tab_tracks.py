@@ -337,6 +337,8 @@ class TracksTab:
             "strip_choice": [_option_id(o.key) for o in self.audio_options
                              if o.key in self.strip_keys],
             "mux": mux.counts(self.mux.values() if self.st.files else []),
+            # Видео — H.264, который приставки не тянут (`core.avc_hi10`): предупредить.
+            "hi10": sum(1 for f in self.st.files if f.hi10),
         }
 
     def choose(self, audio: str, sub: str) -> None:
