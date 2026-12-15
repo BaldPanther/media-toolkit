@@ -1177,7 +1177,7 @@ def detect_season(episodes, fpcalc: str, ffmpeg: str, kinds=("intro", "outro"),
         if exact_s and exact_e and key not in rs.joined and key not in re_.joined:
             # Одна граница на склейке, другая нет (наплыв, мелькание): вторую берём
             # от первой через общую длину — у серий группы она одна.
-            length = re_.tau - rs.tau
+            length = re_.tau_of(key) - rs.tau_of(key)
             if key in re_.snapped and key not in rs.snapped:
                 start = end - length
             elif key in rs.snapped and key not in re_.snapped:

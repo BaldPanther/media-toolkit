@@ -408,6 +408,56 @@ def test_no_shared_picture_means_no_refinement():
     assert detect.refine_boundary(season.members(), 99.0, "start", season.frames_fn) is None
 
 
+def _opening(version, until):
+    """Первые until секунд заставки нарисованы по-своему, дальше — как у всех."""
+    return lambda i, t, tau: _shot(version, int(tau // 1.5)) if 0 <= tau < until else None
+
+
+def test_two_pictures_under_one_opening_song():
+    """Опенинг перерисовали с середины сезона: песня одна, а первые 14 с картинки у
+    половин сезона разные. Начало — там, где заставка начинается, а не где версии сошлись."""
+    season = Season([128.0, 64.0, 115.0, 44.0, 26.0, 45.0, 40.0, 52.0, 25.0, 32.0, 22.0, 40.0])
+    for i in range(12):
+        season.special[i] = _opening("first" if i < 6 else "second", 13.8)
+    r = detect.refine_boundary(season.members(), 128.0 - 0.5, "start", season.frames_fn)
+    assert len(r.times) == 12 and not r.rejected and not r.joined
+    for i, s in enumerate(season.starts):
+        assert 0 <= r.times[i] - s < 0.045, i
+
+
+def test_rare_version_of_opening_keeps_its_start():
+    """Своя картинка начала только у двух серий из девяти: большинство границу нашло
+    верно, а эти две не должны начинаться позже остальных."""
+    season = Season([100.0] * 9)
+    for i in (3, 7):
+        season.special[i] = _opening("rare", 13.8)
+    r = detect.refine_boundary(season.members(), 99.3, "start", season.frames_fn)
+    assert not r.joined and all(0 <= r.times[i] - 100.0 < 0.045 for i in range(9))
+
+
+def test_ending_starting_over_a_scene_in_half_of_episodes():
+    """У половины серий эндинг начинается своей картинкой, у остальных первые секунды
+    песни идут поверх сцены — у каждой своей: их граница остаётся там, где сцена кончилась."""
+    season = Season([100.0] * 8)
+    for i in (1, 3, 5, 7):
+        season.special[i] = lambda i, t, tau: _shot(f"scene{i}", int(t // 3.0)) if tau < 8.0 else None
+    r = detect.refine_boundary(season.members(), 99.5, "start", season.frames_fn)
+    assert all(0 <= r.times[i] - 100.0 < 0.045 for i in (0, 2, 4, 6))
+    assert all(0 <= r.times[i] - 108.0 < 0.045 for i in (1, 3, 5, 7))
+    assert r.joined == {1, 3, 5, 7}
+
+
+def test_versions_of_picture_at_the_end():
+    season = Season([100.0, 110.0, 95.0, 130.0, 104.0, 120.0])
+    for i in range(6):
+        season.special[i] = (lambda i, t, tau: _shot(f"tail{i % 2}", int(tau // 1.5))
+                             if 80.0 <= tau < 90.0 else None)
+    r = detect.refine_boundary(season.members(), 190.4, "end", season.frames_fn)
+    assert len(r.times) == 6
+    for i, s in enumerate(season.starts):
+        assert 0 <= r.times[i] - (s + 90.0) < 0.045, i
+
+
 # ------------------------------------------------- сезон целиком --
 
 class FakeShow:
@@ -494,6 +544,28 @@ def test_detect_season_end_to_end():
         assert edl.final_outro(ep, edl.Padding(), outro_to_end=True).end == ep.duration
     assert stats["bounds"] == 20 and stats["exact"] == 20
     assert seen[0][0] <= seen[-1][0] <= 1.0 and any("кадры" in text for _, text in seen)
+
+
+def test_detect_season_same_length_for_two_pictures_of_opening():
+    """Две картинки начала под одну песню — границы и длина у всех серий всё равно одни."""
+    show = FakeShow()
+
+    def frames(ep, t0, t1):
+        got = show.frames(ep, t0, t1)
+        if got is None:
+            return None
+        i = show.index(ep)
+        times, pics = got[0], got[1].copy()
+        for k, t in enumerate(times):
+            tau = t + 1e-6 - show.spec[i][1]
+            if 0 <= tau < 12.0:
+                pics[k] = _shot(f"version{i % 2}", int(tau // 1.5))
+        return times, pics
+
+    edl.detect_season(show.eps, "fpcalc", "ffmpeg", fingerprint=show.fingerprint, frames=frames)
+    for ep, (d, intro, credits) in zip(show.eps, show.spec):
+        assert abs(ep.intro.start - intro) < 0.05 and abs(ep.intro.length - 90.0) < 0.05, ep.path.name
+        assert "картинка" not in ep.note
 
 
 def test_detect_season_without_video_keeps_sound_bounds():

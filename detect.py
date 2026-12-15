@@ -12,7 +12,8 @@
    от карточки с названием серии под тот же джингл, а озвучку поверх титров
    принимает за начало серии. Кадры вокруг границы сравниваются между сериями:
    где они у серий одни и те же — заставка, где разные — серия. Граница ставится
-   на склейку, общую для серий, с точностью до кадра.
+   на склейку, общую для серий, с точностью до кадра. У одной песни бывает несколько
+   версий картинки — у каждой граница сверяется отдельно.
 
 Титры, у которых песня в каждой серии своя, звуком не найти — их узнаёт картинка:
 текст на нарисованном чёрном фоне (list_run, list_edge). Если общий звук есть только
@@ -60,6 +61,9 @@ DARK_LUMA = 32.0               # средняя яркость кадра ниж
 SEARCH_OUT_S = 100.0           # на сколько картинка может увести границу наружу от звука
 SEARCH_IN_START_S = 40.0       # … и внутрь: начало
 SEARCH_IN_END_S = 20.0         # … и внутрь: конец
+VERSION_IN_S = 2.0             # картинка сошлась настолько глубже звука — нет ли у заставки версий
+VERSION_WIN_S = 4.0            # сколько секунд заставки у границы сравнивается, чтобы их различить
+VERSION_SAME = 0.7             # доля одинаковых кадров, с которой картинка у двух серий одна
 
 # Титры списком на чёрном
 BLACK_PIXEL = 4                # яркость не выше — чистый чёрный (фон, нарисованный программой)
@@ -496,6 +500,10 @@ class Refined:
     joined: set = field(default_factory=set)     # у этих серий общая картинка началась позже (кончилась раньше)
     rejected: set = field(default_factory=set)   # у этих общей картинки нет вовсе
     dark: set = field(default_factory=set)       # … и вместо неё — текст на чёрном (титры списком)
+    taus: dict = field(default_factory=dict)     # серия → граница её версии картинки, если она своя
+
+    def tau_of(self, key) -> float:
+        return self.taus.get(key, self.tau)
 
 
 def find_cuts(times, frames) -> list[float]:
@@ -639,7 +647,93 @@ def _consensus(tracks: dict, grid):
 
 def refine_boundary(members: dict, tau: float, side: str, frames_fn, stop=None,
                     debug=None, inner_limit: float = 80.0, trusted=()) -> Refined | None:
-    """Сверяет границу группы по кадрам.
+    """Сверяет границу группы по кадрам; параметры — как у _refine.
+
+    Под одну и ту же песню картинка у серий бывает разной: начало опенинга
+    перерисовали с середины сезона, а эндинг у части серий начинается поверх сцены.
+    Общей картинки у границы тогда нет, и сверка уходит внутрь заставки — туда, где
+    версии сходятся. Поэтому серии, чья граница оказалась далеко от звука, сравниваются
+    между собой: одна картинка на одном месте песни хотя бы у двух серий — заставка, а
+    не сцена (сцена у каждой своя). Граница каждой такой версии сверяется отдельно.
+    """
+    out = _refine(members, tau, side, frames_fn, stop, debug, inner_limit, trusted)
+
+    def depth(i) -> float:
+        """На сколько граница серии глубже внутрь заставки, чем звук."""
+        if out is None or i not in out.times:
+            return math.inf
+        d = out.times[i] - members[i] - tau
+        return d if side == "start" else -d
+
+    late = {i: depth(i) for i in sorted(members) if depth(i) > VERSION_IN_S}
+    if len(late) < 2 or (stop and stop()):
+        return out
+    versions = []
+    for ids in _versions({i: members[i] for i in late}, tau, side, frames_fn, min(late.values())):
+        ver = _refine({i: members[i] for i in ids}, tau, side, frames_fn, stop, debug,
+                      inner_limit, trusted)
+        if debug:
+            debug(f"версия картинки у серий {ids}: {None if ver is None else round(ver.tau, 2)}")
+        # Своя картинка версии идёт от самого звука — далеко от него её граница не бывает.
+        if ver is not None and abs(ver.tau - tau) <= VERSION_IN_S + 1.0:
+            versions.append(ver)
+    if not versions:
+        return out
+    if out is None:
+        out = Refined(tau=versions[0].tau, on_cut=versions[0].on_cut)
+    for ver in versions:
+        for i in ver.times.keys() - ver.joined:
+            out.times[i], out.taus[i] = ver.times[i], ver.tau
+            for known in (out.joined, out.rejected, out.dark, out.snapped):
+                known.discard(i)
+            if i in ver.snapped:
+                out.snapped.add(i)
+    # Остальные сошлись с сезоном позже, чем вступила музыка: у них там своя сцена.
+    out.joined |= {i for i, d in late.items()
+                   if i in out.times and i not in out.taus and d > VERSION_IN_S + 1.0}
+    return out
+
+
+def _versions(members: dict, tau: float, side: str, frames_fn, room: float) -> list[list[int]]:
+    """Серии с одной и той же картинкой у границы → списки их номеров, от двух в каждом.
+
+    Сравниваются секунды заставки сразу за границей по звуку; room — на какой глубине
+    картинка уже общая у всех: дальше версии не различить.
+    """
+    import numpy as np
+    reach = min(0.5 + VERSION_WIN_S, room - 0.2)
+    lo, hi = (tau + 0.5, tau + reach) if side == "start" else (tau - reach, tau - 0.5)
+    grid = np.arange(lo, hi, GRID)
+    ids = sorted(members)
+    tracks = {i: _Track(members[i]) for i in ids}
+    # Запас по краям — на подгонку серии к серии (ALIGN_STEPS) и на первый кадр куска.
+    got = frames_fn([(i, lo - 1.3 + members[i], hi + 1.3 + members[i]) for i in ids])
+    for i, g in zip(ids, got):
+        if g is not None:
+            tracks[i].add(*g)
+    out: list[list[int]] = []
+    for i in ids:
+        for ver in out:
+            ref, ref_ok = tracks[ver[0]].on_grid(grid)
+            _align(tracks[i], grid, ref, ref_ok)
+            fr, ok = tracks[i].on_grid(grid)
+            tracks[i].shift = 0.0
+            # Пустой кадр похож на любой пустой: сравниваем только кадры с рисунком.
+            seen = ok & ref_ok & (ref.std(axis=(1, 2)) >= 8.0)
+            if seen.sum() < 25:
+                continue
+            limit = np.minimum(SIM_THR, SIM_REL * ref[seen].std(axis=(1, 2)))
+            if (_mad(fr[seen], ref[seen]) <= limit).mean() >= VERSION_SAME:
+                ver.append(i)
+                break
+        else:
+            out.append([i])
+    return [ver for ver in out if len(ver) >= 2]
+
+
+def _refine(members: dict, tau: float, side: str, frames_fn, stop, debug,
+            inner_limit: float, trusted) -> Refined | None:
+    """Сверяет по кадрам границу серий, у которых картинка заставки одна.
 
     members — серия → сдвиг к эталону; tau — граница по звуку во времени эталона;
     side — "start" (перед границей серия, после — заставка) или "end" (наоборот).
