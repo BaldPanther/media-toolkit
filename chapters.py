@@ -35,6 +35,10 @@ import edl
 # ради чего её и выделяли отдельной главой.
 OUR_NAMES = ("Cold Open", "Recap", "Intro", "Episode", "Credits", "Stinger")
 
+# Как в главах релиза назван опенинг. Только однозначные названия: «Intro» («Интро»)
+# бывает и у сцены до опенинга — на всё время от начала файла.
+OPENING_NAMES = ("op", "opening")
+
 _CREATE_NO_WINDOW = 0x08000000 if os.name == "nt" else 0
 
 # Простой (OGM) формат глав: пара строк на главу. mkvpropedit принимает его
@@ -151,6 +155,12 @@ def state(path, mkvextract: str) -> str:
     if not found:
         return "none"
     return "ours" if all(name in OUR_NAMES for _, name in found) else "foreign"
+
+
+def opening_start(found, near: float) -> float | None:
+    """Начало опенинга по главам (`read_chapters`) или None; их несколько — ближайшее к near."""
+    starts = [t for t, name in found if name.strip().casefold() in OPENING_NAMES]
+    return min(starts, key=lambda t: abs(t - near)) if starts else None
 
 
 def write_chapters(path, points, mkvpropedit: str) -> bool:

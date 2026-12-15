@@ -280,6 +280,39 @@ def test_detect_runs_by_season(env, monkeypatch):
     assert "По кадрам сверено" not in st.jobs.last.summary
 
 
+def test_detect_notes_when_release_chapters_disagree(env, monkeypatch):
+    """Глава «OP» релиза расходится с найденным началом интро - заметка «проверьте», не больше."""
+    import chapters
+    import core
+    st, c, show, files = env
+    for f in files:
+        f.chapters = 3
+    st.apply_scan(files)
+    monkeypatch.setattr(edl, "missing_tools", lambda: [])
+    monkeypatch.setattr(edl, "find_fpcalc", lambda: "fpcalc")
+    monkeypatch.setattr(edl, "find_ffmpeg", lambda: "ffmpeg")
+    monkeypatch.setattr(core, "find_tool", lambda name: name)
+    _ep(st, 2).intro = edl.Segment(300.0, 390.0)                 # задано раньше, поиск его не нашёл
+    monkeypatch.setattr(chapters, "read_chapters", lambda path, tool: [
+        (0.0, "avant"), (63.98, "OP"), (154.03, "part A")])
+    monkeypatch.setattr(edl, "detect_season", _fake_detect({
+        1: (edl.Segment(77.79, 154.03), None),                   # на 14 с позже главы
+        2: (edl.Segment(64.4, 154.03), None)}))                  # в пределах 2 с - то же самое
+    c.post("/api/edl/detect", json={"scope": "all"})
+    assert st.jobs.wait() and st.jobs.last.status == "done", st.jobs.last.error
+    rows = _tab(c)["rows"]
+    assert rows[0]["note"] == "интро: в главах файла начало 1:04, найдено 1:18 - проверьте"
+    assert [r["warn"] for r in rows] == [True, False, False]
+    assert rows[1]["note"] == "" and rows[2]["note"] == ""
+    assert _ep(st, 0).intro == edl.Segment(77.79, 154.03)        # найденное главами не подменяется
+    assert "Посмотрите глазами: 1" in st.jobs.last.summary
+    # Нет mkvextract - поиск работает как раньше, без сверки с главами.
+    monkeypatch.setattr(core, "find_tool", lambda name: None)
+    c.post("/api/edl/detect", json={"scope": "all"})
+    assert st.jobs.wait() and st.jobs.last.status == "done", st.jobs.last.error
+    assert _tab(c)["rows"][0]["note"] == ""
+
+
 def test_lengths_line_shows_what_will_be_skipped(env):
     """Над таблицей — длина пропуска: одна ли она у серий и что с ней делают отступы."""
     from web.tab_edl import typical_lengths

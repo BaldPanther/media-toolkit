@@ -132,6 +132,23 @@ def test_state(monkeypatch, out, expected):
     assert chapters.state("x.mkv", "mkvextract") == expected
 
 
+@pytest.mark.parametrize("names, expected", [
+    (["avant", "OP", "part A"], 64.0),
+    (["AVANT", "Opening ", "A-PART"], 64.0),
+    (["Prologue", "Intro", "Episode"], None),      # так зовут и сцену до опенинга, и наши главы
+    (["Интро", "Opening Credits", "Main"], None),
+    ([], None),
+])
+def test_opening_start_knows_only_unambiguous_names(names, expected):
+    found = list(zip([0.0, 64.0, 154.0], names))
+    assert chapters.opening_start(found, near=78.0) == expected
+
+
+def test_opening_start_takes_the_nearest_of_several():
+    found = [(0.0, "OP"), (90.0, "part A"), (1330.0, "OP"), (1420.0, "next")]
+    assert chapters.opening_start(found, near=1331.0) == 1330.0
+
+
 def test_write_chapters_refuses_empty(monkeypatch):
     called = []
     monkeypatch.setattr(chapters, "_run", lambda args: called.append(args) or _Result(""))

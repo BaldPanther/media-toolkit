@@ -882,6 +882,29 @@ def player():
 
 
 # ------------------------------------------------------------ детект --
+CHAPTER_TOL_S = 2.0            # найденное начало интро дальше этого от главы релиза — повод посмотреть
+
+
+def _compare_with_chapters(eps, before) -> None:
+    """Найденное интро расходится с главой «OP» релиза — заметка «проверьте».
+
+    Границы главы не меняют: есть они мало где, и точны не везде. before — интро серий до
+    поиска: оставшееся прежним не сверяем, его поиск не находил.
+    """
+    extract = core.find_tool("mkvextract")
+    if not extract:
+        return
+    for e, was in zip(eps, before):
+        if not e.chapters or e.intro is None or e.intro is was:
+            continue
+        op = chapters.opening_start(chapters.read_chapters(e.path, extract), e.intro.start)
+        if op is None or abs(op - e.intro.start) <= CHAPTER_TOL_S:
+            continue
+        note = f"интро: в главах файла начало {fmt_time(op)}, найдено {fmt_time(e.intro.start)} - проверьте"
+        e.note = "; ".join(x for x in (e.note, note) if x)
+        e.check = True
+
+
 @bp.post("/api/edl/detect")
 def detect():
     t = _idle()
@@ -933,9 +956,11 @@ def detect():
             def progress(frac, text, num=num, head=head):
                 job.progress((num + frac) / len(order) * scale, scale, head + text)
 
+            before = [e.intro for e in eps]
             edl.detect_season(eps, fpcalc, ffmpeg, prefer_lang=prefer, progress=progress,
                               stop=job.cancelled, intro_window=win_in, outro_window=win_out,
                               cache_dir=cache, stats=stats, video=video)
+            _compare_with_chapters(eps, before)
 
     def done(job, _):
         # Найденное — уже не «взято из .edl»; не нашлось — осталось записанное, серым.
