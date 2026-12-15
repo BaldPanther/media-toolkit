@@ -1350,6 +1350,10 @@ def detect_season(episodes, fpcalc: str, ffmpeg: str, kinds=("intro", "outro"),
     for i, tail in tails.items():
         if tail - (usual or 0.0) <= TAIL_EXTRA_S:
             continue
+        # Песня кончилась, а титры идут дальше, текстом на чёрном, — это ещё не сцена.
+        rest = keyframes_fn(eps[i], eps[i].outro.end + 0.5, eps[i].duration) if video else None
+        if rest is not None and detect.is_list(rest[1]):
+            continue
         eps[i].outro_fixed_end = eps[i].check = True
         notes[i].append(f"титры: после титров ещё {_clock(tail)}"
                         + (f" (обычно {_clock(usual)})" if usual and usual >= 1.0 else "")

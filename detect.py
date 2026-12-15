@@ -72,6 +72,7 @@ BLACK_SHARE = 0.8              # доля чистого чёрного в ка�
                                # не бывает: зерно и цвет держат их выше нуля, чистый — разве что полосы
 LIST_WEAK = 0.6                # плотная страница титров (список в две колонки) — от 0,76: внутри
                                # титров такой кадр их не рвёт, но начинать и кончать их не может
+LIST_MOST = 0.7                # доля таких кадров в куске, с которой он весь — титры (у сцен не больше 0,4)
 LIST_TEXT = 0.99               # чёрного больше — пустой кадр (затемнение), текста на нём нет
 LIST_MIN_S = 20.0              # текст на чёрном короче — не титры (затемнение, надпись между сценами)
 LIST_GAP_S = 8.0               # светлое между кадрами титров (логотип студии) их не рвёт
@@ -1049,6 +1050,13 @@ def has_text_on_black(frames) -> bool:
         return False
     share = black_share(frames)
     return bool(((share >= BLACK_SHARE) & (share < LIST_TEXT)).any())
+
+
+def is_list(frames) -> bool:
+    """Кусок целиком — титры на чёрном (или пустой чёрный), а не сцена. Кадры — редкие."""
+    if frames is None or not len(frames):
+        return False
+    return float((black_share(frames) >= LIST_WEAK).mean()) >= LIST_MOST
 
 
 def list_before(times, frames, at: float, min_len: float = LIST_MIN_S,

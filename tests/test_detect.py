@@ -560,11 +560,12 @@ def test_detect_season_end_to_end():
 
 class EndingShow(FakeShow):
     """Титры у всех до самого конца файла; у серии из scenes после них — ещё столько секунд
-    сцены, у серии из over первые столько секунд титров картинка — продолжение серии."""
+    сцены, у серии из over первые столько секунд титров картинка — продолжение серии, а у
+    серий из roll вместо сцены после титров — ещё титры, прокруткой на чёрном."""
 
-    def __init__(self, scenes=(), over=()):
+    def __init__(self, scenes=(), over=(), roll=()):
         super().__init__()
-        self.over = dict(over)
+        self.over, self.roll = dict(over), set(roll)
         rng = np.random.default_rng(23)
         tail = dict(scenes)
         self.spec = [(570.0 + self.CREDITS + tail.get(i, 0.0), intro, 570.0)
@@ -579,12 +580,14 @@ class EndingShow(FakeShow):
     def frames(self, ep, t0, t1):
         got = super().frames(ep, t0, t1)
         i = self.index(ep)
-        if got is None or i not in self.over:
+        if got is None or not (i in self.over or i in self.roll):
             return got
         times, pics = got[0], got[1].copy()
         for k, t in enumerate(times):
-            if 570.0 <= t + 1e-6 < 570.0 + self.over[i]:
+            if 570.0 <= t + 1e-6 < 570.0 + self.over.get(i, 0.0):
                 pics[k] = _shot(f"ep{i}", int(t // 3.0))
+            elif i in self.roll and t + 1e-6 >= 630.0:
+                pics[k] = _card(f"roll{i}:{int(t // 4.0)}")
         return times, pics
 
     def detect(self, **kw):
@@ -616,6 +619,15 @@ def test_scenes_after_credits_in_most_episodes():
         assert ep.check and abs(ep.outro.end - 630.0) < 0.05
         assert "похоже, сцена" in ep.note and "обычно" not in ep.note
     assert "после титров ещё 0:52 - похоже, сцена" in eps[2].note
+
+
+def test_credits_rolling_on_after_the_song_are_not_a_scene():
+    """Песня титров кончилась, а сами титры идут дальше, текстом на чёрном, — не сцена:
+    пропуск до конца файла, смотреть нечего."""
+    eps = EndingShow(scenes={1: 100.0, 3: 100.0}, roll={1}).detect()
+    assert [ep.outro_fixed_end for ep in eps] == [False, False, False, True, False]
+    assert not eps[1].check and "сцена" not in eps[1].note
+    assert edl.final_outro(eps[1], edl.Padding(), outro_to_end=True).end == eps[1].duration
 
 
 def test_preview_of_the_same_length_is_not_a_scene():
