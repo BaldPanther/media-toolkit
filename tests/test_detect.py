@@ -558,6 +558,69 @@ def test_detect_season_end_to_end():
     assert seen[0][0] <= seen[-1][0] <= 1.0 and any("кадры" in text for _, text in seen)
 
 
+class EndingShow(FakeShow):
+    """Титры у всех до самого конца файла; у серии из scenes после них — ещё столько секунд
+    сцены, у серии из over первые столько секунд титров картинка — продолжение серии."""
+
+    def __init__(self, scenes=(), over=()):
+        super().__init__()
+        self.over = dict(over)
+        rng = np.random.default_rng(23)
+        tail = dict(scenes)
+        self.spec = [(570.0 + self.CREDITS + tail.get(i, 0.0), intro, 570.0)
+                     for i, (_, intro, _) in enumerate(self.spec)]
+        for i, (d, _, credits) in enumerate(self.spec):
+            self.eps[i].duration = d
+            b = int(round((credits + self.CREDITS) * IPS))
+            self.audio[i] = np.concatenate((self.audio[i][:b], _noise(rng, int(d * IPS) - b)))
+            a = int(round(credits * IPS))
+            self.audio[i][a:b] = _worn(rng, self.credits_fp)[:b - a]
+
+    def frames(self, ep, t0, t1):
+        got = super().frames(ep, t0, t1)
+        i = self.index(ep)
+        if got is None or i not in self.over:
+            return got
+        times, pics = got[0], got[1].copy()
+        for k, t in enumerate(times):
+            if 570.0 <= t + 1e-6 < 570.0 + self.over[i]:
+                pics[k] = _shot(f"ep{i}", int(t // 3.0))
+        return times, pics
+
+    def detect(self, **kw):
+        edl.detect_season(self.eps, "fpcalc", "ffmpeg", fingerprint=self.fingerprint,
+                          frames=self.frames, **kw)
+        return self.eps
+
+
+@pytest.mark.parametrize("video", [True, False])
+def test_scene_after_credits_is_kept_when_credits_usually_run_to_the_end(video):
+    """Титры у сезона — до конца файла, а у одной серии после них сцена на 100 с: пропуск
+    кончается вместе с титрами, иначе сцену промотает."""
+    eps = EndingShow(scenes={2: 100.0}).detect(video=video)
+    late = eps[2]
+    assert late.outro_fixed_end and late.check and "после титров ещё 1:40" in late.note
+    assert abs(late.outro.end - 630.0) < (0.05 if video else 1.5)
+    assert edl.final_outro(late, edl.Padding(), outro_to_end=True).end == late.outro.end
+    for ep in eps[:2] + eps[3:]:
+        assert not ep.outro_fixed_end and not ep.check, ep.note
+        assert edl.final_outro(ep, edl.Padding(), outro_to_end=True).end == ep.duration
+
+
+def test_credits_over_the_running_episode():
+    """Музыка и титры уже идут, а серия ещё продолжается: пропуск — с картинки титров, а
+    если она так и не началась — не ставится. Две такие серии — не версия заставки:
+    картинка у каждой своя."""
+    eps = EndingShow(over={1: 20.0, 3: 20.0, 4: 60.0}).detect()
+    for i in (0, 2):
+        assert abs(eps[i].outro.start - 570.0) < 0.05 and not eps[i].check, eps[i].note
+    for i in (1, 3):
+        assert abs(eps[i].outro.start - 590.0) < 0.05, eps[i].note
+        assert eps[i].check and "началась на 20 с позже музыки" in eps[i].note
+        assert not eps[i].outro_fixed_end
+    assert eps[4].outro is None and "поверх сцены - пропуск не поставлен" in eps[4].note
+
+
 def test_detect_season_same_length_for_two_pictures_of_opening():
     """Две картинки начала под одну песню — границы и длина у всех серий всё равно одни."""
     show = FakeShow()

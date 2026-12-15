@@ -845,12 +845,17 @@ def _quiet(note: str) -> bool:
     return note == "начало по звуку" or note.endswith("чем в сезоне - по звуку")
 
 
-def _long_tails(group, eps) -> tuple[dict, float]:
-    """У каких серий после титров осталось заметно больше обычного → ({серия: хвост}, обычный хвост)."""
+def _long_tails(group, eps, ends) -> tuple[dict, float]:
+    """У каких серий после титров осталось заметно больше обычного → ({серия: хвост}, обычный хвост).
+
+    ends — концы титров, сверенные по кадрам: {серия: секунда}; у остальных — по звуку.
+    Обычный хвост бывает и нулевым (титры до конца файла) — сцена после них от этого
+    только заметнее.
+    """
     import numpy as np
-    tails = {k: eps[k].duration - (group.end + off) for k, off in group.members.items()
+    tails = {k: eps[k].duration - ends.get(k, group.end + off) for k, off in group.members.items()
              if k >= 0 and eps[k].duration}
-    if len(tails) < 3 or group.open_end:
+    if len(tails) < 3:
         return {}, 0.0
     usual = float(np.median(list(tails.values())))
     return {k: t for k, t in tails.items() if t - usual > TAIL_EXTRA_S}, usual
@@ -1016,8 +1021,6 @@ def detect_season(episodes, fpcalc: str, ffmpeg: str, kinds=("intro", "outro"),
                         break
 
     # 4. Картинка: сверка границ групп по кадрам.
-    tails = ({gid: _long_tails(g, eps) for gid, g in enumerate(found["outro"][2])}
-             if "outro" in found else {})
     refined: dict = {}
     listed: dict = {}
     earlier: dict = {}             # серия → начало титров на чёрном раньше общего звука
@@ -1146,6 +1149,10 @@ def detect_season(episodes, fpcalc: str, ffmpeg: str, kinds=("intro", "outro"),
 
     # 5. Раскладка по сериям.
     notes: dict = {i: [] for i in range(n)}
+    tails = {}
+    for gid, g in enumerate(found["outro"][2] if "outro" in found else ()):
+        end = refined.get(("outro", gid, "end"))
+        tails[gid] = _long_tails(g, eps, end.times if end is not None else {})
 
     def missing(kind: str, i: int) -> str:
         # Не нашлось — прежнее значение серии (из .edl или заданное руками) не трогаем.
