@@ -64,6 +64,7 @@ SEARCH_IN_END_S = 20.0         # … и внутрь: конец
 VERSION_IN_S = 2.0             # картинка сошлась настолько глубже звука — нет ли у заставки версий
 VERSION_WIN_S = 4.0            # сколько секунд заставки у границы сравнивается, чтобы их различить
 VERSION_SAME = 0.7             # доля одинаковых кадров, с которой картинка у двух серий одна
+VERSION_LATE_S = 5.0           # версии нашлись, а серия сошлась с сезоном позже музыки на столько — сказать
 
 # Титры списком на чёрном
 BLACK_PIXEL = 4                # яркость не выше — чистый чёрный (фон, нарисованный программой)
@@ -688,9 +689,10 @@ def refine_boundary(members: dict, tau: float, side: str, frames_fn, stop=None,
                 known.discard(i)
             if i in ver.snapped:
                 out.snapped.add(i)
-    # Остальные сошлись с сезоном позже, чем вступила музыка: у них там своя сцена.
+    # Остальные сошлись с сезоном позже, чем вступила музыка: у них там своя сцена. На
+    # несколько секунд — обычное дело, а заметно позже — повод посмотреть.
     out.joined |= {i for i, d in late.items()
-                   if i in out.times and i not in out.taus and d > VERSION_IN_S + 1.0}
+                   if i in out.times and i not in out.taus and d > VERSION_LATE_S}
     return out
 
 

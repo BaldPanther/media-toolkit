@@ -447,6 +447,18 @@ def test_ending_starting_over_a_scene_in_half_of_episodes():
     assert r.joined == {1, 3, 5, 7}
 
 
+def test_few_seconds_of_scene_before_ending_ask_for_nothing():
+    """Сцена под музыку на 4 с у половины серий — обычное дело: граница у них своя, а
+    просить «проверьте» незачем."""
+    season = Season([100.0] * 8)
+    for i in (1, 3, 5, 7):
+        season.special[i] = lambda i, t, tau: _shot(f"scene{i}", int(t // 3.0)) if tau < 4.0 else None
+    r = detect.refine_boundary(season.members(), 99.5, "start", season.frames_fn)
+    assert all(0 <= r.times[i] - 100.0 < 0.045 for i in (0, 2, 4, 6))
+    assert all(0 <= r.times[i] - 104.0 < 0.045 for i in (1, 3, 5, 7))
+    assert not r.joined
+
+
 def test_versions_of_picture_at_the_end():
     season = Season([100.0, 110.0, 95.0, 130.0, 104.0, 120.0])
     for i in range(6):
