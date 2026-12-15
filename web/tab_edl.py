@@ -423,10 +423,10 @@ class EdlTab:
             if e.duration:
                 tails.append((max(0.0, e.duration - seg.end), stretch))
         tail = ""
-        # Сколько остаётся после титров у обычной серии сезона (медиана по всем): у
-        # одной-двух особых серий остаток свой, и по ним судить нельзя.
-        usual = sorted(t for t, _ in tails)[len(tails) // 2] if tails else 0.0
-        if usual > edl.END_EPS:
+        # Сколько остаётся после титров у обычной серии сезона: у особых серий остаток
+        # свой, и по ним судить нельзя. У всех разный — общего сказать нечего.
+        usual = edl.usual_tail(t for t, _ in tails) if len(tails) > 1 else (tails[0][0] if tails else None)
+        if usual is not None and usual > edl.END_EPS:
             skipped = sum(1 for _, s in tails if s) * 2 > len(tails)
             tail = (f"дальше до конца файла ещё около {fmt_time(usual)} - "
                     + ("тоже пропускается" if skipped else "остаётся"))

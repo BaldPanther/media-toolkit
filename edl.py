@@ -466,6 +466,7 @@ WIDE_OUTRO = 420.0
 SNAP_START = (0.7, 2.5)       # начало пропуска: до звука, после него
 SNAP_END = (1.0, 0.7)         # конец пропуска: до звука, после него
 TAIL_EXTRA_S = 20.0           # после титров осталось на столько больше обычного — там, похоже, сцена
+TAIL_SAME_S = 3.0              # остатки серий расходятся не больше чем на столько в обе стороны — одинаковые
 
 
 def _run(args: list[str]) -> subprocess.CompletedProcess:
@@ -845,20 +846,21 @@ def _quiet(note: str) -> bool:
     return note == "начало по звуку" or note.endswith("чем в сезоне - по звуку")
 
 
-def _long_tails(group, eps, ends) -> tuple[dict, float]:
-    """У каких серий после титров осталось заметно больше обычного → ({серия: хвост}, обычный хвост).
+def usual_tail(tails) -> float | None:
+    """Сколько обычно остаётся после титров (превью, логотипы) или None, если обычного нет.
 
-    ends — концы титров, сверенные по кадрам: {серия: секунда}; у остальных — по звуку.
-    Обычный хвост бывает и нулевым (титры до конца файла) — сцена после них от этого
-    только заметнее.
+    Обычное — то, что повторяется: одинаковый остаток хотя бы у половины серий. Середина
+    по всем сериям не годится: когда сцены после титров есть у многих, за обычное сошла
+    бы одна из них, а длина у сцен каждый раз своя.
     """
     import numpy as np
-    tails = {k: eps[k].duration - ends.get(k, group.end + off) for k, off in group.members.items()
-             if k >= 0 and eps[k].duration}
-    if len(tails) < 3:
-        return {}, 0.0
-    usual = float(np.median(list(tails.values())))
-    return {k: t for k, t in tails.items() if t - usual > TAIL_EXTRA_S}, usual
+    tails = sorted(tails)
+    best: list[float] = []
+    for k, t in enumerate(tails):
+        same = [x for x in tails[k:] if x - t <= 2 * TAIL_SAME_S]
+        if len(same) > len(best):
+            best = same
+    return float(np.median(best)) if len(best) >= max(2, len(tails) / 2) else None
 
 
 def detect_season(episodes, fpcalc: str, ffmpeg: str, kinds=("intro", "outro"),
@@ -1149,10 +1151,6 @@ def detect_season(episodes, fpcalc: str, ffmpeg: str, kinds=("intro", "outro"),
 
     # 5. Раскладка по сериям.
     notes: dict = {i: [] for i in range(n)}
-    tails = {}
-    for gid, g in enumerate(found["outro"][2] if "outro" in found else ()):
-        end = refined.get(("outro", gid, "end"))
-        tails[gid] = _long_tails(g, eps, end.times if end is not None else {})
 
     def missing(kind: str, i: int) -> str:
         # Не нашлось — прежнее значение серии (из .edl или заданное руками) не трогаем.
@@ -1203,13 +1201,13 @@ def detect_season(episodes, fpcalc: str, ffmpeg: str, kinds=("intro", "outro"),
     loose: list[tuple[str, int, str]] = []    # границы по одному звуку: (вид, серия, "start"/"end")
 
     def put(kind: str, i: int, start: float, end: float, exact_s: bool, exact_e: bool,
-            fixed_end: bool = False, to_end: bool = False) -> bool:
+            to_end: bool = False) -> bool:
         e = eps[i]
         start = 0.0 if start < 0.3 else start
         if e.duration:
             end = min(end, e.duration)
             # Общий звук идёт до самого края окна — титры кончаются вместе с файлом.
-            if kind == "outro" and to_end and not fixed_end and e.duration - end < 5.0:
+            if kind == "outro" and to_end and e.duration - end < 5.0:
                 end, exact_e = e.duration, True
         if end - start < 1.0:
             return False
@@ -1217,7 +1215,7 @@ def detect_season(episodes, fpcalc: str, ffmpeg: str, kinds=("intro", "outro"),
         if kind == "intro":
             e.intro = seg
         else:
-            e.outro, e.outro_fixed_end = seg, fixed_end
+            e.outro, e.outro_fixed_end = seg, False
         placed.add((kind, i))
         loose.extend((kind, i, side) for side, exact in (("start", exact_s), ("end", exact_e))
                      if not exact)
@@ -1237,16 +1235,11 @@ def detect_season(episodes, fpcalc: str, ffmpeg: str, kinds=("intro", "outro"),
             stats["recap"] = stats.get("recap", 0) + 1
             stats["bounds"] = stats.get("bounds", 0) + 1
             stats["exact"] = stats.get("exact", 0) + int(exact)
-    # Сколько обычно остаётся после титров на чёрном (логотипы студий): у серии со
-    # сценой после титров — заметно больше.
-    tails_l = sorted(eps[i].duration - end for i, (_, end, _, _) in listed.items())
-    list_usual = tails_l[len(tails_l) // 2] if len(tails_l) >= 3 else 0.0
 
     for kind in kinds:
         wins, hits, groups, _ = found[kind]
         ru = KIND_RU[kind]
         for gid, g in enumerate(groups):
-            long_tail, usual = tails.get(gid, ({}, 0.0)) if kind == "outro" else ({}, 0.0)
             for key, off in g.members.items():
                 if key < 0:
                     continue
@@ -1259,13 +1252,9 @@ def detect_season(episodes, fpcalc: str, ffmpeg: str, kinds=("intro", "outro"),
                 moved = kind == "outro" and key in earlier and earlier[key] < start - 1.0
                 if moved:
                     start, exact_s, why = earlier[key], True, []
-                fixed = key in long_tail
-                if not put(kind, key, start, end, exact_s, exact_e, fixed_end=fixed, to_end=g.open_end):
+                if not put(kind, key, start, end, exact_s, exact_e, to_end=g.open_end):
                     notes[key].append(missing(kind, key))
                     continue
-                if fixed:
-                    why.append(f"после титров ещё {_clock(eps[key].duration - end)} (обычно "
-                               f"{_clock(usual)}) - похоже, сцена: пропуск только до конца титров")
                 if any(not _quiet(w) for w in why):
                     eps[key].check = True
                 if moved:
@@ -1288,15 +1277,8 @@ def detect_season(episodes, fpcalc: str, ffmpeg: str, kinds=("intro", "outro"),
                 continue
             if kind == "outro" and i in listed:
                 start, end, exact_s, exact_e = listed[i]
-                tail = eps[i].duration - end
-                fixed = tail - list_usual > TAIL_EXTRA_S
-                if put(kind, i, start, end, exact_s, exact_e, fixed_end=fixed, to_end=True):
+                if put(kind, i, start, end, exact_s, exact_e, to_end=True):
                     notes[i].append("титры: по картинке - текст на чёрном")
-                    if fixed:
-                        notes[i].append(f"титры: после титров ещё {_clock(tail)}"
-                                        + (f" (обычно {_clock(list_usual)})" if list_usual >= 1.0 else "")
-                                        + " - похоже, сцена: пропуск только до конца титров")
-                        eps[i].check = True
                     continue
             if hit is not None and put(kind, i, hit.start, hit.end, False, False, to_end=hit.open_end):
                 notes[i].append(f"{ru}: с сезоном совпал только кусок - проверьте")
@@ -1359,6 +1341,19 @@ def detect_season(episodes, fpcalc: str, ffmpeg: str, kinds=("intro", "outro"),
             e.intro = None
             notes[i] = [w for w in notes[i] if not w.startswith("интро:")]
             notes[i].append("интро: совпало с титрами - не поставлено")
+
+    # 7. Сцена после титров: у серии их конец заметно дальше от конца файла, чем обычно в
+    #    сезоне. Пропуск кончается вместе с титрами, галка «до конца файла» его не тянет.
+    tails = {i: e.duration - e.outro.end for i, e in enumerate(eps)
+             if ("outro", i) in placed and e.outro is not None and e.duration}
+    usual = usual_tail(tails.values())
+    for i, tail in tails.items():
+        if tail - (usual or 0.0) <= TAIL_EXTRA_S:
+            continue
+        eps[i].outro_fixed_end = eps[i].check = True
+        notes[i].append(f"титры: после титров ещё {_clock(tail)}"
+                        + (f" (обычно {_clock(usual)})" if usual and usual >= 1.0 else "")
+                        + " - похоже, сцена: пропуск только до конца титров")
     for i, e in enumerate(eps):
         if notes[i]:
             e.note = "; ".join(([e.note] if e.note else []) + notes[i])

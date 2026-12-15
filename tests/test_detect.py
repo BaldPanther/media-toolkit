@@ -607,6 +607,38 @@ def test_scene_after_credits_is_kept_when_credits_usually_run_to_the_end(video):
         assert edl.final_outro(ep, edl.Padding(), outro_to_end=True).end == ep.duration
 
 
+def test_scenes_after_credits_in_most_episodes():
+    """Сцены после титров у большинства серий, у каждой своей длины: «обычного» остатка нет,
+    и ни одна сцена не должна сойти за него."""
+    eps = EndingShow(scenes={1: 30.0, 2: 52.0, 3: 75.0}).detect()
+    assert [ep.outro_fixed_end for ep in eps] == [False, True, True, True, False]
+    for ep in eps[1:4]:
+        assert ep.check and abs(ep.outro.end - 630.0) < 0.05
+        assert "похоже, сцена" in ep.note and "обычно" not in ep.note
+    assert "после титров ещё 0:52 - похоже, сцена" in eps[2].note
+
+
+def test_preview_of_the_same_length_is_not_a_scene():
+    """Превью на полминуты у каждой серии — одинаковый остаток: пропускается вместе с
+    титрами. Сцена — только там, где осталось заметно больше."""
+    eps = EndingShow(scenes={0: 30.0, 1: 31.0, 2: 90.0, 3: 30.0, 4: 29.0}).detect()
+    assert [ep.outro_fixed_end for ep in eps] == [False, False, True, False, False]
+    assert "после титров ещё 1:30 (обычно 0:30) - похоже, сцена" in eps[2].note
+    assert not any(ep.check for ep in eps[:2] + eps[3:])
+
+
+@pytest.mark.parametrize("tails, usual", [
+    ([15.1, 15.0, 16.9, 102.0, 15.2], 15.15),                # превью у всех, сцена у одной
+    ([17.0, 23.0, 17.0, 23.0, 17.0], 17.0),
+    ([151, 2, 52, 75, 30, 2, 27, 88, 75, 97, 221], None),    # сцены почти у всех
+    ([0.0, 0.0, 40.0, 60.0], 0.0),                           # ровно у половины — ещё обычное
+    ([15.0, 40.0], None),                                    # двух серий мало
+])
+def test_usual_tail_is_the_one_that_repeats(tails, usual):
+    got = edl.usual_tail(tails)
+    assert got == usual if usual is None else got == pytest.approx(usual, abs=0.1)
+
+
 def test_credits_over_the_running_episode():
     """Музыка и титры уже идут, а серия ещё продолжается: пропуск — с картинки титров, а
     если она так и не началась — не ставится. Две такие серии — не версия заставки:
