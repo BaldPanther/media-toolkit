@@ -79,6 +79,7 @@ DIFF_PAIRS = (0.5, 0.75)       # у какой доли пар серий: до 
                                # конца (название своё у всех, а имена в титрах опенинга — лишь у части)
 PLAN_S = (1.5, 5.5)            # сколько этого плана смотреть: до начала, после конца (карточка — 5 с)
 CUT_JOIN_S = 0.1               # склейки серий, подогнанных по кадрам, ближе этого — одна и та же
+CARD_OUT_S = 1.5               # картинка ушла за конец по звуку дальше этого — не карточка ли серии там
 BLACK_JUMP = 6.0               # скачок в чёрное: тёмный кадр от чёрного отличается слабо
 BLACK_OWN_S = 0.6              # своя склейка серии в чёрное ближе этого к общей — её граница
 
@@ -420,6 +421,32 @@ def own_bounds_in(hit: Hit, i: int, window: Window, group: Group, windows,
     _own_bounds(hit, i, group.members[i], group, [a for _, a in pairs], pairs)
 
 
+def regroup(group: Group, gid: int, hits: list, windows: dict) -> bool:
+    """Сверяет серии группы заново, по окнам пошире {серия: Window | None}; меняет group и hits.
+
+    False — в широких окнах группа не собралась целиком или начинается не там, где прежде:
+    тогда всё остаётся как было.
+    """
+    ids = sorted(group.members)
+    if any(windows.get(i) is None for i in ids):
+        return False
+    found, groups = match_season([windows[i] for i in ids])
+    if len(groups) != 1 or len(groups[0].members) != len(ids):
+        return False
+    new = groups[0]
+    # Общее у прежнего куска и нового — одно и то же место серии (допуск — погрешность звука).
+    if any(min(h.end, hits[i].end) - max(h.start, hits[i].start) < 0.8 * group.length
+           for i, h in zip(ids, found)):
+        return False
+    group.ref, group.start, group.end = ids[new.ref], new.start, new.end
+    group.open_start, group.open_end = new.open_start, new.open_end
+    group.members = {ids[k]: off for k, off in new.members.items()}
+    for i, h in zip(ids, found):
+        h.group = gid
+        hits[i] = h
+    return True
+
+
 def match_template(window: Window, group: Group, ref: Window, gid: int = -1,
                    min_len_s: float = MIN_LEN_S, bit_thr: int = BIT_THR,
                    pad_s: float = 3.0) -> tuple[Hit, float] | None:
@@ -595,6 +622,14 @@ class _Track:
 
     def blacks(self) -> list[float]:
         return [c - self.shift for c in cuts_to_black(self.t, self.f)]
+
+    def empties(self) -> list[float]:
+        """Где с экрана пропало последнее (надпись на чёрном) и остался пустой чёрный кадр."""
+        import numpy as np
+        if not len(self.t):
+            return []
+        empty = self.f.max(axis=(1, 2)) <= BLACK_PIXEL
+        return [float(self.t[k + 1]) - self.shift for k in np.flatnonzero(empty[1:] & ~empty[:-1])]
 
 
 def _mad(a, b):
@@ -774,15 +809,8 @@ def standard_pair(members: dict, t_start: float, t_end: float, frames_fn,
             grid = at + side * np.arange(0.1, min(PLAN_S[0 if start else 1], x_far, y_far) - 0.05, GRID)
             if len(grid) < 3:
                 continue
-            fx, x_ok = x.on_grid(grid)
-            differs, ok = np.ones(len(grid), dtype=bool), x_ok
-            for k in (-GRID, 0.0, GRID):      # кадры серий не на одной сетке: соседний — тот же
-                fy, y_ok = y.on_grid(grid + k)
-                d = np.abs(fx.astype(np.int16) - fy.astype(np.int16))
-                differs &= (d > DIFF_PIXEL).mean(axis=(1, 2)) >= DIFF_SHARE
-                ok = ok & y_ok
-            if ok.any():
-                votes.append(differs[ok].mean() >= DIFF_TIME)
+            if (share := _differs(x, y, grid)) is not None:
+                votes.append(share >= DIFF_TIME)
         if debug:
             debug(f"{'перед началом' if start else 'после конца'} {at:.2f} картинка у серий своя: "
                   f"{sum(votes)} из {len(votes)}")
@@ -860,7 +888,8 @@ def standard_guess(std, side: str, first: Refined | None = None) -> dict:
 
 def refine_boundary(members: dict, tau: float, side: str, frames_fn, stop=None,
                     debug=None, inner_limit: float = 80.0, trusted=(),
-                    fixed: float | None = None, known=None, likely=None) -> Refined | None:
+                    fixed: float | None = None, known=None, likely=None,
+                    card: bool = False) -> Refined | None:
     """Сверяет границу группы по кадрам; параметры — как у _refine.
 
     Под одну и ту же песню картинка у серий бывает разной: начало опенинга
@@ -870,7 +899,7 @@ def refine_boundary(members: dict, tau: float, side: str, frames_fn, stop=None,
     между собой: одна картинка на одном месте песни хотя бы у двух серий — заставка, а
     не сцена (сцена у каждой своя). Граница каждой такой версии сверяется отдельно.
     """
-    out = _refine(members, tau, side, frames_fn, stop, debug, inner_limit, trusted, fixed, known, likely)
+    out = _refine(members, tau, side, frames_fn, stop, debug, inner_limit, trusted, fixed, known, likely, card)
     if fixed is not None:
         return out                        # граница одна на все версии картинки
 
@@ -950,7 +979,7 @@ def _versions(members: dict, tau: float, side: str, frames_fn, room: float) -> l
 
 def _refine(members: dict, tau: float, side: str, frames_fn, stop, debug,
             inner_limit: float, trusted, fixed: float | None = None,
-            known=None, likely=None) -> Refined | None:
+            known=None, likely=None, card: bool = False) -> Refined | None:
     """Сверяет по кадрам границу серий, у которых картинка заставки одна.
 
     members — серия → сдвиг к эталону; tau — граница по звуку во времени эталона;
@@ -969,6 +998,9 @@ def _refine(members: dict, tau: float, side: str, frames_fn, stop, debug,
     fixed — граница уже известна (`standard_pair`): общую не ищем, только сверяем с ней
     серии; known — время границы у серий, которые подтвердили её своими склейками; likely —
     у тех, кому осталось подтвердить её картинкой.
+
+    card — за заставкой может идти карточка с названием серии (опенинг): общая картинка,
+    ушедшая дальше звука, проверяется, не карточка ли это.
     """
     import numpy as np
     if len(members) < 2:
@@ -1058,6 +1090,21 @@ def _refine(members: dict, tau: float, side: str, frames_fn, stop, debug,
                 if debug:
                     debug(f"до общей картинки - текст на чёрном, с {q:.2f}")
                 tau_c, on_black = q, True
+        elif card and tau_c - tau > CARD_OUT_S and _is_card(tracks, tau + 0.3, tau_c - 0.1):
+            # Музыка кончилась вместе с заставкой, дальше — карточка: граница у звука, на
+            # общей склейке или там, где с экрана пропала последняя надпись.
+            seen = {i: [c for c in tr.cuts() + tr.blacks() + tr.empties() if tau - 1.0 <= c <= tau + CARD_OUT_S]
+                    for i, tr in tracks.items()}
+            need = max(2, int(np.ceil(MAJORITY * len(tracks))))
+            ends = [float(np.median([c for c, _ in cl])) for cl in _cut_clusters(seen) if len({i for _, i in cl}) >= need]
+            q = min(ends, key=lambda c: abs(c - tau), default=None)
+            if debug:
+                debug(f"за концом по звуку - карточка серии, граница {q}")
+            if q is None:
+                return None
+            own = {i: min(cs, key=lambda c: abs(c - q)) + tracks[i].shift + members[i] for i, cs in seen.items()
+                   if any(abs(c - q) <= STD_JOIN_S for c in cs)}
+            return _refine(members, tau, side, frames_fn, stop, debug, inner_limit, trusted, fixed=q, likely=own)
         break
 
     # Остальные серии — только вокруг найденной границы.
@@ -1193,6 +1240,29 @@ def _refine(members: dict, tau: float, side: str, frames_fn, stop, debug,
             out.times[i] = t + tracks[i].shift + members[i]
             out.joined.add(i)
     return out
+
+
+def _differs(x: _Track, y: _Track, grid) -> float | None:
+    """Какую долю времени картинка двух серий различается хотя бы мелочью (надписью)."""
+    import numpy as np
+    fx, ok = x.on_grid(grid)
+    differs = np.ones(len(grid), dtype=bool)
+    for k in (-GRID, 0.0, GRID):              # кадры серий не на одной сетке: соседний — тот же
+        fy, y_ok = y.on_grid(grid + k)
+        d = np.abs(fx.astype(np.int16) - fy.astype(np.int16))
+        differs &= (d > DIFF_PIXEL).mean(axis=(1, 2)) >= DIFF_SHARE
+        ok = ok & y_ok
+    return float(differs[ok].mean()) if ok.any() else None
+
+
+def _is_card(tracks: dict, lo: float, hi: float) -> bool:
+    """Общая картинка куска — карточка серии: фон у всех один, а надпись у каждой своя."""
+    import numpy as np
+    grid = np.arange(lo, hi, GRID)
+    seen = [tr for tr in tracks.values() if len(tr.t)]
+    votes = [share >= DIFF_TIME for x, y in zip(seen, seen[1:])
+             if (share := _differs(x, y, grid)) is not None]
+    return bool(votes) and float(np.mean(votes)) >= DIFF_PAIRS[1]
 
 
 def _black_start(tracks: dict, tau: float, tau_c: float) -> float | None:

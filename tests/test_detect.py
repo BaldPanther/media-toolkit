@@ -509,6 +509,27 @@ def test_title_card_looking_the_same_is_not_the_opening():
         assert 0 <= start.times[i] - s < 0.045 and 0 <= end.times[i] - (s + 90.0) < 0.045, i
 
 
+def test_title_card_after_an_opening_of_unusual_length():
+    """Опенинг не на 90 с кончается надписью на чёрном, за ней — карточка, у всех почти одна:
+    граница там, где надпись пропала (и кончилась музыка), а не где кончилась карточка."""
+    season = Season([120.0, 133.3, 112.79, 160.08], length=91.1)
+
+    def special(i, t, tau):
+        if 88.0 <= tau < 91.1:
+            return _card("studio")
+        if 91.1 <= tau < 91.7:
+            return np.zeros((detect.FRAME_H, detect.FRAME_W), dtype=np.uint8)
+        return _title(i) if 91.7 <= tau < 96.0 else None
+
+    for i in range(4):
+        season.special[i] = special
+    alone = detect.refine_boundary(season.members(), 211.0, "end", season.frames_fn)
+    assert alone.times[0] > 215.0                              # без проверки карточка в заставке
+    r = detect.refine_boundary(season.members(), 211.0, "end", season.frames_fn, card=True)
+    for i, s in enumerate(season.starts):
+        assert abs(r.times[i] - (s + 91.1)) < 0.1, i
+
+
 def test_standard_length_holds_for_every_picture_of_the_opening():
     """Часть серий начинает опенинг другой картинкой, а сцена перед ним у двух из них и у
     одной из обычных ушла в затемнение: граница у всех одна. У последней из них картинка ещё
@@ -799,13 +820,14 @@ def test_detect_season_same_length_for_two_pictures_of_opening():
 
 
 class FinaleShow(FakeShow):
-    """К обычным сериям — две последние: опенинг у них свой, и общего в нём только 50 с."""
+    """К обычным сериям — две последние: опенинг у них свой, и общего в нём только shared секунд."""
 
-    def __init__(self):
+    def __init__(self, shared=50.0, starts=(90.0, 120.0)):
         super().__init__()
+        self.shared = shared
         rng = np.random.default_rng(31)
-        piece = _noise(rng, int(50.0 * IPS))
-        for k, intro in enumerate((90.0, 120.0)):
+        piece = _noise(rng, int(shared * IPS))
+        for k, intro in enumerate(starts):
             self.spec.append((640.0, intro, 570.0))
             self.eps.append(edl.EpisodeEdl.from_path(f"Show.S01E0{k + 6}.mkv", duration=640.0))
             fp = _noise(rng, int(640.0 * IPS))
@@ -822,7 +844,7 @@ class FinaleShow(FakeShow):
         for k, t in enumerate(times):
             tau = t + 1e-6 - self.spec[i][1]
             if 0 <= tau < 90.0:
-                pics[k] = _shot("finale", int(tau // 2.0)) if tau < 50.0 else _shot(f"ep{i}", int(t // 3.0))
+                pics[k] = _shot("finale", int(tau // 2.0)) if tau < self.shared else _shot(f"ep{i}", int(t // 3.0))
         return times, pics
 
 
@@ -834,6 +856,18 @@ def test_piece_of_an_opening_shorter_than_in_the_season_asks_to_look():
         assert ep.check and "интро: 0:50 вместо обычных 1:30 - проверьте" in ep.note
     for ep in show.eps[:3] + show.eps[4:5]:
         assert abs(ep.intro.length - 90.0) < 0.05 and not ep.check
+
+
+@pytest.mark.parametrize("video", [True, False])
+def test_opening_running_past_the_window_in_every_episode_of_its_group(video):
+    """Свой опенинг двух последних серий начинается на третьей минуте и кончается за краем окна
+    (4:00) у обеих: сравнивать надо длинный звук с длинным, иначе конец — там, где кончилось окно."""
+    show = FinaleShow(shared=90.0, starts=(178.0, 193.0))
+    edl.detect_season(show.eps, "fpcalc", "ffmpeg", fingerprint=show.fingerprint, frames=show.frames, video=video)
+    for ep, start in zip(show.eps[5:], (178.0, 193.0)):
+        limit = 0.05 if video else 0.5
+        assert abs(ep.intro.start - start) < limit and abs(ep.intro.end - (start + 90.0)) < limit, ep.path.name
+        assert "вместо обычных" not in ep.note
 
 
 def test_detect_season_without_video_keeps_sound_bounds():

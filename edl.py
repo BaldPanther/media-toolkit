@@ -976,6 +976,20 @@ def detect_season(episodes, fpcalc: str, ffmpeg: str, kinds=("intro", "outro"),
         wins, hits, groups, wide = found[kind]
         length = intro_window if kind == "intro" else outro_window
         wide_len = WIDE_INTRO if kind == "intro" else WIDE_OUTRO
+        # Общий кусок упёрся в край окна у всей группы (свой опенинг двух последних серий
+        # начался на третьей минуте): где он кончается, не видно ни у кого, и сравнивать серии
+        # надо заново — длинное окно с длинным.
+        for gid, g in enumerate(groups):
+            if not (g.open_end if kind == "intro" else g.open_start) or wide_len < length + 30:
+                continue
+            got = windows(kind, wide_len, g.members, audio_share, audio_share, "широкое окно")
+            if got is None:
+                return eps
+            if kind == "intro":
+                got = {i: detect.after(w, skip.get(i, 0.0)) for i, w in got.items()}
+            if detect.regroup(g, gid, hits, got):
+                for i in g.members:
+                    wins[i] = got[i]
         who = [i for i in range(n) if wins[i] is not None and (hits[i] is None or hits[i].group < 0)]
         # Серии группы, у которых общий кусок выходит за край их окна (титры начались
         # раньше последних минут, заставка кончилась позже первых): граница у них
@@ -1088,7 +1102,8 @@ def detect_season(episodes, fpcalc: str, ffmpeg: str, kinds=("intro", "outro"),
                 trusted=set(first.times) - first.joined if first else (),
                 fixed=std[at] if std else None,
                 known={i: t[at] for i, t in std[2].items()} if std else None,
-                likely=detect.standard_guess(std, side, first) if std else None)
+                likely=detect.standard_guess(std, side, first) if std else None,
+                card=kind == "intro")
             if std:
                 usual_len[kind] = std[1] - std[0]
 
