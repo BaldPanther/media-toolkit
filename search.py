@@ -649,6 +649,20 @@ def _plain_season_name(words) -> bool:
                or re.fullmatch(r"\d+(?:st|nd|rd|th)", w) for w in words)
 
 
+def _season_tails(names, seasons) -> list[tuple[int, list[str]]]:
+    """Чем сезон назван сверх названия тайтла: [(номер, слова)] — «R2», «Stone Wars».
+    Безликие названия («Season 2», «Сезон 2», «Overlord II») — не в счёт."""
+    titles = sorted((w for w in map(_name_words, names) if w), key=len, reverse=True)
+    out = []
+    for season in seasons:
+        for name in season.names:
+            words = _name_words(name)
+            words = words[len(next((t for t in titles if words[:len(t)] == t), [])):]
+            if len("".join(words)) >= 2 and not _plain_season_name(words):
+                out.append((season.number, words))
+    return out
+
+
 def named_season(text: str, names, seasons) -> int | None:
     """Сезон по его названию в TMDb сразу за названием тайтла. Так пишут и AniLiberty, и
     трекеры: «Code Geass: Hangyaku no Lelouch R2» — 2-й сезон Code Geass в TMDb так и
@@ -661,20 +675,13 @@ def named_season(text: str, names, seasons) -> int | None:
     сезонов — побеждает самое длинное название («Alicization: War of Underworld», а не
     «Alicization»); поровну — None («R1 + R2» — раздача двух сезонов)."""
     text = (text or "").casefold().replace("ё", "е")
-    titles = sorted((w for w in map(_name_words, names) if w), key=len, reverse=True)
+    heads = [r"[\W_]+".join(map(re.escape, w)) for w in map(_name_words, names) if w]
     best: dict[int, int] = {}
-    for season in seasons:
-        for name in season.names:
-            words = _name_words(name)
-            prefix = next((t for t in titles if words[:len(t)] == t), [])
-            words = words[len(prefix):]
-            if len("".join(words)) < 2 or _plain_season_name(words):
-                continue
-            tail = r"[\W_]+".join(map(re.escape, words))
-            for t in titles:
-                head = r"[\W_]+".join(map(re.escape, t))
-                if re.search(rf"(?<![^\W_]){head}[\W_]+{tail}(?![^\W_])", text):
-                    best[season.number] = max(best.get(season.number, 0), len(words))
+    for number, words in _season_tails(names, seasons):
+        tail = r"[\W_]+".join(map(re.escape, words))
+        for head in heads:
+            if re.search(rf"(?<![^\W_]){head}[\W_]+{tail}(?![^\W_])", text):
+                best[number] = max(best.get(number, 0), len(words))
     top = max(best.values(), default=0)
     hits = [n for n, size in best.items() if size == top]
     return hits[0] if len(hits) == 1 else None
@@ -799,6 +806,16 @@ def _jacred_names(title: Title) -> tuple[list[str], list[str]]:
     return names, wide
 
 
+def _sequel_name(title: Title, names: list[str], wide: list[str]) -> str:
+    """Английское название аниме с несколькими сезонами — его, как и ромадзи, трекеры пишут
+    с сезоном на конце: «Code Geass: Lelouch of the Rebellion R2». Точный поиск такую
+    раздачу не находит, а ромадзи в её названии нет. Не аниме или сезон один — пусто."""
+    if title.kind != library.TV or len(title.seasons) < 2 or not _foreign_script(title.original):
+        return ""
+    return next((n for n in names if n not in wide and _LATIN.search(n)
+                 and not _CYRILLIC.search(n)), "")
+
+
 def _jacred_queries(title: Title) -> list[dict]:
     """Запросы к jac.red по названиям тайтла (`_jacred_names`).
 
@@ -808,13 +825,16 @@ def _jacred_queries(title: Title) -> list[dict]:
     с нуля в другом мире»). Ромадзи — неточным поиском: трекеры дописывают к нему сезон
     («… Isekai Seikatsu 4», «… 2nd Season»), и точный такие раздачи не находит. jac.red
     отвечает по одному запросу за раз (два разом — 429), каждый — около секунды: запросов
-    не больше `JACRED_QUERIES`.
+    не больше `JACRED_QUERIES`. Сверх них — неточный поиск по английскому названию
+    (`_sequel_name`).
     """
     names, wide = _jacred_names(title)
     queries = _pairs([n for n in names if n not in wide])
     # Ромадзи — вторым: первый запрос (русское и английское) важнее всего.
     queries[1:1] = [{"search": n} for n in wide]
-    return queries[:JACRED_QUERIES]
+    queries = queries[:JACRED_QUERIES]
+    english = _sequel_name(title, names, wide)
+    return queries + ([{"search": english}] if english else [])
 
 
 def _jacred_api_queries(title: Title) -> list[str]:
@@ -902,6 +922,7 @@ def _jacred(source: dict, title: Title, log=None, on_found=None) -> list[Release
     found: dict[tuple, Release] = {}
     failed = []
     queries = _jacred_queries(title)
+    romaji = _jacred_names(title)[1]
     for q in queries:
         params = {k: v for k, v in q.items() if v}
         if source.get("apikey"):
@@ -912,10 +933,13 @@ def _jacred(source: dict, title: Title, log=None, on_found=None) -> list[Release
         except net.NetError as e:
             failed.append((q, e))
             continue
+        # Английское название неточный поиск находит и внутри чужих, ромадзи — нет.
+        loose = "exact" not in q and q["search"] not in romaji
         new = []
         for item in data if isinstance(data, list) else []:
             rel = _from_jacred(item)
-            if rel is not None and not _other_title(item, title):
+            if (rel is not None and not _other_title(item, title)
+                    and (not loose or _named(item, title))):
                 key = (rel.trackers[0][0], rel.trackers[0][1], rel.hash)
                 if key not in found:
                     found[key] = rel
@@ -976,8 +1000,9 @@ def _named(item: dict, title: Title) -> bool:
     «Двойная жизнь Ми» и «Война миров», по «Lupin» — «Politica Lupin», по «The Penguin»
     — «The Penguin Lessons». Одно из названий раздачи (сначала или после «/», «|»)
     должно начинаться с названия тайтла, а дальше — конец, знак («Доктор Стоун: Новый
-    мир», «Война (2002)», «Kusuriya no Hitorigoto - 05») или номер сезона («Re:Zero kara
-    Hajimeru Isekai Seikatsu 4», «Монолог фармацевта ТВ-3»), но не другое слово («Война
+    мир», «Война (2002)», «Kusuriya no Hitorigoto - 05»), номер сезона («Re:Zero kara
+    Hajimeru Isekai Seikatsu 4», «Монолог фармацевта ТВ-3») или его название в TMDb («Code
+    Geass: Lelouch of the Rebellion R2»), но не другое слово («Война
     миров», «Люпен III» — уже другой сериал). Знаки внутри названия — любые («Голый
     пистолет 2 1/2: Запах страха» — это «Голый пистолет 2 1/2. Запах страха» TMDb),
     точки сценового имени — пробелы («War.of.the.Worlds» — не «War»)."""
@@ -988,12 +1013,16 @@ def _named(item: dict, title: Title) -> bool:
             patterns.append(re.compile(_NAME_START + r"\W*".join(map(re.escape, words))))
     if not patterns:
         return True
+    tails = [words for _, words in _season_tails(title.names, title.seasons)]
     texts = [_fold(str(item.get(k) or "")) for k in ("title", "name", "originalname")]
     for text in texts:
         for p in patterns:
             for m in p.finditer(text):
                 rest = re.sub(r"^[._](?=\w)", " ", text[m.end():]).lstrip()
                 if not rest or not rest[0].isalnum() or _AFTER_NAME.match(rest):
+                    return True
+                after = _name_words(rest)
+                if any(after[:len(words)] == words for words in tails):
                     return True
     return False
 

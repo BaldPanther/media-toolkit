@@ -558,6 +558,57 @@ def test_jacred_queries_pair_names_and_skip_foreign_script():
     assert search._no_accents("Настоящий детектив") == "Настоящий детектив"   # «й» — не «и»
 
 
+def _geass():
+    names = ["Код Гиас: Восставший Лелуш", "コードギアス 反逆のルルーシュ",
+             "Code Geass: Lelouch of the Rebellion", "Code Geass: Hangyaku no Lelouch"]
+    return search.Title(kind=library.TV, tmdb_id=31724, title=names[0], year=2006,
+                        original=names[1], original_language="ja", names=names, romaji=[names[3]],
+                        seasons=[search.Season(1, 25, 2006, names=["Сезон 1", "R1"]),
+                                 search.Season(2, 25, 2008, names=["Сезон 2", "R2"])])
+
+
+def test_jacred_queries_english_name_of_anime_with_seasons_also_loosely():
+    # «Code Geass: Lelouch of the Rebellion R2» точный поиск по английскому названию не
+    # находит, а ромадзи в нём нет.
+    assert search._jacred_queries(_geass()) == [
+        {"search": "Код Гиас: Восставший Лелуш",
+         "altname": "Code Geass: Lelouch of the Rebellion", "exact": "true"},
+        {"search": "Code Geass: Hangyaku no Lelouch"},
+        {"search": "Code Geass: Lelouch of the Rebellion"}]
+    one = _geass()
+    one.seasons = one.seasons[:1]
+    assert len(search._jacred_queries(one)) == 2
+
+
+def test_jacred_finds_both_dubs_of_second_season(monkeypatch):
+    old = _item("aniliberty", "Код Гиасс: Восстание Лелуша R2 / Code Geass: Lelouch of the Rebellion R2 "
+                "/ 2008 / [BDRip 1080p][HEVC][1-25]", h="4" * 40, year=2008, types=("anime", "serial"))
+    new = _item("aniliberty", "Код Гиасс: Восстание Лелуша R2 — новый дубляж / Code Geass: Hangyaku no "
+                "Lelouch R2 / 2008 / [BDRip 1080p][HEVC][1-14]", h="3" * 40, year=2008,
+                types=("anime", "serial"))
+    other = _item("rutor", "Обзор / About Code Geass: Lelouch of the Rebellion (2008)", h="5" * 40,
+                  year=2008, types=("anime",))
+
+    def fake(url, timeout=None, **kw):
+        q = urllib.parse.parse_qs(urllib.parse.urlsplit(url).query)
+        if q.get("exact"):
+            return []
+        return [new] if "Hangyaku" in q["search"][0] else [old, other]
+
+    monkeypatch.setattr(search.net, "get_json", fake)
+    title = _geass()
+    rels = search._jacred({"url": "https://jac.red"}, title)
+    assert [r.hash[0] for r in rels] == ["3", "4"]            # чужое название — отсечено
+    assert [search.release_season(r.title, title) for r in rels] == [2, 2]
+
+
+def test_named_allows_tmdb_season_name():
+    geass = _geass()
+    assert search._named({"title": "Code Geass: Lelouch of the Rebellion R2 / 2008 / [1-25]"}, geass)
+    assert search._named({"title": "Code.Geass.Lelouch.of.the.Rebellion.R2.E03.1080p.mkv"}, geass)
+    assert not search._named({"title": "Code Geass: Lelouch of the Rebellion Initiation"}, geass)
+
+
 def test_asked_names_are_only_those_sent():
     t = _rezero()
     asked = search.asked_names(t)
