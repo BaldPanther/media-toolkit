@@ -65,6 +65,22 @@ VERSION_IN_S = 2.0             # картинка сошлась настоль�
 VERSION_WIN_S = 4.0            # сколько секунд заставки у границы сравнивается, чтобы их различить
 VERSION_SAME = 0.7             # доля одинаковых кадров, с которой картинка у двух серий одна
 VERSION_LATE_S = 5.0           # версии нашлись, а серия сошлась с сезоном позже музыки на столько — сказать
+STD_LEN_S = (89.95, 90.15)     # опенинг и эндинг аниме — 2160 кадров: 90,0 с при 24 к/с, 90,09 при 23,976
+STD_START_S = (1.0, 3.5)       # где искать их склейки: начало — до звука, после него…
+STD_END_S = (6.5, 2.0)         # … и конец: карточка серии под общий джингл уводит звук на секунды
+STD_STRONG = 0.6               # склейка хотя бы одной границы — у стольких серий пробы…
+STD_WEAK = 0.34                # … а другой — не меньше чем у стольких
+FIT_SLACK = 0.1                # картинка при сдвиге по склейке похожа хуже лучшего не больше чем на столько — верим ей
+STD_JOIN_S = 0.25              # сдвиг серий по звуку гуляет: их пары ближе этого — одна и та же
+DIFF_PIXEL = 25                # точка кадра у двух серий разная: текст карточки, а не шум сжатия
+DIFF_SHARE = 0.005             # … и таких точек в кадре не меньше этой доли
+DIFF_TIME = 0.2                # … такую долю плана за границей — картинка у серий своя
+DIFF_PAIRS = (0.5, 0.75)       # у какой доли пар серий: до начала (у соседних серий бывает общий пересказ), после
+                               # конца (название своё у всех, а имена в титрах опенинга — лишь у части)
+PLAN_S = (1.5, 5.5)            # сколько этого плана смотреть: до начала, после конца (карточка — 5 с)
+CUT_JOIN_S = 0.1               # склейки серий, подогнанных по кадрам, ближе этого — одна и та же
+BLACK_JUMP = 6.0               # скачок в чёрное: тёмный кадр от чёрного отличается слабо
+BLACK_OWN_S = 0.6              # своя склейка серии в чёрное ближе этого к общей — её граница
 
 # Титры списком на чёрном
 BLACK_PIXEL = 4                # яркость не выше — чистый чёрный (фон, нарисованный программой)
@@ -526,6 +542,22 @@ def find_cuts(times, frames) -> list[float]:
     return out
 
 
+def cuts_to_black(times, frames) -> list[float]:
+    """Где картинка сменилась чёрным (текст на нём не в счёт) в один кадр."""
+    import numpy as np
+    if len(frames) < 3:
+        return []
+    f = frames.astype(np.float32)
+    d = np.abs(f[1:] - f[:-1]).mean(axis=(1, 2))
+    black = black_share(frames) >= BLACK_SHARE
+    out = []
+    for k in np.flatnonzero(black[1:] & ~black[:-1] & (d > BLACK_JUMP)):
+        # Затемнение подходит к чёрному постепенно, склейка — одним скачком.
+        if d[k] > 2.5 * max(float(d[max(0, k - 3):k].max()) if k > 0 else 0.0, 2.0):
+            out.append(float(times[k + 1]))
+    return out
+
+
 class _Track:
     """Кадры одной серии вокруг границы — во времени эталона."""
 
@@ -560,6 +592,9 @@ class _Track:
 
     def cuts(self) -> list[float]:
         return [c - self.shift for c in find_cuts(self.t, self.f)]
+
+    def blacks(self) -> list[float]:
+        return [c - self.shift for c in cuts_to_black(self.t, self.f)]
 
 
 def _mad(a, b):
@@ -647,8 +682,185 @@ def _consensus(tracks: dict, grid):
     return med, same, common
 
 
+def _probe(members: dict) -> tuple[list[int], int]:
+    """Серии, по которым ищется общая граница, и эталон среди них.
+
+    Они разбросаны по всей группе: особенные серии (финал, первая) обычно стоят рядом,
+    и взятые подряд они оказались бы в пробе большинством.
+    """
+    ids = sorted(members)
+    count = min(PROBE, len(ids))
+    probe = sorted({ids[int(round(k * (len(ids) - 1) / max(1, count - 1)))] for k in range(count)})
+    if 0.0 not in [members[i] for i in ids]:
+        return probe, probe[0]
+    ref = next(i for i in ids if members[i] == 0.0)   # эталон — в пробе обязательно
+    if ref not in probe:
+        probe[0] = ref
+    return probe, ref
+
+
+def _span(tau: float, start: bool) -> tuple[float, float]:
+    """Окно вокруг границы по звуку, с которого начинается сверка."""
+    return (tau - 3.0, tau + 4.0) if start else (tau - 8.0, tau + 3.0)
+
+
+def _request(i, off: float, lo: float, hi: float):
+    """Запрос кадров серии: с запасом по краям — первый кадр куска приходит чуть позже
+    запрошенного начала, и без запаса край окна выглядел бы «картинки нет»."""
+    return i, lo - 0.3 + off, hi + 0.3 + off
+
+
+def _cut_clusters(cuts: dict) -> list[list[tuple[float, int]]]:
+    """Склейки серий {серия: [время эталона]} → общие: списки (время, серия)."""
+    out: list[list[tuple[float, int]]] = []
+    for c, i in sorted((c, i) for i, cs in cuts.items() for c in cs):
+        if out and c - out[-1][-1][0] <= CUT_JOIN_S:
+            out[-1].append((c, i))
+        else:
+            out.append([(c, i)])
+    return out
+
+
+def standard_pair(members: dict, t_start: float, t_end: float, frames_fn,
+                  debug=None) -> tuple[float, float, dict, dict] | None:
+    """Границы заставки стандартной длины → (начало, конец, подтвердившие, остальные).
+
+    t_start, t_end — границы группы по звуку; времена ответа — эталона. Подтвердившие — серии
+    с обеими своими склейками: {серия: (начало, конец) в её файле}. Остальные — те, у кого
+    склейки нет с одной стороны или с обеих (сцена перед опенингом ушла в затемнение): None
+    вместо неё. Что у них там заставка, ещё должна подтвердить картинка (`standard_guess`).
+
+    Опенинг и эндинг аниме — ровно 90 с, от склейки до склейки. Сверка картинки этого не
+    знает и ошибается там, где общее не кончается вместе с заставкой: за опенингом идёт
+    карточка с названием серии (фон и джингл у всех одни, а мелкий текст разницы почти не
+    даёт), а начало у части серий нарисовано по-своему. Склейки, общие для серий и
+    стоящие ровно в 90 с друг от друга, случайностью не бывают: снаружи у серий свои
+    сцены, и сменяться в один и тот же момент песни им незачем. Кроме одного случая —
+    склеек внутри заставки подлиннее: поэтому снаружи от пары картинка у серий должна
+    различаться (сцена, название на карточке), а не продолжаться общая.
+    """
+    import numpy as np
+    if len(members) < 2:
+        return None
+    probe, _ = _probe(members)
+
+    def cuts_of(who, spans):
+        """Склейки серий (и уход в чёрное) в их окнах — во времени эталона."""
+        got = frames_fn([_request(i, members[i], *spans) for i in who])
+        return {i: sorted({round(c - members[i], 4) for c in find_cuts(*g) + cuts_to_black(*g)})
+                for i, g in zip(who, got) if g is not None}
+
+    def own_pairs(a, b):
+        return [(x, y) for x in a for y in b if STD_LEN_S[0] <= y - x <= STD_LEN_S[1]]
+
+    def apart(at, start) -> bool:
+        """План снаружи от границы у серий разный: другая сцена или хотя бы своё название."""
+        side, seen = -1 if start else 1, []
+        lo, hi = (at - PLAN_S[0], at + 0.5) if start else (at - 0.5, at + PLAN_S[1])
+        for i, g in zip(probe, frames_fn([_request(i, members[i], lo, hi) for i in probe])):
+            if g is None:
+                continue
+            tr = _Track(members[i])
+            tr.add(*g)
+            cuts = tr.cuts() + tr.blacks()
+            # Совмещаем серии по их склейкам на самой границе — звук для этого грубоват.
+            own = [c for c in cuts if abs(c - at) <= STD_JOIN_S]
+            tr.shift = min(own, key=lambda c: abs(c - at)) - at if own else 0.0
+            # … и смотрим до следующей склейки: дальше и у общей картинки может начаться своё.
+            far = [side * (c - tr.shift - at) for c in cuts]
+            seen.append((tr, min([d for d in far if d > 0.1], default=math.inf)))
+        votes = []
+        for (x, x_far), (y, y_far) in zip(seen, seen[1:]):
+            grid = at + side * np.arange(0.1, min(PLAN_S[0 if start else 1], x_far, y_far) - 0.05, GRID)
+            if len(grid) < 3:
+                continue
+            fx, x_ok = x.on_grid(grid)
+            differs, ok = np.ones(len(grid), dtype=bool), x_ok
+            for k in (-GRID, 0.0, GRID):      # кадры серий не на одной сетке: соседний — тот же
+                fy, y_ok = y.on_grid(grid + k)
+                d = np.abs(fx.astype(np.int16) - fy.astype(np.int16))
+                differs &= (d > DIFF_PIXEL).mean(axis=(1, 2)) >= DIFF_SHARE
+                ok = ok & y_ok
+            if ok.any():
+                votes.append(differs[ok].mean() >= DIFF_TIME)
+        if debug:
+            debug(f"{'перед началом' if start else 'после конца'} {at:.2f} картинка у серий своя: "
+                  f"{sum(votes)} из {len(votes)}")
+        return bool(votes) and float(np.mean(votes)) >= DIFF_PAIRS[0 if start else 1]
+
+    starts = cuts_of(probe, _span(t_start, True))
+    starts = {i: [c for c in cs if -STD_START_S[0] <= c - t_start <= STD_START_S[1]] for i, cs in starts.items()}
+    if not any(starts.values()):
+        return None
+    ends = cuts_of(probe, _span(t_end, False))
+    ends = {i: [c for c in cs if -STD_END_S[0] <= c - t_end <= STD_END_S[1]] for i, cs in ends.items()}
+    # Длина сверяется внутри серии, там она точна до кадра, а вместе пары серий собираются с
+    # запасом: сдвиг между сериями известен только по звуку.
+    found = sorted((a, b, i) for i in starts.keys() & ends.keys() for a, b in own_pairs(starts[i], ends[i]))
+    groups: list[list[tuple[float, float, int]]] = []
+    for pair in found:
+        if groups and pair[0] - groups[-1][0][0] <= STD_JOIN_S:
+            groups[-1].append(pair)
+        else:
+            groups.append([pair])
+    have = len(starts.keys() & ends.keys())
+    best = None
+    for g in groups:
+        s, e = (float(np.median([p[k] for p in g])) for k in (0, 1))
+        paired = len({i for _, _, i in g})
+        few, many = sorted(sum(any(abs(c - at) <= STD_JOIN_S for c in cs) for cs in cuts.values())
+                           for cuts, at in ((starts, s), (ends, e)))
+        if paired < 2 or many < STD_STRONG * have or few < STD_WEAK * have:
+            continue
+        if (best is None or (paired, few + many) > best[0]) and apart(s, True) and apart(e, False):
+            best = (paired, few + many), s, e
+    if best is None:
+        return None
+    _, s, e = best
+    # Остальные серии — по своим склейкам у найденных границ.
+    rest = [i for i in sorted(members) if i not in probe]
+    if rest:
+        starts.update(cuts_of(rest, (s - 2.5, s + 2.5)))
+        ends.update(cuts_of(rest, (e - 2.5, e + 2.5)))
+    own, half = {}, {}
+    for i, off in members.items():
+        pairs = [(a, b) for a, b in own_pairs(starts.get(i, []), ends.get(i, []))
+                 if abs(a - s) <= 2 * STD_JOIN_S and abs(b - e) <= 2 * STD_JOIN_S]
+        if pairs:
+            a, b = min(pairs, key=lambda p: abs(p[0] - s) + abs(p[1] - e))
+            own[i] = (a + off, b + off)
+            continue
+        near = [min((c for c in cuts.get(i, []) if abs(c - at) <= 2 * STD_JOIN_S),
+                    key=lambda c: abs(c - at), default=None) for cuts, at in ((starts, s), (ends, e))]
+        half[i] = tuple(None if c is None else c + off for c in near)
+    if debug:
+        debug(f"стандартная длина: {s:.2f}-{e:.2f}, своими склейками - серии {sorted(own)}")
+    return s, e, own, half
+
+
+def standard_guess(std, side: str, first: Refined | None = None) -> dict:
+    """Где искать границу сериям, не подтвердившим пару своими склейками → {серия: время}.
+
+    Сначала — своя склейка у этой границы, потом длина: конец — от начала, которое уже
+    сверено (first), начало — от склейки в конце.
+    """
+    s, e, _, half = std
+    out = {}
+    for i, (a, b) in half.items():
+        if side == "start":
+            got = a if a is not None else None if b is None else b - (e - s)
+        elif b is not None:
+            got = b
+        else:
+            got = first.times[i] + (e - s) if first and i in first.times and i not in first.joined else None
+        if got is not None:
+            out[i] = got
+    return out
+
+
 def refine_boundary(members: dict, tau: float, side: str, frames_fn, stop=None,
-                    debug=None, inner_limit: float = 80.0, trusted=()) -> Refined | None:
+                    debug=None, inner_limit: float = 80.0, trusted=(),
+                    fixed: float | None = None, known=None, likely=None) -> Refined | None:
     """Сверяет границу группы по кадрам; параметры — как у _refine.
 
     Под одну и ту же песню картинка у серий бывает разной: начало опенинга
@@ -658,7 +870,9 @@ def refine_boundary(members: dict, tau: float, side: str, frames_fn, stop=None,
     между собой: одна картинка на одном месте песни хотя бы у двух серий — заставка, а
     не сцена (сцена у каждой своя). Граница каждой такой версии сверяется отдельно.
     """
-    out = _refine(members, tau, side, frames_fn, stop, debug, inner_limit, trusted)
+    out = _refine(members, tau, side, frames_fn, stop, debug, inner_limit, trusted, fixed, known, likely)
+    if fixed is not None:
+        return out                        # граница одна на все версии картинки
 
     def depth(i) -> float:
         """На сколько граница серии глубже внутрь заставки, чем звук."""
@@ -735,7 +949,8 @@ def _versions(members: dict, tau: float, side: str, frames_fn, room: float) -> l
 
 
 def _refine(members: dict, tau: float, side: str, frames_fn, stop, debug,
-            inner_limit: float, trusted) -> Refined | None:
+            inner_limit: float, trusted, fixed: float | None = None,
+            known=None, likely=None) -> Refined | None:
     """Сверяет по кадрам границу серий, у которых картинка заставки одна.
 
     members — серия → сдвиг к эталону; tau — граница по звуку во времени эталона;
@@ -750,38 +965,38 @@ def _refine(members: dict, tau: float, side: str, frames_fn, stop, debug,
     чтобы подтвердить и эту, хватает собственной склейки на том же месте. Так
     узнаётся конец заставки в другой раскраске, уходящей в ровный цвет: картинку
     там сравнить не с чем.
+
+    fixed — граница уже известна (`standard_pair`): общую не ищем, только сверяем с ней
+    серии; known — время границы у серий, которые подтвердили её своими склейками; likely —
+    у тех, кому осталось подтвердить её картинкой.
     """
     import numpy as np
     if len(members) < 2:
         return None
     start = side == "start"
     ids = sorted(members)
-    # Проба — серии, разбросанные по всей группе: особенные серии (финал, первая)
-    # обычно стоят рядом, и взятые подряд они оказались бы в пробе большинством.
-    count = min(PROBE, len(ids))
-    probe = sorted({ids[int(round(k * (len(ids) - 1) / max(1, count - 1)))] for k in range(count)})
-    if 0.0 in [members[i] for i in ids]:              # эталон — в пробе обязательно
-        ref = next(i for i in ids if members[i] == 0.0)
-        if ref not in probe:
-            probe[0] = ref
-    else:
-        ref = probe[0]
+    probe, ref = _probe(members)
     tracks = {i: _Track(members[i]) for i in probe}
 
     def fetch(who, lo, hi):
-        # С запасом по краям: первый кадр куска приходит чуть позже запрошенного начала,
-        # и без запаса край окна выглядел бы «картинки нет».
-        res = frames_fn([(i, lo - 0.3 + members[i], hi + 0.3 + members[i]) for i in who])
+        res = frames_fn([_request(i, members[i], lo, hi) for i in who])
         for i, got in zip(who, res):
             if got is not None:
                 tracks[i].add(*got)
 
-    lo, hi = (tau - 3.0, tau + 4.0) if start else (tau - 8.0, tau + 3.0)
+    lo, hi = _span(tau, start)
     lo0, hi0 = lo, hi
     fetch(probe, lo, hi)
     edge = int(round(0.5 / GRID))
-    tau_c = None
-    while True:
+    tau_c = fixed
+    on_black = False                                  # за границей — текст на чёрном, имена свои
+    if fixed is not None:
+        side_grid = np.arange(fixed, hi, GRID) if start else np.arange(lo, fixed, GRID)
+        ref_frames, ref_ok = tracks[ref].on_grid(side_grid)
+        for i in probe:
+            if i != ref:
+                _align(tracks[i], side_grid, ref_frames, ref_ok)
+    while fixed is None:
         if stop and stop():
             return None
         grid = np.arange(lo, hi, GRID)
@@ -837,6 +1052,12 @@ def _refine(members: dict, tau: float, side: str, frames_fn, stop, debug,
         if debug:
             debug(f"окно {lo:.2f}-{hi:.2f}, общая картинка {'с' if start else 'до'} {tau_c:.2f}; "
                   f"поправки {[round(tracks[i].shift, 2) for i in probe]}")
+        if start:
+            q = _black_start(tracks, tau, tau_c)
+            if q is not None:
+                if debug:
+                    debug(f"до общей картинки - текст на чёрном, с {q:.2f}")
+                tau_c, on_black = q, True
         break
 
     # Остальные серии — только вокруг найденной границы.
@@ -859,20 +1080,16 @@ def _refine(members: dict, tau: float, side: str, frames_fn, stop, debug,
     cuts = {i: tr.cuts() for i, tr in tracks.items()}
     have = sum(1 for tr in tracks.values() if len(tr.t))
     need = max(2, int(np.ceil(MAJORITY * have)))
-    flat = sorted((c, i) for i, cs in cuts.items() for c in cs if w_lo <= c <= w_hi)
-    clusters: list[list[tuple[float, int]]] = []
-    for c, i in flat:
-        if clusters and c - clusters[-1][-1][0] <= 0.1:
-            clusters[-1].append((c, i))
-        else:
-            clusters.append([(c, i)])
+    clusters = _cut_clusters({i: [c for c in cs if w_lo <= c <= w_hi] for i, cs in cuts.items()})
     shared = [float(np.median([c for c, _ in cl])) for cl in clusters
               if len({i for _, i in cl}) >= need]
     if debug:
         debug(f"общие склейки у границы: {[round(q, 2) for q in shared]}")
     near = [q for q in shared if abs(q - tau_c) <= 0.3]
     before = [q for q in shared if tau_c - 1.6 <= q < tau_c - 0.3]
-    if near:
+    if fixed is not None or on_black:
+        tau_b, on_cut = tau_c, True
+    elif near:
         tau_b, on_cut = min(near, key=lambda q: abs(q - tau_c)), True
     elif before and not start:
         # План начался общим кадром и разошёлся (пустая карточка, на которой затем
@@ -886,8 +1103,36 @@ def _refine(members: dict, tau: float, side: str, frames_fn, stop, debug,
     med_in, _, _ = _consensus(probe_tracks, inner)
     in_ok = ~np.isnan(med_in).any(axis=(1, 2))
     med_in = np.nan_to_num(med_in).astype(np.uint8)
+    in_black = in_ok & (start and (on_black or black_share(med_in) >= BLACK_SHARE))
     pending = []
+    known, likely = known or {}, likely or {}
+
+    samples = []                          # картинка у известной границы: общая и каждой подтвердившей серии
+    if fixed is not None:
+        near_grid = np.arange(tau_b + 0.1, tau_b + 2.4, GRID) if start else np.arange(tau_b - 2.4, tau_b - 0.1, GRID)
+        med_near, _, _ = _consensus(probe_tracks, near_grid)
+        samples.append((np.nan_to_num(med_near).astype(np.uint8), ~np.isnan(med_near).any(axis=(1, 2))))
+        for j in known:
+            if len(tracks[j].t):
+                kept, tracks[j].shift = tracks[j].shift, known[j] - members[j] - tau_b
+                samples.append(tracks[j].on_grid(near_grid))
+                tracks[j].shift = kept
+
+    def place(i, sure: bool) -> bool:
+        """Ставит границу серии, когда сама граница уже известна; sure — картинка уже сошлась."""
+        guess = likely[i] - members[i] - tau_b if i in likely else tracks[i].shift
+        share, shift = _fit(tracks[i], samples, near_grid, guess if abs(guess) <= 2 * STD_JOIN_S else 0.0)
+        if not sure and share < 0.5:
+            return False
+        out.times[i] = tau_b + shift + members[i]
+        out.snapped.add(i)
+        return True
+
     for i, tr in tracks.items():
+        if i in known:
+            out.times[i] = known[i]
+            out.snapped.add(i)
+            continue
         if not len(tr.t):
             continue                      # кадров серии нет — по картинке о ней сказать нечего
         fr, ok = tr.on_grid(inner)
@@ -901,10 +1146,19 @@ def _refine(members: dict, tau: float, side: str, frames_fn, stop, debug,
             hit = np.zeros(good.shape, dtype=bool)
             hit[good] = _similar(fr[a][good], med_in[b][good])
             same[a] |= hit
+        # Текст на чёрном: имена у серий разные, общее — сам чёрный фон.
+        same |= ok & in_black & (black_share(fr) >= BLACK_SHARE)
         if ok.sum() >= 8 and same[ok].mean() >= 0.5:
+            if fixed is not None:
+                place(i, sure=True)
+                continue
             t = tau_b
             if on_cut:
                 own = [c for c in cuts[i] if abs(c - tau_b) <= 0.2]
+                if not own and start and in_black[:5].all():
+                    # По неподвижному тексту серию к эталону не подогнать — только по
+                    # самой склейке в чёрное.
+                    own = [c for c in tr.blacks() if abs(c - tau_b) <= BLACK_OWN_S]
                 if own:
                     t = min(own, key=lambda c: abs(c - tau_b))
                     out.snapped.add(i)
@@ -927,6 +1181,8 @@ def _refine(members: dict, tau: float, side: str, frames_fn, stop, debug,
     for i in pending:
         if stop and stop():
             break
+        if fixed is not None and place(i, sure=False):
+            continue
         t = _join(tracks[anchor], tracks[i], tau_b, start, inner_limit,
                   lambda lo, hi, i=i: fetch([anchor, i], lo, hi))
         if t is None:
@@ -937,6 +1193,63 @@ def _refine(members: dict, tau: float, side: str, frames_fn, stop, debug,
             out.times[i] = t + tracks[i].shift + members[i]
             out.joined.add(i)
     return out
+
+
+def _black_start(tracks: dict, tau: float, tau_c: float) -> float | None:
+    """Заставка начинается с текста на чёрном, а общая картинка проступает позже → где
+    она началась на самом деле, или None.
+
+    Имена в титрах у серий свои, поэтому общей картинки там нет, но склейка в чёрное у
+    всех на одном месте песни. Серия, у которой сцена сама ушла в затемнение, склейки не
+    даёт — она не за и не против.
+    """
+    import numpy as np
+    if tau_c - tau < 1.0:
+        return None
+    votes = {i: [c for c in tr.blacks() if tau - 0.7 <= c < tau_c - 0.3] for i, tr in tracks.items()}
+
+    def black_at(i, lo, hi) -> bool:
+        t = tracks[i].t - tracks[i].shift
+        f = tracks[i].f[(t >= lo) & (t < hi)]
+        return len(f) > 0 and float((black_share(f) >= BLACK_SHARE).mean()) >= 0.8
+
+    for cl in _cut_clusters(votes):
+        q = float(np.median([c for c, _ in cl]))
+        who = {i for _, i in cl}
+        voters = [i for i, tr in tracks.items() if len(tr.t) and (i in who or not black_at(i, q - 0.15, q - 0.02))]
+        need = max(2, int(np.ceil(MAJORITY * len(voters))))
+        if len(who) >= need and sum(black_at(i, q + 0.1, q + 1.0) for i in who) >= need:
+            return q
+    return None
+
+
+def _fit(track: _Track, refs, grid, guess: float) -> tuple[float, float]:
+    """Насколько картинка серии похожа на образцы и при каком её сдвиге → (сходство, сдвиг).
+
+    guess — сдвиг по склейке самой серии. Он остаётся, если при нём картинка похожа не хуже,
+    чем при любом другом: склейка могла оказаться и не границей, а сменой плана внутри
+    заставки (серия, которая прямо с опенинга начинается, склейки на границе не даёт).
+    Подбирается само сходство, а не разница яркости (`_align`): первые кадры заставки тёмные
+    и мелькают, и наименьшая разница там бывает не на своём месте.
+    """
+    kept = track.shift
+
+    def score(shift: float) -> float:
+        track.shift = shift
+        fr, ok = track.on_grid(grid)
+        shares = [0.0]
+        for ref, ref_ok in refs:
+            # Пустой кадр похож на любой пустой: сравниваем только кадры с рисунком.
+            both = ok & ref_ok & (ref.std(axis=(1, 2)) >= 8.0)
+            if both.sum() >= 25:
+                shares.append(float(_similar(fr[both], ref[both]).mean()))
+        return max(shares)
+
+    steps = int(round(2 * STD_JOIN_S / GRID))
+    best, _, shift = max((score(k * GRID), -abs(k * GRID - guess), k * GRID) for k in range(-steps, steps + 1))
+    own = score(guess)
+    track.shift = kept
+    return (max(best, own), guess) if own >= best - FIT_SLACK else (best, shift)
 
 
 def _is_dark(track: _Track, tau_b: float, start: bool, limit: float) -> bool:

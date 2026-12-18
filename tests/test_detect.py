@@ -470,6 +470,117 @@ def test_versions_of_picture_at_the_end():
         assert 0 <= r.times[i] - (s + 90.0) < 0.045, i
 
 
+def _title(i):
+    """Карточка серии: фон у всех один, а название мелкое — средняя разница кадров ничтожна."""
+    f = _shot("bird").copy()
+    f[13:15, 10 + i:14 + i] = 255
+    return f
+
+
+def _fading(i, t, start, shot):
+    """Сцена серии за полсекунды до start ушла в чёрное: склейки на границе нет."""
+    left = start - t
+    return (shot * min(1.0, max(0.0, (left - 0.3) / 0.8))).astype(np.uint8) if 0 < left < 1.1 else None
+
+
+def _by_standard(season, t_start, t_end):
+    """Обе границы группы так, как их сверяет detect_season."""
+    m = season.members()
+    std = detect.standard_pair(m, t_start, t_end, season.frames_fn)
+    assert std is not None
+    out: list = [None]
+    for k, (tau, side) in enumerate(((t_start, "start"), (t_end, "end"))):
+        out.append(detect.refine_boundary(m, tau, side, season.frames_fn, fixed=std[k],
+                                          known={i: t[k] for i, t in std[2].items()},
+                                          likely=detect.standard_guess(std, side, out[-1])))
+    return out[1:]
+
+
+def test_title_card_looking_the_same_is_not_the_opening():
+    """За опенингом — карточка с названием под общий джингл, и название такое мелкое, что
+    картинка у серий «одна». Конец — там, где прошло 90 с, а не где карточка кончилась."""
+    season = Season([120.0, 133.3, 112.79, 160.08, 122.5, 99.0, 141.5])
+    for i in range(7):
+        season.special[i] = lambda i, t, tau: _title(i) if 90.0 <= tau < 94.8 else None
+    alone = detect.refine_boundary(season.members(), 214.5, "end", season.frames_fn)
+    assert alone.times[0] > 214.0                              # одна картинка карточку не отличает
+    start, end = _by_standard(season, 119.2, 214.5)
+    for i, s in enumerate(season.starts):
+        assert 0 <= start.times[i] - s < 0.045 and 0 <= end.times[i] - (s + 90.0) < 0.045, i
+
+
+def test_standard_length_holds_for_every_picture_of_the_opening():
+    """Часть серий начинает опенинг другой картинкой, а сцена перед ним у двух из них и у
+    одной из обычных ушла в затемнение: граница у всех одна. У последней из них картинка ещё
+    и вступила на 0,2 с раньше — её граница отмерена от конца."""
+    season = Season([100.0, 61.5, 70.3, 128.0, 18.6, 39.7, 36.9, 36.8, 61.8, 36.8, 45.0, 52.0])
+
+    def special(i, t, tau):
+        if i in (5, 8, 9) and (f := _fading(i, t, season.starts[i], _shot(f"ep{i}", int(t // 3.0)))) is not None:
+            return f
+        early = 0.2 if i == 9 else 0.0
+        return _shot("second", int((tau + early) // 0.7)) if i >= 8 and -early <= tau < 9.1 - early else None
+
+    for i in range(12):
+        season.special[i] = special
+    start, end = _by_standard(season, 99.0, 189.6)
+    assert not start.joined and not start.rejected
+    for i, s in enumerate(season.starts):
+        assert abs(start.times[i] - s) < 0.1 and abs(end.times[i] - (s + 90.0)) < 0.1, i
+
+
+def test_cut_inside_the_opening_is_not_taken_for_its_start():
+    """Серия начинается прямо с опенинга, а кончается он наплывом: склеек на границах нет,
+    и ближайшая — смена плана через 0,4 с после начала. Границей она не становится."""
+    season = Season([120.0, 133.3, 112.79, 0.0, 160.08, 122.5, 99.0])
+
+    def special(i, t, tau):
+        if 0 <= tau < 0.4:
+            return _shot("flash")
+        if i == 3 and 90.0 <= tau < 91.0:
+            a = tau - 90.0
+            return (_shot("intro", 44) * (1 - a) + _shot("ep3", int(t // 3.0)) * a).astype(np.uint8)
+        return None
+
+    for i in range(7):
+        season.special[i] = special
+    start, end = _by_standard(season, 119.0, 209.6)
+    for i, s in enumerate(season.starts):
+        assert abs(start.times[i] - s) < 0.1 and abs(end.times[i] - (s + 90.0)) < 0.1, i
+
+
+@pytest.mark.parametrize("length", [87.5, 92.0])
+def test_opening_of_another_length_is_left_to_the_picture(length):
+    season = Season([120.0, 133.3, 112.79, 160.08, 122.5], length=length)
+    assert detect.standard_pair(season.members(), 119.0, 119.5 + length, season.frames_fn) is None
+
+
+def test_scene_under_the_opening_song_is_not_placed_by_length():
+    """Длина сезона известна, но у одной серии под песню идёт сцена: ей граница не ставится."""
+    season = Season([100.0] * 7)
+    season.special[3] = lambda i, t, tau: _shot("scene3", int((t + 1.3) // 3.0))
+    start, _ = _by_standard(season, 99.0, 189.6)
+    assert start.rejected == {3} and 3 not in start.times
+
+
+def test_credits_starting_with_names_on_black():
+    """Титры начинаются склейкой в чёрное с именами (у каждой серии своими), а общая
+    картинка проступает на третьей секунде: начало — склейка в чёрное."""
+    season = Season([100.0, 110.0, 95.0, 130.0, 104.0, 120.0, 99.5])
+
+    def special(i, t, tau):
+        if i == 4 and (f := _fading(i, t, 104.0, _shot(f"ep{i}", int(t // 3.0)))) is not None:
+            return f                                           # сцена сама ушла в затемнение
+        return _card(f"names{i}") if 0 <= tau < 2.8 else None
+
+    for i in range(7):
+        season.special[i] = special
+    r = detect.refine_boundary(season.members(), 98.8, "start", season.frames_fn)
+    assert not r.joined and not r.rejected
+    for i, s in enumerate(season.starts):
+        assert abs(r.times[i] - s) < 0.1, i
+
+
 # ------------------------------------------------- сезон целиком --
 
 class FakeShow:
@@ -685,6 +796,44 @@ def test_detect_season_same_length_for_two_pictures_of_opening():
     for ep, (d, intro, credits) in zip(show.eps, show.spec):
         assert abs(ep.intro.start - intro) < 0.05 and abs(ep.intro.length - 90.0) < 0.05, ep.path.name
         assert "картинка" not in ep.note
+
+
+class FinaleShow(FakeShow):
+    """К обычным сериям — две последние: опенинг у них свой, и общего в нём только 50 с."""
+
+    def __init__(self):
+        super().__init__()
+        rng = np.random.default_rng(31)
+        piece = _noise(rng, int(50.0 * IPS))
+        for k, intro in enumerate((90.0, 120.0)):
+            self.spec.append((640.0, intro, 570.0))
+            self.eps.append(edl.EpisodeEdl.from_path(f"Show.S01E0{k + 6}.mkv", duration=640.0))
+            fp = _noise(rng, int(640.0 * IPS))
+            a, b = int(round(intro * IPS)), int(round(570.0 * IPS))
+            fp[a:a + len(piece)] = _worn(rng, piece)
+            fp[b:b + len(self.credits_fp)] = _worn(rng, self.credits_fp)
+            self.audio.append(fp)
+
+    def frames(self, ep, t0, t1):
+        got, i = super().frames(ep, t0, t1), self.index(ep)
+        if got is None or i < 5:
+            return got
+        times, pics = got[0], got[1].copy()
+        for k, t in enumerate(times):
+            tau = t + 1e-6 - self.spec[i][1]
+            if 0 <= tau < 90.0:
+                pics[k] = _shot("finale", int(tau // 2.0)) if tau < 50.0 else _shot(f"ep{i}", int(t // 3.0))
+        return times, pics
+
+
+def test_piece_of_an_opening_shorter_than_in_the_season_asks_to_look():
+    show = FinaleShow()
+    edl.detect_season(show.eps, "fpcalc", "ffmpeg", fingerprint=show.fingerprint, frames=show.frames)
+    for ep in show.eps[5:]:
+        assert abs(ep.intro.length - 50.0) < 0.1
+        assert ep.check and "интро: 0:50 вместо обычных 1:30 - проверьте" in ep.note
+    for ep in show.eps[:3] + show.eps[4:5]:
+        assert abs(ep.intro.length - 90.0) < 0.05 and not ep.check
 
 
 def test_detect_season_without_video_keeps_sound_bounds():

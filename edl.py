@@ -466,6 +466,7 @@ WIDE_OUTRO = 420.0
 SNAP_START = (0.7, 2.5)       # начало пропуска: до звука, после него
 SNAP_END = (1.0, 0.7)         # конец пропуска: до звука, после него
 TAIL_EXTRA_S = 20.0           # после титров осталось на столько больше обычного — там, похоже, сцена
+SHORT_SHARE = 0.8              # заставка короче этой доли обычной в сезоне — нашёлся только её кусок
 TAIL_SAME_S = 3.0              # остатки серий расходятся не больше чем на столько в обе стороны — одинаковые
 
 
@@ -1024,6 +1025,7 @@ def detect_season(episodes, fpcalc: str, ffmpeg: str, kinds=("intro", "outro"),
 
     # 4. Картинка: сверка границ групп по кадрам.
     refined: dict = {}
+    usual_len: dict = {}           # вид → длина заставки сезона, если она стандартная
     listed: dict = {}
     earlier: dict = {}             # серия → начало титров на чёрном раньше общего звука
     if video:
@@ -1068,10 +1070,27 @@ def detect_season(episodes, fpcalc: str, ffmpeg: str, kinds=("intro", "outro"),
                 f"{'начало' if side == 'start' else 'конец'} - серий {len(g.members)}")
             # Кто подтвердил начало своей картинкой, тому на конце хватит своей склейки.
             first = refined.get((kind, gid, "start")) if side == "end" else None
+            if side == "start" or kind == "recap":
+                seen: dict = {}                    # кадры группы: поиск пары и сверка просят одни и те же
+
+                def frames_of(reqs, seen=seen):
+                    new = [r for r in reqs if r not in seen]
+                    seen.update(zip(new, frames_fn(new) if new else ()))
+                    return [seen[r] for r in reqs]
+
+                # Заставка стандартной длины от склейки до склейки — тогда границы известны,
+                # и картинка только проверяет, что у серии заставка на месте.
+                std = detect.standard_pair(g.members, g.start, g.end, frames_of) if kind != "recap" else None
+            at = 0 if side == "start" else 1
             refined[(kind, gid, side)] = detect.refine_boundary(
-                g.members, g.start if side == "start" else g.end, side, frames_fn, stop=stop,
+                g.members, g.start if side == "start" else g.end, side, frames_of, stop=stop,
                 inner_limit=max(10.0, min(80.0, g.length - 5.0)),
-                trusted=set(first.times) - first.joined if first else ())
+                trusted=set(first.times) - first.joined if first else (),
+                fixed=std[at] if std else None,
+                known={i: t[at] for i, t in std[2].items()} if std else None,
+                likely=detect.standard_guess(std, side, first) if std else None)
+            if std:
+                usual_len[kind] = std[1] - std[0]
 
         def keyframes_fn(e, t0, t1):
             t0 = max(0.0, t0)
@@ -1256,6 +1275,11 @@ def detect_season(episodes, fpcalc: str, ffmpeg: str, kinds=("intro", "outro"),
                     notes[key].append(missing(kind, key))
                     continue
                 if any(not _quiet(w) for w in why):
+                    eps[key].check = True
+                if not why and end - start < SHORT_SHARE * usual_len.get(kind, 0.0):
+                    # Общим у этих серий оказался только кусок: опенинг финала идёт
+                    # поверх сцен, и звук в них у каждой свой.
+                    why.append(f"{_clock(end - start)} вместо обычных {_clock(usual_len[kind])} - проверьте")
                     eps[key].check = True
                 if moved:
                     why.insert(0, "начало по картинке - текст на чёрном идёт раньше общего звука")
