@@ -32,7 +32,8 @@ class FakeAutopilot:
         return "Скачиваю"
 
     def replaced_by(self, pages, h):
-        return None
+        # Новая версия раздачи, что качается (`updates`), — старая есть; иначе нет.
+        return "old" if h in getattr(self, "updates", set()) else None
 
     def present(self):
         return getattr(self, "hashes", set())
@@ -218,6 +219,37 @@ def test_pinned_release_only_and_reports_new_episodes(env):
     w.unpin(item.id)
     w.tick(now=10 ** 9 + 1)
     assert item.offer[0]["hash"] == "o" * 40      # снова лучшие
+
+
+def test_pinned_release_new_version_when_season_already_complete(env):
+    # Новая озвучка вышла не вся: своя раздача - серии 1-4, остальные докачаны другой
+    # раздачей, в медиатеке весь сезон. О новой версии своей раздачи слежение сообщает.
+    state, w, bot, ap = env
+    state["title"] = _title(last=(2, 10), nxt=(0, 0, ""))
+    state["have"] = {1: 9, 2: 10}
+    mine = _rel("m", [1, 4, 10])
+    state["releases"] = [mine]
+    ap.hashes = {mine.hash}
+    item = w.pin_release(library.TV, 5, "Тёмная материя (2024)", "", 1,
+                         ["http://rutor.info/t/m"], mine.title)
+    w.tick(now=10 ** 9)
+    assert item.offer == [] and bot.sent == []
+    assert item.status == ("сезон 2: все вышедшие серии (10) уже есть - сообщу, когда в "
+                           "вашей раздаче прибавятся серии")
+    new = _rel("n", [1, 6, 10])
+    new.trackers = [["rutor", "http://rutor.info/t/m"]]
+    state["releases"], ap.updates = [new], {new.hash}
+    w.check_now()
+    w.tick(now=10 ** 9 + 1)
+    assert [o["hash"] for o in item.offer] == ["n" * 40]
+    assert item.status == "сезон 2: новая версия вашей раздачи - 6 сер."
+    assert len(bot.sent) == 1 and bot.sent[0][1][0][0][0].startswith("Обновить: ")
+    # Своей раздачи в qBittorrent нет — предлагать нечего: сезон в медиатеке весь.
+    ap.updates, ap.hashes = set(), set()
+    w.check_now()
+    w.tick(now=10 ** 9 + 2)
+    assert item.offer == [] and item.status == "сезон 2: все вышедшие серии (10) уже есть"
+    assert len(bot.sent) == 1
 
 
 def test_conditions_quality_and_voice(env):

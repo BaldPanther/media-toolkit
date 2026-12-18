@@ -15,7 +15,9 @@
 
 Условия у каждого тайтла: качество («только 4K» — фильм в Full HD уже есть, жду
 4K) и озвучка. Или своя раздача (`pin`): слежение смотрит только её страницу на
-трекере и сообщает, когда в ней прибавились серии, — остальные не предлагает.
+трекере и сообщает, когда в ней прибавились серии, — остальные не предлагает. Серии
+сезона в медиатеке уже все (часть — из другой раздачи) — сообщает о новой версии
+своей раздачи, что качается в qBittorrent.
 
 Об одном и том же событии бот пишет один раз (`notified`). Качает программа
 только по кнопке — сама ничего не добавляет.
@@ -293,7 +295,10 @@ class Watcher:
             w.status, w.offer = "ещё не начался", []
             return
         if have.get(number, 0) >= title.aired(number):
-            w.status, w.offer = f"сезон {number}: все вышедшие серии ({episode}) уже есть", []
+            if w.pin:
+                self._pinned_update(w, title, number, min_size)
+            else:
+                w.status, w.offer = f"сезон {number}: все вышедшие серии ({episode}) уже есть", []
             return
         found = self._offer(w, title, [number], full=False, more_than=have.get(number, 0),
                             min_size=min_size)
@@ -310,6 +315,26 @@ class Watcher:
         self._event(w, f"episode:{number}:{top['episodes']}{key}",
                     f"🆕 <b>{telegram.esc(w.title)}</b>: сезон {number}, {where} уже "
                     f"{top['episodes']} сер. (у вас {have.get(number, 0)}){voice}", self._buttons(w))
+
+    def _pinned_update(self, w: Watch, title, number: int, min_size: int = 0) -> None:
+        """Своя раздача, а серии сезона в медиатеке уже все: новая озвучка вышла не
+        вся, остальные серии взяты из другой раздачи. Ждём новую версию своей раздачи
+        (с той же страницы, что качается в qBittorrent) — сообщить и предложить
+        «Обновить». Её серии, которые уже лежат в медиатеке, автоматика не тронет:
+        заменить их — удалить из медиатеки и «Обновить»."""
+        episode = title.last_aired[1]
+        self._offer(w, title, [number], full=False, min_size=min_size)
+        waiting = self.only_in_qbit
+        w.offer = [o for o in w.offer if self.is_update(o)]
+        if not w.offer:
+            w.status = (f"сезон {number}: все вышедшие серии ({episode}) уже есть"
+                        + (" - сообщу, когда в вашей раздаче прибавятся серии" if waiting else ""))
+            return
+        top = w.offer[0]
+        w.status = f"сезон {number}: новая версия вашей раздачи - {top['episodes']} сер."
+        self._event(w, f"episode:{number}:{top['episodes']}",
+                    f"🆕 <b>{telegram.esc(w.title)}</b>: сезон {number}, новая версия вашей "
+                    f"раздачи - {top['episodes']} сер.", self._buttons(w))
 
     def _check_movie(self, w: Watch, title, owned: bool, min_size: int = 0) -> None:
         if owned and not (w.quality or w.voice or w.pin or w.bigger):
