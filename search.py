@@ -241,6 +241,9 @@ class Season:
     year: int | None
     # Сезон вышел частями с перерывом (`_season_parts`): [(серий, год), …]; одна часть — [].
     parts: list = field(default_factory=list)
+    # Названия сезона в TMDb, русское и английское: «R2», «Stone Wars», «Каменные войны»
+    # (`named_season`). Безликие «Season 2», «Сезон 2» — тоже здесь, их отсеет сравнение.
+    names: list = field(default_factory=list)
 
 
 @dataclass
@@ -334,6 +337,8 @@ def title_info(kind: str, tmdb_id: int, api_key: str) -> Title:
     t.specials = _specials(d.get("season/0") or {}, tmdb_id, api_key)
     nb = t.numbering = numbering.load(d, tmdb_id, api_key)
     t.seasons = [Season(s.season, s.count, s.year) for s in nb.spans]
+    if not nb.grouped:
+        _season_names(t, d, api_key)
     _season_parts(t, api_key)
     last, nxt = d.get("last_episode_to_air") or {}, d.get("next_episode_to_air") or {}
     if last.get("season_number"):
@@ -349,7 +354,24 @@ def title_info(kind: str, tmdb_id: int, api_key: str) -> Title:
     return t
 
 
-PART_GAP = 28           # дней без новых серий: дольше — следующая часть сезона
+def _season_names(t: Title, details: dict, api_key: str) -> None:
+    """Названия сезонов (`Season.names`): русские — из карточки `tmdb.titles`, английские —
+    отдельным запросом: у Code Geass по-русски «Сезон 2», а «R2» есть только
+    по-английски. Только у нумерации без группы — там сезон трекеров и есть сезон TMDb.
+    TMDb не ответил — одни русские."""
+    lists = [details.get("seasons") or []]
+    try:
+        lists.append(tmdb.tv_seasons(t.tmdb_id, api_key))
+    except net.NetError:
+        pass
+    for raw in (s for lst in lists for s in lst):
+        number, name = raw.get("season_number"), str(raw.get("name") or "").strip()
+        season = t.season(number) if isinstance(number, int) else None
+        if season is not None and name and name not in season.names:
+            season.names.append(name)
+
+
+PART_GAP = 28          # дней без новых серий: дольше — следующая часть сезона
 PART_MIN_SEASON = 16    # серий: сезон короче на части не делится
 
 
@@ -607,6 +629,60 @@ def sequel_season(text: str, names, seasons) -> int | None:
             if n >= 2 and n in have:
                 found.add(n)
     return found.pop() if len(found) == 1 else None
+
+
+# Слова безликого названия сезона: «Season 2», «2nd Season», «Сезон 2», «Part 2».
+_PLAIN_SEASON = {"season", "сезон", "part", "часть", "cour", "specials", "special",
+                 "спецматериалы", "спецвыпуски"}
+
+
+def _name_words(text: str) -> list[str]:
+    return re.findall(r"[^\W_]+", (text or "").casefold().replace("ё", "е"))
+
+
+def _plain_season_name(words) -> bool:
+    """Название сезона ничего не говорит: только «Season 2», «2nd Season», «II». Число за
+    названием тайтла разбирает `sequel_season` — со своими оговорками про серии и год."""
+    return all(w in _PLAIN_SEASON or w.isdigit() or w in _ROMAN or w == "i"
+               or re.fullmatch(r"\d+(?:st|nd|rd|th)", w) for w in words)
+
+
+def named_season(text: str, names, seasons) -> int | None:
+    """Сезон по его названию в TMDb сразу за названием тайтла. Так пишут и AniLiberty, и
+    трекеры: «Code Geass: Hangyaku no Lelouch R2» — 2-й сезон Code Geass в TMDb так и
+    называется, «R2»; «Dr. Stone: Stone Wars», «Durarara!! x2», «Доктор Стоун: Каменные
+    войны».
+
+    `names` — названия тайтла, `seasons` — его сезоны с названиями (`Season.names`).
+    Название тайтла в начале названия сезона («Sword Art Online Alicization») не в счёт,
+    безликое название («Season 2», «Сезон 2», «Overlord II») — тоже. Подходят несколько
+    сезонов — побеждает самое длинное название («Alicization: War of Underworld», а не
+    «Alicization»); поровну — None («R1 + R2» — раздача двух сезонов)."""
+    text = (text or "").casefold().replace("ё", "е")
+    titles = sorted((w for w in map(_name_words, names) if w), key=len, reverse=True)
+    best: dict[int, int] = {}
+    for season in seasons:
+        for name in season.names:
+            words = _name_words(name)
+            prefix = next((t for t in titles if words[:len(t)] == t), [])
+            words = words[len(prefix):]
+            if len("".join(words)) < 2 or _plain_season_name(words):
+                continue
+            tail = r"[\W_]+".join(map(re.escape, words))
+            for t in titles:
+                head = r"[\W_]+".join(map(re.escape, t))
+                if re.search(rf"(?<![^\W_]){head}[\W_]+{tail}(?![^\W_])", text):
+                    best[season.number] = max(best.get(season.number, 0), len(words))
+    top = max(best.values(), default=0)
+    hits = [n for n, size in best.items() if size == top]
+    return hits[0] if len(hits) == 1 else None
+
+
+def release_season(text: str, title: Title) -> int | None:
+    """Сезон раздачи, у которой нет пометки сезона, — по её названию: числом за названием
+    тайтла (`sequel_season`) или названием сезона в TMDb (`named_season`)."""
+    return (sequel_season(text, title.names, [s.number for s in title.seasons])
+            or named_season(text, title.names, title.seasons))
 
 
 def russian(rel: Release) -> bool:
@@ -1456,11 +1532,10 @@ def find(title: Title, sources=None, log=None, seasons=(), failed=None) -> list[
         failed.extend(source_name(s) for s, part in zip(queried, parts) if part is None)
     items = [r for part in parts if part for r in part]
     aniliberty_current(items)
-    numbers = [s.number for s in title.seasons]
     for r in items:
         r.seeds_at = r.seeds_at or r.updated
         if title.kind == library.TV and not r.seasons:
-            n = sequel_season(r.title, title.names, numbers)
+            n = release_season(r.title, title)
             r.seasons = [n] if n else _part_season(r, title)
     # Живость — только у подходящих тайтлу (тип, год): остальные jac.red нашёл по
     # созвучию, их не покажут.

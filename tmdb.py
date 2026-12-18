@@ -106,6 +106,12 @@ def titles(kind: str, tmdb_id: int, api_key: str, language: str = "ru-RU") -> di
                  append_to_response=append) or {}
 
 
+def tv_seasons(tv_id: int, api_key: str, language: str = "en-US") -> list[dict]:
+    """Список сезонов сериала без прочего (номер, название, число серий) — лёгкий
+    запрос: названия сезонов на языке, которого нет в карточке `titles`."""
+    return (_call(f"/tv/{tv_id}", api_key, language=language) or {}).get("seasons") or []
+
+
 def season(tv_id: int, number: int, api_key: str, language: str = "en-US") -> dict:
     """Сезон целиком со списком серий. Сезон 0 — спецвыпуски (папка Specials)."""
     return _call(f"/tv/{tv_id}/season/{number}", api_key, language=language) or {}

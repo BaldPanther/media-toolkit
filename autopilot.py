@@ -801,7 +801,12 @@ class Autopilot:
             self._fail(item, f"не разложено видео - {why}; разложите на вкладке «Медиатека»")
             return
         item.status, item.error = DONE, ""
-        item.note = "; ".join(plan.warnings)
+        # Все серии раздачи уже лежат в медиатеке — она «разложена», но не качает ничего:
+        # сказать прямо, иначе выглядит как зависшая (или сезон опознан не тот).
+        notes = list(plan.warnings)
+        if owned and owned == sum(r.what == "video" for r in plan.rows):
+            notes.append("все серии уже есть в медиатеке - ничего не качается")
+        item.note = "; ".join(notes)
         if plan.zero_shifted:
             self.log(f"Автоматика: {item.title} - в раздаче счёт серий с 00, номера сдвинуты "
                      f"на 1 (сезон {', '.join(map(str, plan.zero_shifted))})")
@@ -820,15 +825,16 @@ class Autopilot:
         return library.parse_episodes(video)[0] is not None or video.parent in scan.season_dirs
 
     def _torrent_season(self, item: Item, scan, pack, tmdb_id: int, meta) -> int | None:
-        """Сезон раздачи одного сезона: из поиска, пометкой в названии («[S02]», «ТВ-2»)
-        или числом за названием тайтла («Cyberpunk: Edgerunners 2» у AniLiberty, у
-        раздачи, добавленной мимо поиска). Нужен, только если у какой-то серии сезон не
-        написан — иначе названия у TMDb не спрашиваются. Несколько сезонов — None."""
+        """Сезон раздачи одного сезона: из поиска, пометкой в названии («[S02]», «ТВ-2»),
+        числом за названием тайтла («Cyberpunk: Edgerunners 2» у AniLiberty, у раздачи,
+        добавленной мимо поиска) или названием сезона в TMDb («Code Geass: Hangyaku no
+        Lelouch R2»). Нужен, только если у какой-то серии сезон не написан — иначе
+        названия у TMDb не спрашиваются. Несколько сезонов — None."""
         seasons = item.seasons or search.parse_title(item.name).get("seasons", [])
         if not seasons and any(v not in pack and scan.episodes_of(v)[1]
                                and not self._explicit_season(scan, v) for v in scan.videos):
             title = search.title_info(library.TV, tmdb_id, meta.tmdb_key)
-            n = search.sequel_season(item.name, title.names, [s.number for s in title.seasons])
+            n = search.release_season(item.name, title)
             seasons = [n] if n else []
         return seasons[0] if len(seasons) == 1 else None
 

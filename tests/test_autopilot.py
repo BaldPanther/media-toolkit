@@ -232,6 +232,23 @@ def test_episodes_already_in_library_are_not_downloaded(env):
     assert [new for _, new in fake.renamed] == ["Show (2026)/Season 01/Show - S01E02 - Ep 2.mkv"]
     assert have.read_bytes() == b"old"
     assert ("start", "h1") in fake.events and not item.hold
+    assert item.note == ""                                  # вторая серия качается
+
+
+def test_all_episodes_already_in_library_said_in_note(env):
+    tv, fake, _ = env
+    for n in (1, 2):
+        have = tv / "Show (2026)" / "Season 01" / f"Show - S01E0{n} - Э{n}.mkv"
+        have.parent.mkdir(parents=True, exist_ok=True)
+        have.write_bytes(b"old")
+    fake.add("h1", {"Other.S01/Other.S01E01.mkv": 100, "Other.S01/Other.S01E02.mkv": 100})
+    ap = autopilot.Autopilot()
+    ap.expect("h1", library.TV, 1, "Other S01", hold=True)
+    ap.tick()
+    item = ap.items["h1"]
+    assert item.status == autopilot.DONE, item.error
+    assert fake.priorities == [("h1", [0, 1], 0)] and fake.renamed == []
+    assert item.note == "все серии уже есть в медиатеке - ничего не качается"
 
 
 def test_flat_sequel_torrent_goes_to_its_season_not_first(env, monkeypatch):
@@ -265,6 +282,38 @@ def test_flat_sequel_torrent_goes_to_its_season_not_first(env, monkeypatch):
     ap.tick()
     assert fake.priorities == [("ani", [0, 1], 1)] and ap.items["ani"].status == autopilot.DONE
     assert not ap.items["ani"].redo
+
+
+def test_torrent_season_by_tmdb_season_name(env, monkeypatch):
+    # Code Geass: сезоны в TMDb называются «R1» и «R2», раздача AniLiberty второго —
+    # «… Lelouch R2 / 2008 / [1-14]», файлы «…_R2_[01]_[HEVC].mkv», сезона в цифрах нет.
+    # Первый сезон уже лежит: раньше раздача уходила в него, обе серии «уже есть», и
+    # не скачивалось ничего.
+    tv, fake, hits = env
+    hits.clear()
+    for n in (1, 2):
+        have = tv / "Show (2026)" / "Season 01" / f"Show - S01E0{n} - Э{n}.mkv"
+        have.parent.mkdir(parents=True, exist_ok=True)
+        have.write_bytes(b"old")
+    monkeypatch.setattr(search, "title_info", lambda kind, tmdb_id, key: search.Title(
+        kind, tmdb_id, "Шоу", 2026, names=["Шоу", "Show"],
+        seasons=[search.Season(1, 2, 2026, names=["Сезон 1", "R1"]),
+                 search.Season(2, 2, 2028, names=["Сезон 2", "R2"])]))
+    info = _info()
+    for n in (1, 2):
+        info.episodes[(2, n)] = metadata.EpisodeInfo(2, n, title=f"Э2{n}", title_en=f"Ep 2x{n}")
+    monkeypatch.setattr(metadata, "fetch", lambda kind, tmdb_id, s, **kw: info)
+    root = "Show R2 - AniLiberty [BDRip 1080p HEVC]"
+    fake.add("r2", {f"{root}/Show_R2_[0{n}]_[HEVC].mkv": 100 for n in (1, 2)})
+    ap = autopilot.Autopilot()
+    ap.expect("r2", library.TV, 1, "Шоу R2 / Show R2 / 2028 / [BDRip 1080p][HEVC][1-2]", hold=True)
+    ap.tick()
+    item = ap.items["r2"]
+    assert item.status == autopilot.DONE, item.error
+    assert getattr(fake, "priorities", []) == [] and item.note == ""
+    assert sorted(new for _, new in fake.renamed) == [
+        "Show (2026)/Season 02/Show - S02E01 - Ep 2x1.mkv",
+        "Show (2026)/Season 02/Show - S02E02 - Ep 2x2.mkv"]
 
 
 @pytest.mark.parametrize("numbers", [(1, 2), (3, 4)])

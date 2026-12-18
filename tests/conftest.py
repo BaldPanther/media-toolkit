@@ -30,6 +30,8 @@ def _no_tvmaze(monkeypatch):
 
 @pytest.fixture(autouse=True)
 def _no_aniliberty(monkeypatch):
-    """API AniLiberty и сезоны TMDb со списками серий — без сети: будто не ответили."""
+    """API AniLiberty, сезоны TMDb со списками серий и английские названия сезонов — без
+    сети: будто не ответили."""
     monkeypatch.setattr(search, "_aniliberty_torrents", lambda alias: [])
     monkeypatch.setattr(tmdb, "seasons", lambda tv_id, numbers, api_key: {})
+    monkeypatch.setattr(tmdb, "tv_seasons", lambda tv_id, api_key: [])

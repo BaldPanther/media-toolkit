@@ -260,6 +260,53 @@ def test_sequel_season_number_right_after_title():
     assert search.sequel_season("[Group] Cyberpunk Edgerunners 2 - 01 (1080p).mkv", names, seasons) == 2
 
 
+def test_named_season_by_tmdb_season_name_right_after_title():
+    geass = ["Код Гиас: Восставший Лелуш", "Code Geass: Lelouch of the Rebellion",
+             "Code Geass: Hangyaku no Lelouch"]
+    seasons = [search.Season(1, 25, 2006, names=["Сезон 1", "R1"]),
+               search.Season(2, 25, 2008, names=["Сезон 2", "R2"])]
+    # AniLiberty: «R2» за ромадзи, в названии раздачи, папки и файла.
+    assert search.named_season("Код Гиасс: Восстание Лелуша R2 — новый дубляж / Code Geass: "
+                               "Hangyaku no Lelouch R2 / 2008 / [BDRip 1080p][HEVC][1-14]",
+                               geass, seasons) == 2
+    assert search.named_season("Code Geass Hangyaku no Lelouch R2 - AniLiberty [BDRip 1080p HEVC]",
+                               geass, seasons) == 2
+    assert search.named_season("Code_Geass_Hangyaku_no_Lelouch_R2_[01]_[HEVC].mkv", geass, seasons) == 2
+    assert search.named_season("Code Geass: Hangyaku no Lelouch R1 / 2006", geass, seasons) == 1
+    # Без сезона, два сезона, «R2» не за названием, безликое «Сезон 2» — не сезон по имени.
+    assert search.named_season("Code Geass: Hangyaku no Lelouch / 2006 / [1-25]", geass, seasons) is None
+    assert search.named_season("Code Geass: Hangyaku no Lelouch R1 + Code Geass: Hangyaku no "
+                               "Lelouch R2", geass, seasons) is None
+    assert search.named_season("Code Geass [R2-D2 rip]", geass, seasons) is None
+    assert search.named_season("Код Гиас: Восставший Лелуш Сезон 2", geass, seasons) is None
+
+    stone = ["Доктор Стоун", "Dr. STONE"]
+    seasons = [search.Season(1, 24, 2019, names=["Сезон 1", "Season 1"]),
+               search.Season(2, 11, 2021, names=["Каменные войны", "Stone Wars"]),
+               search.Season(3, 22, 2023, names=["Новый Свет", "New World"])]
+    assert search.named_season("Доктор Стоун: Каменные войны / Dr. Stone: Stone Wars / 2021 / "
+                               "[WEB-DL 1080p][1-11]", stone, seasons) == 2
+    assert search.named_season("Доктор Стоун: Новый Свет / 2023", stone, seasons) == 3
+
+    # Название тайтла в начале названия сезона не в счёт; из двух подходящих — длиннее.
+    sao = ["Sword Art Online", "Мастера меча онлайн"]
+    seasons = [search.Season(1, 25, 2012, names=["Sword Art Online"]),
+               search.Season(2, 24, 2014, names=["Sword Art Online II"]),
+               search.Season(3, 24, 2018, names=["Sword Art Online Alicization"]),
+               search.Season(4, 23, 2019, names=["Sword Art Online Alicization: War of Underworld"])]
+    assert search.named_season("Sword Art Online: Alicization [1-24]", sao, seasons) == 3
+    assert search.named_season("Sword Art Online: Alicization - War of Underworld [1-23]",
+                               sao, seasons) == 4
+    # «II» — число за названием: его разбирает sequel_season, не это.
+    assert search.named_season("Sword Art Online II [1-24]", sao, seasons) is None
+    assert search.named_season("Sword Art Online [1-25]", sao, seasons) is None
+
+    title = search.Title(library.TV, 31724, "Код Гиас", 2006, names=geass, seasons=[
+        search.Season(1, 25, 2006, names=["R1"]), search.Season(2, 25, 2008, names=["R2"])])
+    assert search.release_season("Code Geass: Hangyaku no Lelouch R2 / 2008", title) == 2
+    assert search.release_season("Code Geass: Hangyaku no Lelouch 2 / 2008", title) == 2
+
+
 def test_find_gives_aniliberty_season_and_drops_its_old_versions(monkeypatch):
     def ani(eps, h, codec="HEVC", sid=10, year=2026, sequel=" 2"):
         item = _item("aniliberty", f"Тёмная материя{sequel} / Dark Matter{sequel} / {year} / "
@@ -1070,6 +1117,29 @@ def test_title_names_include_romaji(monkeypatch):
     t = search.title_info(library.TV, 220542, "k")
     assert t.names == ["Монолог фармацевта", "薬屋のひとりごと", "The Apothecary Diaries",
                        "Kusuriya no Hitorigoto", "Записки аптекаря"]
+
+
+def test_title_season_names_russian_and_english(monkeypatch):
+    import net
+    import tmdb
+    monkeypatch.setattr(tmdb, "titles", lambda kind, tid, key: {
+        "name": "Код Гиас: Восставший Лелуш", "first_air_date": "2006-10-05",
+        "seasons": [{"season_number": 0, "name": "Спецматериалы", "episode_count": 44},
+                    {"season_number": 1, "name": "Сезон 1", "episode_count": 25, "air_date": "2006-10-05"},
+                    {"season_number": 2, "name": "Сезон 2", "episode_count": 25, "air_date": "2008-04-06"}]})
+    monkeypatch.setattr(tmdb, "episode_groups", lambda tid, key: [])
+    monkeypatch.setattr(tmdb, "tv_seasons", lambda tid, key: [
+        {"season_number": 0, "name": "Specials"}, {"season_number": 1, "name": "R1"},
+        {"season_number": 2, "name": "R2"}])
+    t = search.title_info(library.TV, 31724, "k")
+    assert [s.names for s in t.seasons] == [["Сезон 1", "R1"], ["Сезон 2", "R2"]]
+
+    # Английские не пришли — остаются русские, сезоны на месте.
+    def offline(tid, key):
+        raise net.NetError("Сеть: нет")
+    monkeypatch.setattr(tmdb, "tv_seasons", offline)
+    t = search.title_info(library.TV, 31724, "k")
+    assert [s.names for s in t.seasons] == [["Сезон 1"], ["Сезон 2"]]
 
 
 def test_ukrainian_release_is_not_russian():
