@@ -518,3 +518,49 @@ def test_separate_choice_shows_nfo_collection_change(env, monkeypatch, tmp_path)
     rows = [r for r in _tab(c)["rows"] if r["kind"] != "nochange"]
     assert [(r["next"], r["status"]) for r in rows] == [
         (str(Path("Deadpool & Wolverine (2024)") / "movie.nfo"), "уберётся коллекция")]
+
+
+def test_separate_movie_later_joins_existing_collection(env, monkeypatch, tmp_path):
+    # Deadpool & Wolverine разложен отдельно (в .nfo коллекции нет), потом скачались
+    # Deadpool и Deadpool 2 — в папку коллекции. Галка «В коллекцию» у разложенного
+    # фильма: он переезжает к ним, а в его movie.nfo дописывается коллекция.
+    st, c, raw, hits = env
+    movies = tmp_path / "movies"
+    root = movies / "Deadpool & Wolverine (2024)"
+    root.mkdir(parents=True)
+    (root / "Deadpool & Wolverine (2024).mkv").write_bytes(b"x")
+    (root / "movie.nfo").write_text('<movie><uniqueid type="tmdb">533535</uniqueid></movie>',
+                                    encoding="utf-8")
+    other = movies / "Deadpool Collection" / "Deadpool (2016)"
+    other.mkdir(parents=True)
+    (other / "movie.nfo").write_text('<movie><uniqueid type="tmdb">293660</uniqueid>'
+                                     '<set><name>Deadpool Collection</name></set></movie>',
+                                     encoding="utf-8")
+    c.post("/api/settings", json={"meta": {"movies_roots": [str(movies)]}})
+    metaconf.set_in_collection(library.MOVIE, 533535, False)
+    hits[:] = [metadata.SearchHit(library.MOVIE, 533535, "Deadpool & Wolverine", 2024)]
+
+    def fetch(kind, tmdb_id, s, **kw):
+        info = metadata.MediaInfo(kind=library.MOVIE, tmdb_id=533535, title="Дэдпул и Росомаха",
+                                  title_en="Deadpool & Wolverine", year=2024,
+                                  set_name="Deadpool Collection")
+        info.set_off = not metaconf.in_collection(metaconf.load_settings(), kind, tmdb_id)
+        return info
+
+    monkeypatch.setattr(metadata, "fetch", fetch)
+    c.post("/api/path", json={"path": str(root)})
+    c.post("/api/library/find", json={"kind": "movie"})
+    st.jobs.wait()
+    assert [r for r in _tab(c)["rows"] if r["kind"] != "nochange"] == []     # отдельно: всё на месте
+    c.post("/api/library/collection", json={"on": True})
+    rows = {r["next"].replace("\\", "/"): r["status"] for r in _tab(c)["rows"] if r["kind"] != "nochange"}
+    target = "Deadpool Collection/Deadpool & Wolverine (2024)"
+    assert rows[f"{target}/Deadpool & Wolverine (2024).mkv"] == "перемещение"
+    assert "допишется коллекция" in rows.values()
+    c.post("/api/library/apply", json={"answers": {"apply": True}})
+    assert st.jobs.wait() and st.jobs.last.status == "done", st.jobs.last.error
+    moved = movies / target
+    assert (moved / "Deadpool & Wolverine (2024).mkv").is_file() and not root.exists()
+    import nfo
+    assert nfo.read_set_name(moved / "movie.nfo") == "Deadpool Collection"
+    assert nfo.read_tmdb_id(moved / "movie.nfo") == 533535
