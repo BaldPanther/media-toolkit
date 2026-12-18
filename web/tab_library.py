@@ -5,6 +5,7 @@
 """
 from __future__ import annotations
 
+import os
 from pathlib import Path
 
 from flask import Blueprint, abort, current_app, jsonify, send_file
@@ -422,6 +423,14 @@ class LibraryTab:
                 return True
         return path.exists()
 
+    def _current(self, dest: Path) -> Path | None:
+        """Файл, который после «Применить» окажется в `dest`, — где он сейчас: там же
+        или там, откуда его перенесёт план."""
+        if dest.exists():
+            return dest
+        return next((r.src for r in self.plan.rows if r.dst is not None and r.src is not None
+                     and library.norm(r.dst) == library.norm(dest) and r.src.exists()), None)
+
     def _write_row(self, dest: Path, base: Path, policy: str, exists: bool | None = None):
         if exists is None:
             exists = self._will_exist(dest)
@@ -460,10 +469,18 @@ class LibraryTab:
         if self.plan is None or self.info is None:
             return []
         policy = self.settings.existing_policy
-        base = self.plan.root.parent
+        base = self._base()
         rows = []
         name = "movie.nfo" if self.info.kind == library.MOVIE else "tvshow.nfo"
-        rows.append(self._write_row(self.plan.root / name, base, policy))
+        row = self._write_row(self.plan.root / name, base, policy)
+        if row[3] == "nochange":
+            # Лежащий movie.nfo не переписывается, но коллекция в нём следует выбору
+            # «в коллекцию / отдельно» (`arrange.set_fix`).
+            fix = arrange.set_fix(self._current(self.plan.root / name), self.info)
+            if fix:
+                row = (row[0], row[1], "уберётся коллекция" if fix == arrange.SET_REMOVE
+                       else "допишется коллекция", "change")
+        rows.append(row)
         if self.info.kind == library.TV:
             episodes = [r for r in self.plan.rows
                         if r.what == "video" and r.dst is not None
@@ -489,17 +506,29 @@ class LibraryTab:
         return (self.settings.junk_action == metaconf.JUNK_DELETE
                 and library.send_to_trash_available())
 
+    def _base(self) -> Path:
+        """От какой папки показывать пути плана: над папкой тайтла. Раскладка уводит
+        фильм в папку коллекции или из неё — на уровень выше, иначе папки коллекции в
+        «Станет» не видно."""
+        base = self.plan.root.parent
+        sources = [str(r.src.parent) for r in self.plan.rows if r.src is not None]
+        try:
+            common = Path(os.path.commonpath([str(base)] + sources)) if sources else base
+        except ValueError:                  # разные диски Windows
+            return base
+        return common if common == base.parent else base
+
     def _dst_text(self, row: library.Row) -> str:
         """Что показать в «Станет». У мусора при галке «удалять» — «удалить»,
         кроме файлов раздачи: удалённый qBittorrent скачал бы заново."""
         if row.what == "junk" and row.selected and self.delete_junk() and not self.owned(row.src):
             return "удалить"
-        return _rel(row.dst, self.plan.root.parent)
+        return _rel(row.dst, self._base())
 
     def plan_rows(self) -> tuple[list[dict], str]:
         if self.plan is None:
             return [], ""
-        base = self.plan.root.parent
+        base = self._base()
         rows = []
         for i, row in enumerate(self.plan.rows):
             rows.append({
@@ -548,6 +577,9 @@ class LibraryTab:
                       "episodes": len(info.episodes)} if info else None),
             "name_choice": self.name_choice(),
             "name_choices": [[k, label] for k, (label, _) in NAME_CHOICES.items()],
+            # Коллекция TMDb фильма и выбор «в коллекцию / отдельно» (`metaconf.no_sets`).
+            "collection": info.set_name if info and info.kind == library.MOVIE else "",
+            "in_set": bool(info and info.in_set),
             "art_lang": self.art_lang,
             "art_lang_choices": [[k, label] for k, (label, _) in ART_LANG_CHOICES.items()],
             "seasons": self.seasons(),
@@ -743,6 +775,8 @@ def name_language():
         raise UserError("Неизвестный вариант", choice)
     label, mode = NAME_CHOICES[choice]
     key = metaconf.title_key(info.kind, info.tmdb_id)
+    # Свежие с диска: автоматика могла записать в настройки своё (папку коллекций).
+    t.settings = metaconf.load_settings()
     if mode is None:
         t.settings.name_overrides.pop(key, None)
     else:
@@ -750,6 +784,23 @@ def name_language():
     metaconf.save_settings(t.settings)
     t.refresh_name_language()
     t.st.log.add(f"Язык имени ({label}): "
+                 f"{library.title_with_year(info.folder_title, info.year)}")
+    return _ok()
+
+
+@bp.post("/api/library/collection")
+def collection():
+    """«В коллекцию «…»»: фильм в своей коллекции TMDb (общая папка, одна плитка в Kodi)
+    или отдельно. Выбор запоминается для фильма — его берёт и автоматика."""
+    t = _idle()
+    info = t.info
+    if info is None or info.kind != library.MOVIE or not info.set_name:
+        raise Info("Нет коллекции", "У этого фильма нет коллекции в TMDb.")
+    on = bool(replies.body().get("on", True))
+    t.settings = metaconf.set_in_collection(info.kind, info.tmdb_id, on)
+    info.set_off = not on
+    t.build_plan(quiet=True)
+    t.st.log.add(f"{'В коллекцию' if on else 'Отдельно от коллекции'} «{info.set_name}»: "
                  f"{library.title_with_year(info.folder_title, info.year)}")
     return _ok()
 

@@ -273,6 +273,7 @@ class Title:
     numbering: numbering.Numbering = field(default_factory=numbering.Numbering)
     runtime: int = 0                    # минут: фильм или серия — для битрейта раздач
     specials: list[Special] = field(default_factory=list)
+    collection: str = ""                # у фильма: коллекция TMDb («Дэдпул (Коллекция)»)
 
     def season(self, number: int) -> Season | None:
         return next((s for s in self.seasons if s.number == number), None)
@@ -331,6 +332,7 @@ def title_info(kind: str, tmdb_id: int, api_key: str) -> Title:
             t.names.append(n.strip())
     if kind != library.TV:
         t.runtime = int(d.get("runtime") or 0)
+        t.collection = str((d.get("belongs_to_collection") or {}).get("name") or "")
         return t
     t.runtime = int(next(iter(d.get("episode_run_time") or []), 0)
                     or (d.get("last_episode_to_air") or {}).get("runtime") or 0)

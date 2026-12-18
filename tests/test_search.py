@@ -889,6 +889,22 @@ def _search(c):
     return c.get("/api/state").get_json()["tabs"]["torrents"]["search"]
 
 
+def test_search_movie_collection_choice(web, monkeypatch):
+    import metaconf
+    st, c, _ = web
+    monkeypatch.setattr(metadata, "search_any", lambda q, s:
+                        [metadata.SearchHit(library.MOVIE, 553837, "Code Geass", 2019)])
+    monkeypatch.setattr(search, "title_info", lambda kind, tmdb_id, key: search.Title(
+        kind, tmdb_id, "Код Гиас: Лелуш воскресший", 2019, collection="Код Гиас: Восставший Лелуш"))
+    c.post("/api/torrents/search", json={"query": "Code Geass Resurrection", "kind": "movie"})
+    assert st.jobs.wait()
+    s = _search(c)
+    assert s["title"]["collection"] == "Код Гиас: Восставший Лелуш" and s["title"]["in_set"]
+    c.post("/api/torrents/search/collection", json={"on": False})
+    assert metaconf.load_settings().no_sets == ["movie:553837"]
+    assert not _search(c)["title"]["in_set"]
+
+
 def test_search_flow_select_filter_download(web):
     st, c, added = web
     res = c.post("/api/torrents/search", json={"query": "Тёмная материя", "kind": "tv"}).get_json()

@@ -124,7 +124,7 @@ def write_title_nfo(plan, info, policy: str, art_urls: dict, season_urls: dict,
     name = "movie.nfo" if info.kind == library.MOVIE else "tvshow.nfo"
     path = plan.root / name
     if path.exists() and policy == metaconf.POLICY_MISSING:
-        return 0
+        return _fix_set(path, info)
     if info.kind == library.MOVIE:
         text = nfo.make_movie_nfo(info, art=art_urls, preserve=preserve)
     else:
@@ -132,6 +132,34 @@ def write_title_nfo(plan, info, policy: str, art_urls: dict, season_urls: dict,
                                    preserve=preserve)
     nfo.write(path, text)
     return 1
+
+
+SET_REMOVE, SET_ADD = "remove", "add"
+
+
+def set_fix(path, info) -> str:
+    """Что поправить в коллекции лежащего movie.nfo, который по политике не
+    переписывается: «отдельно», а коллекция в нём есть, — убрать (SET_REMOVE); «в
+    коллекцию», а её нет, — дописать (SET_ADD); иначе "". Коллекцию под другим именем
+    (русское у tinyMediaManager) не трогаем: под ним в Kodi лежат её картинки."""
+    if info.kind != library.MOVIE or not info.set_name or path is None:
+        return ""
+    has = nfo.read_set_name(path)
+    if info.set_off and has:
+        return SET_REMOVE
+    if info.in_set and not has:
+        return SET_ADD
+    return ""
+
+
+def _fix_set(path: Path, info) -> int:
+    """Поправить коллекцию в лежащем movie.nfo (`set_fix`). → 1, если поправлен."""
+    fix = set_fix(path, info)
+    if fix == SET_REMOVE:
+        nfo.set_movie_set(path, "")
+    elif fix == SET_ADD:
+        nfo.set_movie_set(path, info.set_name, info.set_overview)
+    return 1 if fix else 0
 
 
 @dataclass
@@ -259,7 +287,7 @@ def apply(plan, info, chosen: dict, policy: str, delete_junk: bool = False,
         out.errors += [f"{r.task.dest.name}: {r.error}" for r in art_results if not r.ok]
         art_urls, season_urls = artwork.chosen_urls(tasks)
         out.nfo += write_title_nfo(plan, info, policy, art_urls, season_urls, preserve)
-    if (not stop() and settings is not None and info.kind == library.MOVIE and info.set_name
+    if (not stop() and settings is not None and info.kind == library.MOVIE and info.in_set
             and (info.set_poster or info.set_fanart)):
         folder = set_art_dir(settings)
         if folder is None:

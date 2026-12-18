@@ -217,9 +217,17 @@ class MediaInfo:
     # Постер и фон коллекции — для папки коллекций Kodi (`arrange.write_set_art`).
     set_poster: str = ""
     set_fanart: str = ""
+    # Фильм держится отдельно от коллекции (`metaconf.no_sets`): ни общей папки, ни
+    # коллекции в .nfo, ни её картинок. Сама коллекция остаётся известной — для выбора.
+    set_off: bool = False
 
     episodes: dict[tuple[int, int], EpisodeInfo] = field(default_factory=dict)
     art: list[ArtCandidate] = field(default_factory=list)
+
+    @property
+    def in_set(self) -> bool:
+        """Фильм из коллекции, и в ней он и остаётся."""
+        return bool(self.set_name) and not self.set_off
 
     @property
     def folder_title(self) -> str:
@@ -750,6 +758,7 @@ def fetch(kind: str, tmdb_id: int, settings, seasons=(), season_sizes=None,
             eng_coll = tmdb.collection(coll["id"], key, language="en-US")
             loc_coll = tmdb.collection(coll["id"], key, language=lang) if dual else eng_coll
             info.set_name = eng_coll.get("name") or coll.get("name") or ""
+            info.set_off = not metaconf.in_collection(settings, kind, tmdb_id)
             info.set_overview = loc_coll.get("overview") or ""
             # Картинки — на языке описаний: TMDb сам подставит другую, если такой нет.
             poster = loc_coll.get("poster_path") or eng_coll.get("poster_path") or coll.get("poster_path")

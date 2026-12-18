@@ -230,7 +230,11 @@ class TorrentsTab:
                        "watching": watching is not None,
                        "status_text": search.status_text(title),
                        "status_done": search.status_text(title) in search.DONE_STATUS.values(),
-                       "specials": specials, "specials_hint": specials_hint}
+                       "specials": specials, "specials_hint": specials_hint,
+                       # Фильм коллекции: «в коллекцию / отдельно» (`metaconf.no_sets`).
+                       "collection": title.collection,
+                       "in_set": bool(title.collection) and metaconf.in_collection(
+                           metaconf.load_settings(), title.kind, title.tmdb_id)}
                       if title else None),
             "seasons": [{"number": s.number, "episodes": s.episodes, "year": s.year,
                          "have": self.have.get(s.number, 0),
@@ -583,6 +587,22 @@ def _watch_id() -> str:
     if wid not in tab().watcher.items:
         raise UserError("Нет такого тайтла в слежении", "Обновите страницу.")
     return wid
+
+
+@bp.post("/api/torrents/search/collection")
+def search_collection():
+    """«В коллекцию «…»» у фильма из поиска: скачанный, он ляжет в общую папку коллекции
+    и в её плитку в Kodi — или отдельно. Выбор запоминается для фильма (как на «Медиатеке»)."""
+    t = tab()
+    title = t.title
+    if title is None or title.kind != library.MOVIE or not title.collection:
+        raise Info("Нет коллекции", "У этого фильма нет коллекции в TMDb.")
+    on = bool(replies.body().get("on", True))
+    metaconf.set_in_collection(title.kind, title.tmdb_id, on)
+    t.st.log.add(f"{'В коллекцию' if on else 'Отдельно от коллекции'} «{title.collection}»: "
+                 f"{library.title_with_year(title.title, title.year)}")
+    t.st.touch()
+    return jsonify({"ok": True})
 
 
 @bp.post("/api/torrents/watch/add")

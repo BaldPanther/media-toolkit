@@ -151,6 +151,23 @@ def set_original_filename(path, name: str) -> None:
     write(p, text)
 
 
+def set_movie_set(path, name: str, overview: str = "") -> None:
+    """Коллекция в лежащем movie.nfo: выбрали «отдельно» или снова «в коллекцию», а
+    .nfo по политике не переписывается. Меняется только `<set>`, остальное в файле —
+    как было. Пустое `name` — коллекцию убрать."""
+    p = Path(path)
+    try:
+        text = p.read_text("utf-8")
+    except OSError:
+        return
+    text = re.sub(r"\s*<set>.*?</set>", "", text, flags=re.S | re.I)
+    if name:
+        block = f"<set><name>{_escape(name)}</name><overview>{_escape(overview)}</overview></set>"
+        text = re.sub(r"(\s*)</movie>", lambda m: f"{m.group(1)}  {block}{m.group(1)}</movie>",
+                      text, count=1)
+    write(p, text)
+
+
 def _escape(text: str) -> str:
     return text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
 
@@ -235,7 +252,7 @@ def make_movie_nfo(info, art: dict | None = None, preserve: dict | None = None) 
     _text(root, "sorttitle")
     _text(root, "year", info.year or "")
     _ratings(root, info, preserve)
-    if info.set_name:
+    if info.in_set:
         block = ET.SubElement(root, "set")
         _text(block, "name", info.set_name)
         _text(block, "overview", info.set_overview)

@@ -211,6 +211,11 @@ document.addEventListener("alpine:init", () => {
       return gb >= 1 ? `${gb.toFixed(gb >= 100 ? 0 : 1)} ГБ` : `${Math.round(bytes / 1024 ** 2)} МБ`;
     },
 
+    async setCollection(on) {
+      await api.post("/api/torrents/search/collection", { on });
+      await this.$store.app.loadState();
+    },
+
     // --------------------------------------------------------- слежение --
     async watch() {
       if (await api.post("/api/torrents/watch/add")) {

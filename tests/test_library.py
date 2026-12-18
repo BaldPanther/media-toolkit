@@ -476,6 +476,44 @@ def test_movie_of_collection_new_version_goes_where_old_one_is(tmp_path):
 
 # ----------------------------------------------------------- применение --
 
+def test_movie_kept_apart_from_collection(tmp_path):
+    # «Отдельно»: в корне — на месте, без папки коллекции; в папке-подборке — в корень.
+    movies = tmp_path / "movies"
+    settings = make_settings(movies_roots=[str(movies)])
+    info = _set_info("Deadpool & Wolverine", 2024, 533535, "Deadpool Collection")
+    info.set_off = True
+    src = touch(movies / "Deadpool.Wolverine.2024.mkv")
+    assert library.build_movie_plan(src, info, settings).root == movies / "Deadpool & Wolverine (2024)"
+    src.unlink()
+    inner = movies / "Deadpool Collection" / "Deadpool & Wolverine (2024)"
+    touch(inner / "Deadpool & Wolverine (2024).mkv")
+    _movie_nfo(inner, 533535, "Deadpool Collection")
+    assert library.build_movie_plan(inner, info, settings).root == movies / "Deadpool & Wolverine (2024)"
+
+
+def test_existing_nfo_collection_follows_choice_under_missing_policy(tmp_path):
+    # .nfo по политике «только недостающее» не переписывается, но коллекция в нём
+    # следует выбору «в коллекцию / отдельно». Чужое имя коллекции — не трогаем.
+    import nfo
+    movies = tmp_path / "movies"
+    root = movies / "Deadpool & Wolverine (2024)"
+    touch(root / "Deadpool & Wolverine (2024).mkv")
+    _movie_nfo(root, 533535, "Deadpool Collection")
+    info = _set_info("Deadpool & Wolverine", 2024, 533535, "Deadpool Collection")
+    info.set_off = True
+    settings = make_settings(movies_roots=[str(movies)])
+    plan = library.build_movie_plan(root, info, settings)
+    out = arrange.apply(plan, info, {}, metaconf.POLICY_MISSING, settings=settings)
+    assert nfo.read_set_name(root / "movie.nfo") == "" and out.nfo == 1 and out.set_art == 0
+    assert nfo.read_tmdb_id(root / "movie.nfo") == 533535      # остальное — как было
+    info.set_off = False
+    arrange.write_title_nfo(plan, info, metaconf.POLICY_MISSING, {}, {}, {})
+    assert nfo.read_set_name(root / "movie.nfo") == "Deadpool Collection"
+    nfo.set_movie_set(root / "movie.nfo", "Дэдпул (Коллекция)")
+    assert arrange.write_title_nfo(plan, info, metaconf.POLICY_MISSING, {}, {}, {}) == 0
+    assert nfo.read_set_name(root / "movie.nfo") == "Дэдпул (Коллекция)"
+
+
 def test_apply_movie_of_collection_writes_set_art(tmp_path, monkeypatch):
     import net
     got = []

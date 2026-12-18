@@ -85,6 +85,9 @@ class Settings:
     # Папка картинок коллекций Kodi («Movie set information folder»): постер и фон
     # коллекции фильмов — в её подпапке с названием коллекции. Пусто — спросить у Kodi.
     sets_folder: str = ""
+    # Фильмы, которые держатся отдельно от своей коллекции TMDb (ключи `title_key`): без
+    # общей папки и без коллекции в Kodi. Остальные фильмы коллекций — в коллекции.
+    no_sets: list[str] = field(default_factory=list)
 
     def has_tmdb(self) -> bool:
         return bool(self.tmdb_key.strip())
@@ -122,6 +125,22 @@ def name_language_for(settings, kind: str, tmdb_id) -> str:
     return settings.name_overrides.get(title_key(kind, tmdb_id), settings.name_language)
 
 
+def in_collection(settings, kind: str, tmdb_id) -> bool:
+    """Фильм — в своей коллекции (если она у него есть), а не отдельно."""
+    return title_key(kind, tmdb_id) not in settings.no_sets
+
+
+def set_in_collection(kind: str, tmdb_id, on: bool) -> Settings:
+    """Запомнить выбор «в коллекцию / отдельно» для фильма — в свежие настройки с
+    диска, а не в чью-то копию: так не затрётся то, что успели записать другие.
+    → сохранённые настройки."""
+    s = load_settings()
+    key = title_key(kind, tmdb_id)
+    s.no_sets = [k for k in s.no_sets if k != key] + ([] if on else [key])
+    save_settings(s)
+    return s
+
+
 def load_settings() -> Settings:
     d = paths.read_json(paths.settings_path(_SETTINGS_NAME))
     if isinstance(d, dict):
@@ -144,6 +163,7 @@ def load_settings() -> Settings:
                 junk_action=str(d.get("junk_action", base.junk_action)),
                 extras_folder=str(d.get("extras_folder", base.extras_folder)),
                 sets_folder=str(d.get("sets_folder", "")),
+                no_sets=_as_str_list(d.get("no_sets"), []),
             )
         except Exception:  # noqa: BLE001 — поле неожиданного типа: значения по умолчанию
             pass

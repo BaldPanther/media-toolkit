@@ -304,6 +304,10 @@ def test_movie_collection_name_and_art(monkeypatch):
     assert info.set_overview == "Фильмы…"
     assert info.set_poster == "https://image.tmdb.org/t/p/original/ru.jpg"
     assert info.set_fanart == "https://image.tmdb.org/t/p/original/bg.jpg"
+    assert info.in_set and not info.set_off
+    # Выбрано «отдельно» — коллекция известна, но фильм не в ней.
+    info = metadata.fetch("movie", 553837, settings(no_sets=["movie:553837"]))
+    assert info.set_name and info.set_off and not info.in_set
 
 
 def test_season_poster_from_tvmaze_only_when_missing(monkeypatch):

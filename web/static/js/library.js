@@ -97,6 +97,10 @@ document.addEventListener("alpine:init", () => {
       await api.post("/api/library/name_language", { choice });
       this.$store.app.loadState();
     },
+    async setCollection(on) {
+      await api.post("/api/library/collection", { on });
+      this.$store.app.loadState();
+    },
     async artLanguage(choice) {
       await api.post("/api/library/art_language", { choice });
       this.$store.app.loadState();

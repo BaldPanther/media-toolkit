@@ -237,3 +237,20 @@ def test_read_set_name_from_written_and_old_style_nfo(tmp_path):
     none = tmp_path / "c.nfo"
     none.write_text("<movie><title>x</title></movie>", encoding="utf-8")
     assert nfo.read_set_name(none) == "" and nfo.read_set_name(tmp_path / "нет.nfo") == ""
+
+
+def test_set_movie_set_changes_only_collection(tmp_path):
+    path = tmp_path / "movie.nfo"
+    path.write_text(nfo.make_movie_nfo(movie()), encoding="utf-8")
+    before = path.read_text(encoding="utf-8")
+    nfo.set_movie_set(path, "")
+    assert nfo.read_set_name(path) == "" and "<set>" not in path.read_text(encoding="utf-8")
+    assert "<title>Дэдпул и Росомаха</title>" in path.read_text(encoding="utf-8")
+    nfo.set_movie_set(path, "Deadpool & Co", "Серия")
+    assert nfo.read_set_name(path) == "Deadpool & Co"
+    parse(path.read_text(encoding="utf-8"))                     # XML цел
+    assert len(path.read_text(encoding="utf-8")) > len(before) // 2
+    # «Отдельно»: в новом .nfo коллекции нет вовсе.
+    info = movie()
+    info.set_off = True
+    assert parse(nfo.make_movie_nfo(info)).find("set") is None

@@ -1132,11 +1132,15 @@ def build_movie_plan(path, info, settings, overrides=None, extra=None) -> Plan:
     # И для одиночного файла, и для папки раздачи целевая папка фильма создаётся
     # рядом: `…/movies/Deadpool.2024.WEB-DL` и `…/movies/Deadpool.2024.mkv` дают
     # один и тот же `…/movies/Deadpool & Wolverine (2024)`. Фильм из коллекции прямо
-    # в корне фильмов — в папку коллекции (`set_home`): `…/movies/Deadpool Collection/…`.
+    # в корне фильмов — в папку коллекции (`set_home`): `…/movies/Deadpool Collection/…`;
+    # отмеченный «отдельно» (`info.set_off`) — наоборот, из папки-подборки в корень.
     target_name = title_with_year(info.folder_title, info.year)
-    parent = path.parent
-    if info.set_name and any(_same_dir(parent, Path(r)) for r in settings.movies_roots):
+    parent, roots = path.parent, [Path(r) for r in settings.movies_roots]
+    if info.in_set and any(_same_dir(parent, r) for r in roots):
         parent = set_home(parent, info, path)
+    elif info.set_off and _grouping(parent, roots):
+        # Выбрано «отдельно», а фильм лежит в папке-подборке — из неё в корень фильмов.
+        parent = parent.parent
     movie_root = parent / target_name
     if path.suffix and norm(path.parent.name) == norm(target_name):
         # Одиночный файл уже в папке фильма (раздача из одного файла, разложенная
@@ -1176,6 +1180,13 @@ def build_movie_plan(path, info, settings, overrides=None, extra=None) -> Plan:
 def _same_dir(a: Path, b: Path) -> bool:
     return (norm(os.path.normcase(os.path.normpath(str(a))))
             == norm(os.path.normcase(os.path.normpath(str(b)))))
+
+
+def _grouping(folder: Path, roots) -> bool:
+    """Папка-подборка фильмов прямо в корне фильмов («Naked Gun», «Scary Movie
+    Collection»): своего movie.nfo и видео у неё нет."""
+    return (any(_same_dir(folder.parent, r) for r in roots)
+            and not (folder / "movie.nfo").is_file() and not _videos_in(folder))
 
 
 def set_home(root: Path, info, source: Path) -> Path:

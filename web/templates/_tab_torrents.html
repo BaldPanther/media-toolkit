@@ -68,6 +68,11 @@
         <div class="small" :class="s.title && s.title.library ? 'ok-text' : 'faint'"
              x-text="s.title ? (s.title.library ? 'В медиатеке: ' + s.title.library : 'В медиатеке нет') : ''"></div>
         <div class="small" x-show="s.title && s.title.owned" x-text="s.title && 'У вас: ' + s.title.owned"></div>
+        <label class="check small" x-show="s.title && s.title.collection"
+               title="Снять - фильм отдельно: без общей папки коллекции и без коллекции в Kodi">
+          <input type="checkbox" :checked="s.title && s.title.in_set" @change="setCollection($event.target.checked)">
+          <span x-text="s.title ? 'В коллекцию «' + s.title.collection + '»' : ''"></span>
+        </label>
         <div class="small warn-text" x-show="s.title && s.title.numbering" x-text="s.title && s.title.numbering"></div>
         <div class="small muted" x-show="s.title && s.title.specials" x-text="s.title && s.title.specials"
              :title="s.title && s.title.specials_hint"></div>

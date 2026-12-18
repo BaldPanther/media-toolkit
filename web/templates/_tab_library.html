@@ -27,6 +27,11 @@
           </template>
         </select>
       </div>
+      <label class="check" x-show="t.collection" :class="{ disabled: busy }"
+             title="Снять - фильм отдельно: без общей папки коллекции и без коллекции в Kodi">
+        <input type="checkbox" :checked="t.in_set" :disabled="busy" @change="setCollection($event.target.checked)">
+        <span x-text="'В коллекцию «' + t.collection + '»'"></span>
+      </label>
       <button type="button" class="btn" x-show="collapsed" @click="editing = true" :disabled="busy"
               title="Другое название, год или тип - и «Найти» заново">Изменить…</button>
       <button type="button" class="btn btn-ghost" x-show="t.hit && editing" @click="editing = false">Свернуть</button>

@@ -1,3 +1,5 @@
+from pathlib import Path
+
 import pytest
 
 import artwork
@@ -452,3 +454,67 @@ def test_release_specials_matched_on_fetch(env, monkeypatch):
     # Получасовых в окне два (S00E01 и S00E04) - не угадываем, подсказываем.
     ova = rows["[Snow-Raws] Archer OVA - 01 [BDRip].mkv"]
     assert "нет номера" in ova["status"] and "S00E01, S00E04" in ova["status"]
+
+
+def test_movie_collection_choice_saved_and_changes_plan(env, monkeypatch, tmp_path):
+    st, c, raw, hits = env
+    movies = tmp_path / "movies"
+    src = movies / "Deadpool.and.Wolverine.2024.WEB-DL"
+    src.mkdir(parents=True)
+    (src / "movie.mkv").write_bytes(b"x")
+    c.post("/api/settings", json={"meta": {"movies_roots": [str(movies)]}})
+    hits[:] = [metadata.SearchHit(library.MOVIE, 533535, "Deadpool & Wolverine", 2024)]
+
+    def fetch(kind, tmdb_id, s, **kw):
+        info = metadata.MediaInfo(kind=library.MOVIE, tmdb_id=533535, title="Дэдпул и Росомаха",
+                                  title_en="Deadpool & Wolverine", year=2024,
+                                  set_name="Deadpool Collection")
+        info.set_off = not metaconf.in_collection(s, kind, tmdb_id)
+        return info
+
+    monkeypatch.setattr(metadata, "fetch", fetch)
+    c.post("/api/path", json={"path": str(src)})
+    c.post("/api/library/find", json={"kind": "movie"})
+    st.jobs.wait()
+    t = _tab(c)
+    assert t["collection"] == "Deadpool Collection" and t["in_set"]
+    assert any("Deadpool Collection/Deadpool & Wolverine (2024)" in str(r.get("next")).replace("\\", "/")
+               for r in t["rows"]), [(r["now"], r["next"]) for r in t["rows"]]
+    c.post("/api/library/collection", json={"on": False})
+    assert metaconf.load_settings().no_sets == ["movie:533535"]
+    t = _tab(c)
+    assert not t["in_set"]
+    assert not any("Deadpool Collection" in str(r.get("next")) for r in t["rows"])
+    c.post("/api/library/collection", json={"on": True})
+    assert metaconf.load_settings().no_sets == [] and _tab(c)["in_set"]
+
+
+def test_separate_choice_shows_nfo_collection_change(env, monkeypatch, tmp_path):
+    # Фильм на своём месте, а в его movie.nfo коллекция есть: «отдельно» — в плане
+    # «уберётся коллекция», и «Применить» есть что применять.
+    st, c, raw, hits = env
+    movies = tmp_path / "movies"
+    root = movies / "Deadpool & Wolverine (2024)"
+    root.mkdir(parents=True)
+    (root / "Deadpool & Wolverine (2024).mkv").write_bytes(b"x")
+    (root / "movie.nfo").write_text('<movie><uniqueid type="tmdb">533535</uniqueid>'
+                                    '<set><name>Deadpool Collection</name></set></movie>',
+                                    encoding="utf-8")
+    c.post("/api/settings", json={"meta": {"movies_roots": [str(movies)]}})
+    metaconf.set_in_collection(library.MOVIE, 533535, False)
+    hits[:] = [metadata.SearchHit(library.MOVIE, 533535, "Deadpool & Wolverine", 2024)]
+
+    def fetch(kind, tmdb_id, s, **kw):
+        info = metadata.MediaInfo(kind=library.MOVIE, tmdb_id=533535, title="Дэдпул и Росомаха",
+                                  title_en="Deadpool & Wolverine", year=2024,
+                                  set_name="Deadpool Collection")
+        info.set_off = not metaconf.in_collection(metaconf.load_settings(), kind, tmdb_id)
+        return info
+
+    monkeypatch.setattr(metadata, "fetch", fetch)
+    c.post("/api/path", json={"path": str(root)})
+    c.post("/api/library/find", json={"kind": "movie"})
+    st.jobs.wait()
+    rows = [r for r in _tab(c)["rows"] if r["kind"] != "nochange"]
+    assert [(r["next"], r["status"]) for r in rows] == [
+        (str(Path("Deadpool & Wolverine (2024)") / "movie.nfo"), "уберётся коллекция")]
