@@ -16,6 +16,7 @@ tinyMediaManager, — чтобы после перехода на свой ск�
 from __future__ import annotations
 
 import datetime as _dt
+import html
 import re
 import xml.etree.ElementTree as ET
 from pathlib import Path
@@ -63,6 +64,21 @@ def read_tmdb_id(path) -> int | None:
         return None
     m = re.search(r'<uniqueid[^>]*\btype="tmdb"[^>]*>\s*(\d+)\s*</uniqueid>', text, re.I)
     return int(m.group(1)) if m else None
+
+
+def read_set_name(path) -> str:
+    """Коллекция фильма из movie.nfo: `<set><name>…</name></set>` (так пишут Kodi и
+    программа) или старое `<set>…</set>`. Нет — пустая строка. Регуляркой, как
+    `read_tmdb_id`."""
+    p = Path(path)
+    try:
+        text = p.read_text("utf-8", errors="replace") if p.is_file() else ""
+    except OSError:
+        return ""
+    m = re.search(r"<set>\s*(?:<name>(.*?)</name>|([^<]+?)\s*</set>)", text, re.I | re.S)
+    if not m:
+        return ""
+    return html.unescape((m.group(1) or m.group(2) or "").strip())
 
 
 def read_watch_state(path) -> dict:

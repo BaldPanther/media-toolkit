@@ -29,6 +29,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 import edl
+import nfo
 
 MOVIE = "movie"
 TV = "tv"
@@ -1130,9 +1131,13 @@ def build_movie_plan(path, info, settings, overrides=None, extra=None) -> Plan:
     scan = scan_folder(path, extra, settings.extras_folder)
     # И для одиночного файла, и для папки раздачи целевая папка фильма создаётся
     # рядом: `…/movies/Deadpool.2024.WEB-DL` и `…/movies/Deadpool.2024.mkv` дают
-    # один и тот же `…/movies/Deadpool & Wolverine (2024)`.
+    # один и тот же `…/movies/Deadpool & Wolverine (2024)`. Фильм из коллекции прямо
+    # в корне фильмов — в папку коллекции (`set_home`): `…/movies/Deadpool Collection/…`.
     target_name = title_with_year(info.folder_title, info.year)
-    movie_root = path.parent / target_name
+    parent = path.parent
+    if info.set_name and any(_same_dir(parent, Path(r)) for r in settings.movies_roots):
+        parent = set_home(parent, info, path)
+    movie_root = parent / target_name
     if path.suffix and norm(path.parent.name) == norm(target_name):
         # Одиночный файл уже в папке фильма (раздача из одного файла, разложенная
         # раньше): папка — она же, а не вложенная «Фильм (2026)/Фильм (2026)».
@@ -1166,6 +1171,40 @@ def build_movie_plan(path, info, settings, overrides=None, extra=None) -> Plan:
     plan.rows += _junk_rows(scan, movie_root, settings)
     _mark_conflicts(plan)
     return plan
+
+
+def _same_dir(a: Path, b: Path) -> bool:
+    return (norm(os.path.normcase(os.path.normpath(str(a))))
+            == norm(os.path.normcase(os.path.normpath(str(b)))))
+
+
+def set_home(root: Path, info, source: Path) -> Path:
+    """Куда ляжет папка фильма из коллекции, скачанного в корень фильмов `root`.
+
+    Этот фильм уже есть в медиатеке (номер TMDb в movie.nfo) — туда же, где он: новая
+    версия заменит прежнюю, а не ляжет второй копией. Фильмы коллекции уже собраны в
+    папку (своя, как «Naked Gun» от tinyMediaManager) — в неё. Иначе — новая папка
+    коллекции: «Code Geass - Lelouch of the Rebellion Collection». Сам `source` (папка
+    раскладываемого фильма) не в счёт."""
+    def own(d: Path) -> bool:
+        return _same_dir(d, source) or any(_same_dir(d, p) for p in source.parents)
+
+    want, group = info.set_name.casefold(), None
+    for d in _subdirs(root):
+        if is_ignored(d) or own(d):
+            continue
+        if (d / "movie.nfo").is_file():
+            if nfo.read_tmdb_id(d / "movie.nfo") == info.tmdb_id:
+                return root
+            continue
+        for sub in _subdirs(d):
+            if own(sub) or not (sub / "movie.nfo").is_file():
+                continue
+            if nfo.read_tmdb_id(sub / "movie.nfo") == info.tmdb_id:
+                return d
+            if group is None and nfo.read_set_name(sub / "movie.nfo").casefold() == want:
+                group = d
+    return group or root / sanitize_name(info.set_name)
 
 
 def build_plan(path, kind: str, info, settings, overrides=None, extra=None, manual=()) -> Plan:

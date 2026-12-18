@@ -82,6 +82,9 @@ class Settings:
     existing_policy: str = POLICY_MISSING
     junk_action: str = JUNK_EXTRAS
     extras_folder: str = "Extras"
+    # Папка картинок коллекций Kodi («Movie set information folder»): постер и фон
+    # коллекции фильмов — в её подпапке с названием коллекции. Пусто — спросить у Kodi.
+    sets_folder: str = ""
 
     def has_tmdb(self) -> bool:
         return bool(self.tmdb_key.strip())
@@ -140,6 +143,7 @@ def load_settings() -> Settings:
                 existing_policy=str(d.get("existing_policy", base.existing_policy)),
                 junk_action=str(d.get("junk_action", base.junk_action)),
                 extras_folder=str(d.get("extras_folder", base.extras_folder)),
+                sets_folder=str(d.get("sets_folder", "")),
             )
         except Exception:  # noqa: BLE001 — поле неожиданного типа: значения по умолчанию
             pass

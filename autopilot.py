@@ -771,7 +771,7 @@ class Autopilot:
                 self._retire_old_movie(item, plan, files, meta, roots)
             policy = (meta.existing_policy if meta.existing_policy != metaconf.POLICY_ASK
                       else metaconf.POLICY_MISSING)
-            out = arrange.apply(plan, info, chosen, policy, torrents=files)
+            out = arrange.apply(plan, info, chosen, policy, torrents=files, settings=meta)
         except Exception as e:  # noqa: BLE001 — сеть, TMDb, qBittorrent: всё в отчёт
             self._fail(item, str(e))
             return
@@ -812,8 +812,11 @@ class Autopilot:
                      f"на 1 (сезон {', '.join(map(str, plan.zero_shifted))})")
         for warning in plan.warnings:
             self.log(f"⚠ Автоматика: {item.title} - {warning}")
+        if out.set_note:
+            self.log(f"⚠ Автоматика: {item.title} - {out.set_note}")
         self.log(f"Автоматика: разложено - {item.title} ({plan.root}), "
                  f"через qBittorrent {out.via_qbit}, .nfo {out.nfo}, картинок {out.art_done}"
+                 + (f", картинок коллекции {out.set_art}" if out.set_art else "")
                  + (f", уже есть в медиатеке - не загружать: {owned}" if owned else "")
                  + (f"; спецвыпуски раздачи без названия ({len(later)}) - разложу по длине, "
                     f"когда скачаются" if item.later else ""))

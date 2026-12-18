@@ -148,7 +148,7 @@ def _settings_dict() -> dict:
             "omdb_key": meta.omdb_key, "meta_language": meta.meta_language,
             "name_language": meta.name_language, "art_languages": meta.art_languages,
             "poster_size": meta.poster_size, "movies_roots": meta.movies_roots,
-            "tv_roots": meta.tv_roots,
+            "tv_roots": meta.tv_roots, "sets_folder": meta.sets_folder,
         },
         "subs": {"username": sub.username, "password": sub.password,
                  "apikey": sub.apikey, "use_fallback": sub.use_fallback},
@@ -299,6 +299,8 @@ def save_settings():
         for key in ("movies_roots", "tv_roots"):
             if key in meta_in:
                 setattr(s, key, [p for p in _str_list(meta_in[key]) if p])
+        if "sets_folder" in meta_in:
+            s.sets_folder = str(meta_in["sets_folder"] or "").strip()
         metaconf.save_settings(s)
     subs_in = data.get("subs")
     if isinstance(subs_in, dict):

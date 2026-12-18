@@ -284,6 +284,28 @@ def test_tv_runtime_falls_back_to_episode_median(monkeypatch):
     assert info.runtime == 57
 
 
+def test_movie_collection_name_and_art(monkeypatch):
+    def fake(url, **kw):
+        if "/collection/" in url:
+            ru = "language=ru-RU" in url
+            return {"id": 680435, "name": "Код Гиас" if ru else "Code Geass: Lelouch of the Rebellion Collection",
+                    "overview": "Фильмы…" if ru else "Films…",
+                    "poster_path": "/ru.jpg" if ru else "/en.jpg", "backdrop_path": "/bg.jpg"}
+        if "/movie/" in url:
+            return {"id": 553837, "title": "Code Geass: Lelouch of the Re;surrection",
+                    "release_date": "2019-02-09",
+                    "belongs_to_collection": {"id": 680435, "name": "Code Geass Collection"}}
+        return {}
+
+    monkeypatch.setattr(tmdb, "_get_json", fake)
+    info = metadata.fetch("movie", 553837, settings())
+    # Название — английское (так его увидит Kodi), картинки — на языке описаний.
+    assert info.set_name == "Code Geass: Lelouch of the Rebellion Collection"
+    assert info.set_overview == "Фильмы…"
+    assert info.set_poster == "https://image.tmdb.org/t/p/original/ru.jpg"
+    assert info.set_fanart == "https://image.tmdb.org/t/p/original/bg.jpg"
+
+
 def test_season_poster_from_tvmaze_only_when_missing(monkeypatch):
     # «Монолог фармацевта»: в TMDb один сезон без постеров, на Fanart.tv — 1-й и 2-й,
     # свежего 3-го нет ни там, ни там. TVmaze — только для него.

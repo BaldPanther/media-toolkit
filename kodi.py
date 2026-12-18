@@ -194,6 +194,32 @@ def detect_map(sources, local_roots) -> PathMap | None:
     return best
 
 
+def legal_name(name: str) -> str:
+    """Имя подпапки коллекции в папке картинок коллекций — как его ищет Kodi
+    (`CUtil::MakeLegalFileName`, LEGAL_WIN32_COMPAT): недопустимые в Windows символы
+    — «_», точки и пробелы в конце обрезаны. «Code Geass: Lelouch of the Rebellion
+    Collection» → «Code Geass_ Lelouch of the Rebellion Collection»."""
+    for ch in '/\\?:*"<>|':
+        name = name.replace(ch, "_")
+    return name.rstrip(". ")
+
+
+def sets_folder(settings: Settings, library_roots) -> Path | None:
+    """Папка картинок коллекций в Kodi («Movie set information folder», настройки
+    видео) — путем программы. Не задана в Kodi, не ложится на корни медиатеки или Kodi
+    не отвечает (приставка выключена) — None."""
+    if not settings.configured():
+        return None
+    client = Client(settings.url, settings.username, settings.password)
+    try:
+        value = str((client.rpc("Settings.GetSettingValue",
+                                setting="videolibrary.moviesetsfolder") or {}).get("value") or "")
+        pmap = detect_map(client.sources(), library_roots) if value else None
+    except KodiError:
+        return None
+    return pmap.to_local(value) if pmap is not None else None
+
+
 def check(settings: Settings, library_roots) -> str:
     client = Client(settings.url, settings.username, settings.password)
     version = client.version()

@@ -411,7 +411,123 @@ def test_movie_plan_already_correct(tmp_path):
     assert plan.changed() == []
 
 
+def _set_info(title="Code Geass: Lelouch of the Re;surrection", year=2019, tmdb_id=553837,
+              set_name="Code Geass: Lelouch of the Rebellion Collection"):
+    info = movie_info(title, year)
+    info.tmdb_id, info.set_name = tmdb_id, set_name
+    return info
+
+
+def _movie_nfo(folder, tmdb_id, set_name=""):
+    block = f"<set><name>{set_name}</name><overview/></set>" if set_name else ""
+    touch(folder / "movie.nfo", f'<movie><uniqueid type="tmdb">{tmdb_id}</uniqueid>{block}'
+                                f'</movie>'.encode())
+
+
+def test_movie_of_collection_goes_to_collection_folder(tmp_path):
+    # Фильм коллекции, скачанный в корень фильмов, — в папку коллекции.
+    movies = tmp_path / "movies"
+    src = movies / "Code.Geass.Fukkatsu.no.Lelouch.2019.BDRip"
+    touch(src / "movie.mkv")
+    plan = library.build_movie_plan(src, _set_info(), make_settings(movies_roots=[str(movies)]))
+    target = (movies / "Code Geass - Lelouch of the Rebellion Collection"
+              / "Code Geass - Lelouch of the Re;surrection (2019)")
+    assert plan.root == target
+    assert dst_of(plan, "movie.mkv") == target / "Code Geass - Lelouch of the Re;surrection (2019).mkv"
+    # Без коллекции и вне корня фильмов — как раньше, рядом.
+    plan = library.build_movie_plan(src, _set_info(set_name=""), make_settings(movies_roots=[str(movies)]))
+    assert plan.root == movies / "Code Geass - Lelouch of the Re;surrection (2019)"
+    plan = library.build_movie_plan(src, _set_info(), make_settings())
+    assert plan.root == movies / "Code Geass - Lelouch of the Re;surrection (2019)"
+
+
+def test_movie_of_collection_joins_existing_collection_folder(tmp_path):
+    # Фильмы коллекции уже собраны в свою папку (как «Naked Gun» у tinyMediaManager) —
+    # новый фильм коллекции туда же, а не в новую «Naked Gun Collection».
+    movies = tmp_path / "movies"
+    _movie_nfo(movies / "Naked Gun" / "The Naked Gun (1988)", 37136, "Naked Gun Collection")
+    _movie_nfo(movies / "Other (2020)", 5)
+    src = touch(movies / "Naked.Gun.33.1994.mkv")
+    info = _set_info("Naked Gun 33⅓: The Final Insult", 1994, 37137, "Naked Gun Collection")
+    plan = library.build_movie_plan(src, info, make_settings(movies_roots=[str(movies)]))
+    assert plan.root == movies / "Naked Gun" / "Naked Gun 33⅓ - The Final Insult (1994)"
+
+
+def test_movie_of_collection_new_version_goes_where_old_one_is(tmp_path):
+    # Этот фильм уже есть — новая версия ложится на его место (заменит прежнюю), а не
+    # второй копией в папку коллекции.
+    movies = tmp_path / "movies"
+    settings = make_settings(movies_roots=[str(movies)])
+    old = movies / "Code Geass - Lelouch of the Re;surrection (2019)"
+    _movie_nfo(old, 553837, "Code Geass: Lelouch of the Rebellion Collection")
+    src = touch(movies / "Code.Geass.Resurrection.2019.2160p.mkv")
+    assert library.build_movie_plan(src, _set_info(), settings).root == old
+    # Лежащий прямо в корне фильм коллекции при раскладке сам переезжает в её папку.
+    touch(old / "Code Geass - Lelouch of the Re;surrection (2019).mkv")
+    src.unlink()
+    plan = library.build_movie_plan(old, _set_info(), settings)
+    assert plan.root == movies / "Code Geass - Lelouch of the Rebellion Collection" / old.name
+    # Уже в папке коллекции — на месте.
+    inner = movies / "Code Geass - Lelouch of the Rebellion Collection" / old.name
+    touch(inner / f"{old.name}.mkv")
+    _movie_nfo(inner, 553837, "Code Geass: Lelouch of the Rebellion Collection")
+    assert library.build_movie_plan(inner, _set_info(), settings).changed() == []
+
+
 # ----------------------------------------------------------- применение --
+
+def test_apply_movie_of_collection_writes_set_art(tmp_path, monkeypatch):
+    import net
+    got = []
+
+    def download(url, dest):
+        got.append((url, Path(dest)))
+        Path(dest).write_bytes(b"img")
+
+    monkeypatch.setattr(net, "download_file", download)
+    sets = tmp_path / "movie_set_artwork"
+    sets.mkdir()
+    movies = tmp_path / "movies"
+    src = touch(movies / "Resurrection.2019.mkv")
+    info = _set_info()
+    info.set_poster, info.set_fanart = "https://img/p.jpg", "https://img/f.jpg"
+    settings = make_settings(movies_roots=[str(movies)], sets_folder=str(sets))
+    plan = library.build_movie_plan(src, info, settings)
+    out = arrange.apply(plan, info, {}, metaconf.POLICY_MISSING, settings=settings)
+    # Подпапка — под именем, по которому её ищет Kodi: «:» → «_».
+    folder = sets / "Code Geass_ Lelouch of the Rebellion Collection"
+    assert out.set_art == 2 and out.set_note == ""
+    assert sorted(p.name for p in folder.iterdir()) == ["fanart.jpg", "poster.jpg"]
+    # Лежащие картинки коллекции не трогаются — дописывается только недостающее.
+    (folder / "poster.jpg").write_bytes(b"mine")
+    (folder / "fanart.jpg").unlink()
+    got.clear()
+    assert arrange.write_set_art(info, sets) == (1, [])
+    assert got == [("https://img/f.jpg", folder / "fanart.jpg")]
+    assert (folder / "poster.jpg").read_bytes() == b"mine"
+    # Папки картинок коллекций нет на месте — ничего не создаётся.
+    assert arrange.write_set_art(info, tmp_path / "нет")[0] == 0
+
+
+def test_set_art_folder_asked_from_kodi_and_remembered(tmp_path, monkeypatch):
+    import kodi
+    import paths
+    monkeypatch.setattr(paths, "config_dir", lambda: tmp_path / "cfg")
+    monkeypatch.setattr(paths, "_LEGACY_DIR", tmp_path / "legacy")
+    movies = tmp_path / "movies"
+    monkeypatch.setattr(kodi, "sets_folder", lambda ks, roots: None)
+    info = _set_info()
+    info.set_poster = "https://img/p.jpg"
+    settings = make_settings(movies_roots=[str(movies)])
+    src = touch(movies / "Resurrection.2019.mkv")
+    out = arrange.apply(library.build_movie_plan(src, info, settings), info, {},
+                        metaconf.POLICY_MISSING, settings=settings)
+    assert out.set_art == 0 and "не задана папка картинок коллекций" in out.set_note
+    # Kodi назвал папку — запоминается в настройках: в следующий раз без Kodi.
+    monkeypatch.setattr(kodi, "sets_folder", lambda ks, roots: tmp_path / "sets")
+    assert arrange.set_art_dir(settings) == tmp_path / "sets"
+    assert metaconf.load_settings().sets_folder == str(tmp_path / "sets")
+
 
 def test_apply_renames_files_and_removes_empty_folder(tmp_path):
     tv = tmp_path / "tv"

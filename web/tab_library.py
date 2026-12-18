@@ -955,7 +955,7 @@ def apply():
         out = arrange.apply(plan, t.info, t.chosen, policy, delete_junk=delete,
                             torrents=torrents, stop=stop, progress=progress,
                             status=lambda text: job.progress(0, 0, text), force_art=picked,
-                            art_backup=plan.root / t.settings.extras_folder)
+                            art_backup=plan.root / t.settings.extras_folder, settings=t.settings)
         if not stop():
             # Выбранные вручную картинки записаны — дальше это просто «лежит в папке».
             t.picked.difference_update(picked)
@@ -989,6 +989,10 @@ def apply():
             parts.append(f"прежних картинок в {t.settings.extras_folder} {len(out.art_kept)}")
         if art_skipped:
             parts.append(f"пропущено картинок {art_skipped}")
+        if out.set_art:
+            parts.append(f"картинок коллекции {out.set_art}")
+        if out.set_note:
+            st.log.add(f"⚠ {out.set_note}")
         if stop():
             parts.append("ОТМЕНЕНО")
         summary = "Готово: " + ", ".join(parts)

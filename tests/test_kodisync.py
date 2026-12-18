@@ -238,3 +238,28 @@ def test_client_remove_missing_by_path_prefix(monkeypatch):
                                      "value": "smb://nas/tv/Show/"}
     assert ("VideoLibrary.RemoveEpisode", {"episodeid": 1}) in calls
     assert not any(p.get("episodeid") == 3 for m, p in calls if m.startswith("VideoLibrary.Remove"))
+
+
+def test_set_folder_name_as_kodi_looks_for_it():
+    assert (kodi.legal_name("Code Geass: Lelouch of the Rebellion Collection")
+            == "Code Geass_ Lelouch of the Rebellion Collection")
+    assert kodi.legal_name('A/B\\C?D*E"F<G>H|I.') == "A_B_C_D_E_F_G_H_I"
+
+
+def test_sets_folder_from_kodi_setting(monkeypatch):
+    def rpc(self, method, **params):
+        if method == "Settings.GetSettingValue":
+            assert params == {"setting": "videolibrary.moviesetsfolder"}
+            return {"value": "smb://nas/share/media/movie_set_artwork/"}
+        return {"sources": [{"file": "smb://nas/share/media/movies/"}]}
+
+    monkeypatch.setattr(kodi.Client, "rpc", rpc)
+    s = kodi.Settings(url="http://tv:8080")
+    roots = ["/media/disk/share/media/movies"]
+    assert kodi.sets_folder(s, roots) == Path("/media/disk/share/media/movie_set_artwork")
+    assert kodi.sets_folder(kodi.Settings(), roots) is None          # Kodi не подключён
+
+    def offline(self, method, **params):
+        raise kodi.KodiOffline("Kodi недоступен")
+    monkeypatch.setattr(kodi.Client, "rpc", offline)
+    assert kodi.sets_folder(s, roots) is None

@@ -329,6 +329,23 @@
                   <div><button type="button" class="btn btn-sm" @click="addRoot(kind)"><svg class="icon"><use href="#i-plus"/></svg>Добавить…</button></div>
                 </div>
               </template>
+              <div class="field">
+                <span class="label">Картинки коллекций</span>
+                <div class="list">
+                  <div class="list-item" x-show="data.meta.sets_folder">
+                    <svg class="icon" style="color: var(--accent-text)"><use href="#i-folder"/></svg>
+                    <span class="grow mono" x-text="data.meta.sets_folder" :title="data.meta.sets_folder"></span>
+                    <button type="button" class="btn btn-ghost btn-icon btn-sm" title="Убрать" @click="data.meta.sets_folder = ''">
+                      <svg class="icon"><use href="#i-x"/></svg>
+                    </button>
+                  </div>
+                  <div class="list-empty" x-show="!data.meta.sets_folder">Не задано - спрошу у Kodi.</div>
+                </div>
+                <div><button type="button" class="btn btn-sm" @click="pickSetsFolder()"><svg class="icon"><use href="#i-folder"/></svg>Выбрать…</button></div>
+                <span class="hint">Постер и фон коллекции фильмов («Code Geass Collection») Kodi берёт из
+                  отдельной папки - «Movie set information folder» в его настройках видео. Пустое поле -
+                  программа спросит у Kodi, когда он включён, и запомнит.</span>
+              </div>
             </div>
           </div>
         </div>

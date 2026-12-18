@@ -67,6 +67,10 @@ def test_settings_roundtrip_keeps_unsent_fields(client, cfg):
     got = client.get("/api/settings").get_json()
     assert got["meta"]["tmdb_key"] == "new-key"
     assert "name_modes" in got["choices"]
+    assert got["meta"]["sets_folder"] == ""
+    client.post("/api/settings", json={"meta": {"sets_folder": " /media/movie_set_artwork "}})
+    assert metaconf.load_settings().sets_folder == "/media/movie_set_artwork"
+    assert metaconf.load_settings().movies_roots == ["/m"]
 
 
 def test_settings_subs_section(client, cfg):

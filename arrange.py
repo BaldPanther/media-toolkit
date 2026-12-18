@@ -7,11 +7,14 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+from pathlib import Path
 
 import artwork
+import kodi
 import library
 import metaconf
 import metadata
+import net
 import nfo
 import qbit
 
@@ -140,10 +143,48 @@ class Outcome:
     art_kept: list = field(default_factory=list)     # прежние картинки, убранные в Extras
     errors: list[str] = field(default_factory=list)  # для журнала: картинки, папки
     via_qbit: int = 0                                # переименовано через qBittorrent
+    set_art: int = 0                                 # картинок коллекции записано
+    set_note: str = ""                               # почему картинки коллекции не записаны
 
     @property
     def failed(self) -> list:
         return [r for r in self.results if not r.ok]
+
+
+def set_art_dir(settings) -> Path | None:
+    """Папка картинок коллекций Kodi: из настроек, а не задана — у Kodi. Ответ Kodi
+    запоминается в настройках: приставка бывает выключена, а папка от этого не меняется."""
+    if settings.sets_folder.strip():
+        return Path(settings.sets_folder.strip())
+    found = kodi.sets_folder(kodi.load_settings(), settings.tv_roots + settings.movies_roots)
+    if found is None:
+        return None
+    settings.sets_folder = str(found)
+    fresh = metaconf.load_settings()
+    fresh.sets_folder = str(found)
+    metaconf.save_settings(fresh)
+    return found
+
+
+def write_set_art(info, folder: Path) -> tuple[int, list[str]]:
+    """Постер и фон коллекции фильма — в её подпапку в папке картинок коллекций Kodi:
+    `Code Geass_ Lelouch of the Rebellion Collection/poster.jpg`. Лежащие не трогаются:
+    их могли выбрать руками или положить tinyMediaManager. → (сколько записано, ошибки)."""
+    if not folder.is_dir():
+        return 0, [f"папки картинок коллекций нет: {folder}"]
+    target = folder / kodi.legal_name(info.set_name)
+    done, errors = 0, []
+    for url, name in ((info.set_poster, "poster.jpg"), (info.set_fanart, "fanart.jpg")):
+        dest = target / name
+        if not url or dest.exists():
+            continue
+        try:
+            qbit.make_dirs(target)
+            net.download_file(url, dest)
+            done += 1
+        except (net.NetError, OSError) as e:
+            errors.append(f"{dest}: {e}")
+    return done, errors
 
 
 def open_torrent_dirs(plan, torrents) -> list[str]:
@@ -172,14 +213,15 @@ def open_torrent_dirs(plan, torrents) -> list[str]:
 
 def apply(plan, info, chosen: dict, policy: str, delete_junk: bool = False,
           torrents=None, stop=None, progress=None, status=None, force_art=(),
-          art_backup=None) -> Outcome:
+          art_backup=None, settings=None) -> Outcome:
     """Файлы по местам, затем .nfo серий, картинки и .nfo тайтла.
 
     `.nfo` тайтла пишется после картинок: в него идут URL именно тех, что легли
     на диск. `torrents` — раздачи qBittorrent в папке тайтла (`qbit.TorrentFiles`).
     `progress(i, total, item)` — ход по файлам, `status(text)` — смена этапа.
     `force_art` — картинки, выбранные вручную: заменяют лежащие при любой политике,
-    а прежние переезжают в `art_backup` (папка Extras тайтла).
+    а прежние переезжают в `art_backup` (папка Extras тайтла). `settings` (настройки
+    скрапера) — у фильма из коллекции ещё и её картинки (`write_set_art`).
     """
     stop = stop or (lambda: False)
     status = status or (lambda text: None)
@@ -217,4 +259,13 @@ def apply(plan, info, chosen: dict, policy: str, delete_junk: bool = False,
         out.errors += [f"{r.task.dest.name}: {r.error}" for r in art_results if not r.ok]
         art_urls, season_urls = artwork.chosen_urls(tasks)
         out.nfo += write_title_nfo(plan, info, policy, art_urls, season_urls, preserve)
+    if (not stop() and settings is not None and info.kind == library.MOVIE and info.set_name
+            and (info.set_poster or info.set_fanart)):
+        folder = set_art_dir(settings)
+        if folder is None:
+            out.set_note = ("картинки коллекции не записаны: не задана папка картинок коллекций "
+                            "(«Настройки» → «Корни библиотеки»), а Kodi её не назвал")
+        else:
+            out.set_art, errors = write_set_art(info, folder)
+            out.errors += errors
     return out

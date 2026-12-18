@@ -225,3 +225,15 @@ def test_tvshow_nfo_country():
     info = show()
     info.countries = ["JP"]
     assert parse(nfo.make_tvshow_nfo(info)).findtext("country") == "JP"
+
+
+def test_read_set_name_from_written_and_old_style_nfo(tmp_path):
+    written = tmp_path / "a.nfo"
+    written.write_text(nfo.make_movie_nfo(movie()), encoding="utf-8")
+    assert nfo.read_set_name(written) == "Deadpool Collection"
+    old = tmp_path / "b.nfo"
+    old.write_text("<movie><set>Naked Gun &amp; Co</set></movie>", encoding="utf-8")
+    assert nfo.read_set_name(old) == "Naked Gun & Co"
+    none = tmp_path / "c.nfo"
+    none.write_text("<movie><title>x</title></movie>", encoding="utf-8")
+    assert nfo.read_set_name(none) == "" and nfo.read_set_name(tmp_path / "нет.nfo") == ""

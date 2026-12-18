@@ -322,6 +322,14 @@ document.addEventListener("alpine:init", () => {
       if (p && !list.includes(p)) list.push(p);
     },
     removeRoot(kind, i) { this.data.meta[kind].splice(i, 1); },
+    async pickSetsFolder() {
+      const roots = this.data.meta.movies_roots;
+      const p = await this.$store.browser.open({
+        start: this.data.meta.sets_folder || roots[roots.length - 1] || "",
+        title: "Папка картинок коллекций",
+      });
+      if (p) this.data.meta.sets_folder = p;
+    },
 
     async save() {
       this.saving = true;

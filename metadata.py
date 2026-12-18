@@ -214,6 +214,9 @@ class MediaInfo:
 
     set_name: str = ""
     set_overview: str = ""
+    # Постер и фон коллекции — для папки коллекций Kodi (`arrange.write_set_art`).
+    set_poster: str = ""
+    set_fanart: str = ""
 
     episodes: dict[tuple[int, int], EpisodeInfo] = field(default_factory=dict)
     art: list[ArtCandidate] = field(default_factory=list)
@@ -748,6 +751,12 @@ def fetch(kind: str, tmdb_id: int, settings, seasons=(), season_sizes=None,
             loc_coll = tmdb.collection(coll["id"], key, language=lang) if dual else eng_coll
             info.set_name = eng_coll.get("name") or coll.get("name") or ""
             info.set_overview = loc_coll.get("overview") or ""
+            # Картинки — на языке описаний: TMDb сам подставит другую, если такой нет.
+            poster = loc_coll.get("poster_path") or eng_coll.get("poster_path") or coll.get("poster_path")
+            fanart = (loc_coll.get("backdrop_path") or eng_coll.get("backdrop_path")
+                      or coll.get("backdrop_path"))
+            info.set_poster = tmdb.image_url(poster, settings.poster_size) or ""
+            info.set_fanart = tmdb.image_url(fanart, settings.fanart_size) or ""
     else:
         info.title = loc.get("name") or ""
         info.title_en = eng.get("name") or ""
