@@ -349,6 +349,68 @@ def test_lengths_line_shows_what_will_be_skipped(env):
     got = _tab(c)["lengths"]
     assert [g["time"] + " - " + g["count"] for g in got["outro"]] == [
         "1:35 (95 с) - 2 серии", "1:30 (90 с) - 1 серия"] and got["tail"] == ""
+    assert _tab(c)["odd"]["outro"] is None                       # титры на 5 с короче - обычное дело
+    st.tabs["edl"].eps[2].outro = edl.Segment(1328.0, 1385.0)
+    t = _tab(c)
+    assert t["odd"]["outro"]["text"] == "E03 - 57 с" and t["rows"][2]["outro_len"] == "57 с"
+    assert [r["outro_len"] for r in t["rows"][:2]] == ["", ""]
+
+
+def test_episodes_of_unusual_length_are_named(env):
+    """Интро у сезона 90 с, а у двух серий - нет: они названы, выделены в таблице, и для
+    «Задать вручную» есть обычная длительность."""
+    st, c, show, files = env
+    files = files + [_file(show, f"Show - S01E0{n} - Ep.mkv") for n in (4, 5, 6)]
+    st.apply_scan(files)
+    c.post("/api/edl/settings", json={"keep_first": False})
+    for ep, length in zip(st.tabs["edl"].eps, (90.09, 90.05, 55.0, 91.1, 90.09, 94.8)):
+        ep.intro = edl.Segment(30.0, 30.0 + length)
+    t = _tab(c)
+    assert t["odd"]["intro"] == {"text": "E03 - 55 с, E06 - 95 с", "set": "90.09",
+                                 "paths": [str(files[2].path), str(files[5].path)]}
+    assert t["odd"]["outro"] is None
+    assert [r["intro_len"] for r in t["rows"]] == ["90 с", "90 с", "55 с", "91 с", "90 с", "95 с"]
+    assert [bool(r["odd"]) for r in t["rows"]] == [False, False, True, False, False, True]
+    assert "длина 55 с, обычно в сезоне 90 с" in t["rows"][2]["intro_tip"]
+    assert sum(int(g["count"].split()[0]) for g in t["lengths"]["intro"]) == 4
+    # Отступ сезона меняет длину у всех разом - «другой» от него никто не становится, а в
+    # «длительность» идёт длина без отступа: он ляжет сверху.
+    c.post("/api/edl/settings", json={"pad": {"intro_end": "-2"}})
+    t = _tab(c)
+    assert t["odd"]["intro"]["text"] == "E03 - 53 с, E06 - 93 с" and t["odd"]["intro"]["set"] == "90.09"
+    # Выделили, задали обычную длительность - выбиваться больше некому.
+    c.post("/api/edl/manual", json={"op": "intro_dur", "values": {"intro_dur": t["odd"]["intro"]["set"]},
+                                    "scope": "sel", "selected": t["odd"]["intro"]["paths"]})
+    assert _tab(c)["odd"]["intro"] is None
+    assert st.tabs["edl"].eps[2].intro.end == pytest.approx(120.09)
+
+
+def test_usual_length_comes_from_other_seasons_when_there_is_nothing_to_compare(env):
+    """Интро нашлось у двух серий сезона, обе по 55 с: что это мало, видно по .edl других сезонов."""
+    st, c, show, files = env
+    c.post("/api/edl/settings", json={"keep_first": False})
+    for f in files[:2]:
+        edl.write_edl(f.path, edl.Segment(31.0, 86.0), None)
+    st.apply_scan(files)
+    assert _tab(c)["odd"]["intro"] is None                      # сравнить не с чем
+    near = show.parent / "Season 02"
+    near.mkdir()
+    for n in range(1, 6):
+        edl.write_edl(near / f"Show - S02E0{n} - Ep.mkv", edl.Segment(60.0, 150.0), None)
+    extras = show.parent / "Extras"
+    extras.mkdir()
+    edl.write_edl(extras / "Clip.mkv", edl.Segment(0.0, 5.0), None)
+    st.apply_scan(files)
+    t = _tab(c)
+    assert t["odd"]["intro"]["text"] == "E01 - 55 с, E02 - 55 с" and t["odd"]["intro"]["set"] == "90"
+    assert "обычно в сериале 90 с" in t["rows"][0]["intro_tip"]
+
+
+def test_no_usual_length_means_nobody_is_odd():
+    from web.tab_edl import usual_length
+    assert usual_length([30.0, 45.0, 60.0, 75.0]) is None
+    assert usual_length([90.0]) is None and usual_length([]) is None
+    assert usual_length([90.0, 91.1, 90.1, 55.0]) == 90.1
 
 
 def test_write_runs_pipeline_per_episode(env, monkeypatch):

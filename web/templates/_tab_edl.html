@@ -231,16 +231,23 @@
       <div x-text="$store.app.workspace.summary"></div>
     </div>
     <!-- Сколько длится пропуск: видно, одна ли длина у серий и что дали отступы. -->
-    <p class="row edl-lengths" x-show="t.have_eps && (lens('intro').length > 0 || lens('outro').length > 0 || !!t.diff)"
+    <p class="row edl-lengths" x-show="t.have_eps && (lens('intro').length > 0 || lens('outro').length > 0 || !!oddOf('intro') || !!oddOf('outro') || !!t.diff)"
        title="Длина с отступами - как пойдёт в .edl. Отступы в «Настройках пропуска» меняют её сразу у всех серий: «конец интро» −2 оставит последние 2 с заставки.">
       <template x-for="k in [['intro', 'Интро:'], ['outro', 'Титры:']]" :key="k[0]">
-        <span x-show="lens(k[0]).length > 0">
+        <span x-show="lens(k[0]).length > 0 || !!oddOf(k[0])">
           <span class="len-v" x-text="k[1]"></span>
           <template x-for="(g, i) in lens(k[0])" :key="i">
             <span><span class="len-v" x-text="g.time"></span><span x-text="' - ' + g.count + (i + 1 < lens(k[0]).length ? ', ' : '')"></span></span>
           </template>
           <span class="len-more" x-show="k[0] === 'outro' && !!(t.lengths && t.lengths.tail)"
                 x-text="'· ' + ((t.lengths && t.lengths.tail) || '')"></span>
+          <!-- Серии, у которых длина не как у остальных: их стоит посмотреть. -->
+          <span x-show="!!oddOf(k[0])">
+            <span x-text="(lens(k[0]).length ? '· ' : '') + 'другая длина:'"></span>
+            <span class="warn-text" x-text="(oddOf(k[0]) || {}).text"></span>
+            <button type="button" class="btn btn-ghost btn-sm" @click="pickOdd(k[0])" :disabled="busy"
+                    :title="k[0] === 'intro' ? 'Выделить эти серии и открыть «Задать вручную»: обычная длительность уже подставлена' : 'Выделить эти серии в таблице'">Выделить</button>
+          </span>
         </span>
       </template>
       <!-- Запишется не то, что в .edl: сколько таких серий (сами ячейки жёлтые). -->
@@ -265,9 +272,13 @@
               <td class="file" x-text="r.file" :title="r.path"></td>
               <td class="time" x-text="r.se"></td>
               <td class="time" :class="r.chg.includes('recap') ? 'change-text' : { muted: r.kept.includes('recap') }" x-text="cell(r, 'recap')" :title="r.recap_tip"></td>
-              <td class="time" :class="r.chg.includes('intro') ? 'change-text' : { muted: r.first || r.kept.includes('intro') }" x-text="cell(r, 'intro')" :title="r.intro_tip"></td>
+              <td class="time" :class="r.chg.includes('intro') ? 'change-text' : { muted: r.first || r.kept.includes('intro') }" 
+                  :title="r.intro_tip"><span x-text="cell(r, 'intro')"></span><span class="seg-len" x-show="!!r.intro_len"
+                  :class="{ 'warn-text': r.odd.includes('intro') }" x-text="r.intro_len"></span></td>
               <td class="time muted" x-text="r.intro_edl" :title="r.intro_edl_tip"></td>
-              <td class="time" :class="r.chg.includes('outro') ? 'change-text' : { muted: r.kept.includes('outro') }" x-text="cell(r, 'outro')" :title="r.outro_tip"></td>
+              <td class="time" :class="r.chg.includes('outro') ? 'change-text' : { muted: r.kept.includes('outro') }" 
+                  :title="r.outro_tip"><span x-text="cell(r, 'outro')"></span><span class="seg-len warn-text" x-show="!!r.outro_len"
+                  x-text="r.outro_len"></span></td>
               <td class="time muted" x-text="r.outro_edl" :title="r.outro_edl_tip"></td>
               <td><span class="badge ok" x-show="r.edl">есть</span></td>
               <td class="num" x-text="r.ch || '-'"></td>

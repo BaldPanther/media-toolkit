@@ -670,6 +670,9 @@ select.input option { background: var(--surface-2); color: var(--text); }
 .edl-lengths { margin: 0 0 12px; column-gap: 28px; color: var(--text-2); }
 .edl-lengths .len-v { color: var(--change); font-variant-numeric: tabular-nums; }
 .edl-lengths .len-more { color: var(--text-3); }
+/* Длина куска — рядом со временем, тише его; оранжевая — не как у остальных серий. */
+.edl-table .seg-len { margin-left: 8px; color: var(--text-3); }
+.edl-table .seg-len.warn-text { color: var(--warn); }
 .edl-table table { min-width: 1080px; }
 .edl-table td.file { min-width: 220px; }
 .edl-table td { padding-top: 6px; padding-bottom: 6px; }

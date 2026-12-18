@@ -62,6 +62,18 @@ document.addEventListener("alpine:init", () => {
 
     // Длина интро ("intro") или титров ("outro") для строки над таблицей.
     lens(kind) { return (this.t.lengths || {})[kind] || []; },
+    // Серии с другой длиной: кто они и какая длина обычная.
+    oddOf(kind) { return (this.t.odd || {})[kind] || null; },
+    pickOdd(kind) {
+      const odd = this.oddOf(kind);
+      if (!odd) return;
+      this.sel = Object.fromEntries(odd.paths.map((p) => [p, true]));
+      this.selChanged();
+      if (kind === "intro" && odd.set) {
+        this.manual.intro_dur = odd.set;
+        this.sub = "manual";
+      }
+    },
 
     // ----------------------------------------------------- настройки --
     async settings(patch) {

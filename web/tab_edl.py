@@ -9,7 +9,9 @@ from __future__ import annotations
 import io
 import math
 import operator
+import re
 import secrets
+import statistics
 import sys
 import threading
 import time
@@ -93,6 +95,41 @@ def typical_lengths(lengths) -> list[dict]:
     top = sorted(counts.items(), key=lambda kv: (-kv[1], kv[0]))[:2]
     return [{"time": f"{fmt_time(sec)} ({sec} с)",
              "count": f"{n} {_plural(n, 'серия', 'серии', 'серий')}"} for sec, n in top]
+
+
+# Длина куска отличается от обычной больше чем на столько — серию стоит посмотреть. У
+# заставки сезона она одна, меньше набегает само (наплыв, сверка по звуку); титры западных
+# сериалов от серии к серии гуляют на несколько секунд, и это нормально.
+ODD_S = {"intro": 2.0, "outro": 10.0}
+FEW = 4                         # интро в сезоне меньше стольких — обычную длину подскажут другие сезоны
+ODD_SHOWN = 6                   # столько серий перечисляется в строке над таблицей
+_SEASON_DIR = re.compile(r"(season|сезон)\s*\d+", re.IGNORECASE)
+
+
+def usual_length(lengths, spread: float = ODD_S["intro"]) -> float | None:
+    """Обычная длина куска: та, что у половины серий и больше (в пределах spread), иначе None."""
+    lengths = sorted(lengths)
+    best: list[float] = []
+    for k, t in enumerate(lengths):
+        same = [x for x in lengths[k:] if x - t <= spread]
+        if len(same) > len(best):
+            best = same
+    return statistics.median(best) if len(best) >= max(2, len(lengths) / 2) else None
+
+
+def other_seasons_intros(folder: Path) -> list[float]:
+    """Длины интро, записанных в .edl других сезонов того же сериала."""
+    if not _SEASON_DIR.match(folder.name):
+        return []
+    out = []
+    try:
+        for near in sorted(folder.parent.iterdir()):
+            if near == folder or not _SEASON_DIR.match(near.name) or not near.is_dir():
+                continue
+            out += [seg.length for p in near.glob("*.edl") if (seg := edl.read_edl(p)[1])]
+    except OSError:
+        pass                                          # сеть отвалилась — обойдёмся без подсказки
+    return out
 
 
 def decoded_by(stats: dict) -> str:
@@ -186,6 +223,7 @@ class EdlTab:
         self.eps: list[edl.EpisodeEdl] = []
         self.sort: tuple[str | None, bool] = (None, False)
         self.langs: list[str] = []
+        self.near_intros: dict[Path, list[float]] = {}     # папка сезона → интро других сезонов
         # Настройки пропуска — переживают перезапуск (settings.json, раздел "edl").
         self.keep_first = True
         self.outro_to_end = True
@@ -276,6 +314,7 @@ class EdlTab:
                 self.from_file(e)
             eps.append(e)
         self.eps = eps
+        self.near_intros = {d: other_seasons_intros(d) for d in {e.path.parent for e in eps}}
         # Список пересобран в порядке скана — прежняя сортировка к нему не относится.
         self.sort = (None, False)
         self.langs = sorted(langs)
@@ -400,26 +439,82 @@ class EdlTab:
             self.status = (f"Серий: {len(self.eps)}. К пропуску интро: {n_intro}, титры: {n_outro}."
                            + (f" Звук дольше видео: {n_tail}." if n_tail else ""))
 
+    def segments(self, kind: str) -> list[tuple]:
+        """Интро или титры серий с отступами: [(серия, кусок)] — только у кого они есть.
+
+        У титров это они сами, без хвоста до конца файла: у них, как и у интро, длина от
+        серии к серии одна.
+        """
+        pad = self.padding()
+        out = []
+        for e in self.eps:
+            if kind == "intro":
+                seg = edl.apply_padding(edl.effective_intro(e, self.keep_first), pad.intro_start,
+                                        pad.intro_end, e.duration)
+            else:
+                # Отступ конца действует, только когда пропуск на конце титров и кончается.
+                stretch = self.outro_to_end and not e.outro_fixed_end
+                seg = edl.apply_padding(e.outro, pad.outro_start, 0.0 if stretch else pad.outro_end,
+                                        e.duration)
+            if seg is not None:
+                out.append((e, seg))
+        return out
+
+    def odd(self, kind: str) -> dict:
+        """Серии, у которых интро (титры) не обычной длины: {путь: (длина, обычная, где обычная)}.
+
+        Обычная — своя у каждого сезона. Интро в сезоне нашлось у пары серий — сравнить их не с
+        чем, и обычная берётся по .edl всего сериала.
+        """
+        by_season: dict = {}
+        for e, seg in self.segments(kind):
+            by_season.setdefault((e.path.parent, e.season), []).append((str(e.path), seg.length))
+        out = {}
+        for (folder, _), items in by_season.items():
+            own = [length for _, length in items]
+            near = self.near_intros.get(folder, []) if kind == "intro" and len(own) < FEW else []
+            usual = usual_length(own + near, ODD_S[kind])
+            if usual is not None:
+                out.update({path: (length, usual, "в сериале" if near else "в сезоне")
+                            for path, length in items if abs(length - usual) > ODD_S[kind]})
+        return out
+
+    def odd_line(self, kind: str) -> dict | None:
+        """Что сказать над таблицей про серии с другой длиной; None — таких нет."""
+        odd = self.odd(kind)
+        if not odd:
+            return None
+        one_season = len({e.season for e in self.eps}) == 1
+        names = []
+        for e in self.eps:
+            if str(e.path) in odd:
+                se = "E%02d" % e.episode if one_season and e.episode is not None else (
+                    f"S{e.season:02d}E{e.episode:02d}" if e.season is not None and e.episode is not None
+                    else e.path.stem)
+                names.append(f"{se} - {odd[str(e.path)][0]:.0f} с")
+        rest = len(names) - ODD_SHOWN
+        text = ", ".join(names[:ODD_SHOWN]) + (f" и ещё {rest}" if rest > 0 else "")
+        # Для «Задать вручную» → «длительность»: там длина без отступов, они лягут сверху.
+        pad = self.padding()
+        usual = {u for _, u, _ in odd.values()}
+        dur = usual.pop() + pad.intro_start - pad.intro_end if kind == "intro" and len(usual) == 1 else None
+        return {"text": text, "paths": list(odd), "set": f"{dur:.2f}".rstrip("0").rstrip(".") if dur else ""}
+
     def lengths(self) -> dict:
         """Сколько длятся интро и титры — с отступами, как пойдёт в .edl.
 
-        У титров это длина их самих: она, как и у интро, от серии к серии одна. Что
-        пропуск идёт дальше, до конца файла, сказано отдельно — «tail», сколько там
+        Серии, у которых длина не как у остальных, — отдельно (`odd_line`). Что пропуск
+        титров идёт дальше, до конца файла, тоже сказано отдельно — «tail», сколько там
         обычно остаётся.
         """
-        keep, to_end, pad = self.keep_first, self.outro_to_end, self.padding()
-        intro = [seg.length for e in self.eps
-                 if (seg := edl.apply_padding(edl.effective_intro(e, keep), pad.intro_start,
-                                              pad.intro_end, e.duration))]
+        to_end = self.outro_to_end
+        odd = {k: self.odd(k) for k in ("intro", "outro")}
+        intro = [seg.length for e, seg in self.segments("intro") if str(e.path) not in odd["intro"]]
         outro, tails = [], []
-        for e in self.eps:
-            # Отступ конца действует, только когда пропуск на конце титров и кончается.
+        for e, seg in self.segments("outro"):
             stretch = to_end and not e.outro_fixed_end
-            seg = edl.apply_padding(e.outro, pad.outro_start, 0.0 if stretch else pad.outro_end,
-                                    e.duration)
-            if seg is None:
-                continue
-            outro.append(seg.length)
+            if str(e.path) not in odd["outro"]:
+                outro.append(seg.length)
             if e.duration:
                 tails.append((max(0.0, e.duration - seg.end), stretch))
         tail = ""
@@ -434,6 +529,7 @@ class EdlTab:
 
     def rows(self) -> list[dict]:
         keep, to_end, pad = self.keep_first, self.outro_to_end, self.padding()
+        odd = {k: self.odd(k) for k in ("intro", "outro")}
         out = []
         for e in self.eps:
             se = (f"S{e.season:02d}E{e.episode:02d}"
@@ -448,6 +544,9 @@ class EdlTab:
                 # Отличие от .edl или «взято из .edl» — первой строкой, точные границы — второй.
                 lines = ([_diff_tip(now, getattr(e, f"file_{kind}"))] if kind in chg
                          else ["взято из .edl"] if kind in kept and now else [])
+                if str(e.path) in odd.get(kind, ()):
+                    length, usual, where = odd[kind][str(e.path)]
+                    lines.append(f"длина {length:.0f} с, обычно {where} {usual:.0f} с")
                 return "\n".join(lines + ([exact] if exact else []))
 
             out.append({
@@ -456,6 +555,11 @@ class EdlTab:
                 "recap_tip": tip("recap", e.recap, ""),
                 "intro": "показ (1-я серия)" if first else _seg_txt(intro_eff),
                 "intro_tip": tip("intro", intro_eff, _seg_tip(e.intro if first else intro_eff)),
+                # Длина интро — у каждой серии, титров — только когда она не как у всех: время
+                # в ячейке у них идёт до конца файла, и рядом с ним она сбивала бы с толку.
+                "intro_len": f"{intro_eff.length:.0f} с" if intro_eff else "",
+                "outro_len": f"{odd['outro'][str(e.path)][0]:.0f} с" if str(e.path) in odd["outro"] else "",
+                "odd": [k for k in odd if str(e.path) in odd[k]],
                 "first": first,
                 "intro_edl": _seg_txt(e.file_intro),
                 "intro_edl_tip": _seg_tip(e.file_intro),
@@ -487,6 +591,7 @@ class EdlTab:
             "sort": list(self.sort),
             "status": self.status,
             "lengths": self.lengths(),
+            "odd": {k: self.odd_line(k) for k in ("intro", "outro")},
             "have_eps": bool(self.eps),
             "have_files": sum(1 for r in rows if r["edl"]),
             "diff": diff_text(counts),
