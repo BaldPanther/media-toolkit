@@ -98,6 +98,8 @@ class Watcher:
         self._lock = threading.RLock()
         self._wake = threading.Event()
         self._thread: threading.Thread | None = None
+        self._saving = threading.Lock()
+        self._recheck: set[str] = set()     # условия сменили — проверить заново, даже если проверка идёт
         self.load()
         if bot is not None:
             bot.on("wl", self._on_button)
@@ -113,12 +115,19 @@ class Watcher:
             self.items[w.id] = w
 
     def save(self) -> None:
-        with self._lock:
-            data = {"items": [asdict(w) for w in self.items.values()]}
-        try:
-            paths.write_json(paths.settings_path(_NAME), data)
-        except OSError as e:
-            self.log(f"⚠ Слежение: не сохранился список: {e}")
+        with self._saving:              # снимок и запись — вместе: старый не ляжет поверх нового
+            with self._lock:
+                data = {"items": [asdict(w) for w in self.items.values()]}
+            try:
+                paths.write_json(paths.settings_path(_NAME), data)
+            except OSError as e:
+                self.log(f"⚠ Слежение: не сохранился список: {e}")
+
+    def _again(self, w: Watch) -> None:
+        """Проверить тайтл заново. Его проверка может идти прямо сейчас, ещё с прежними
+        условиями: её конец не должен отложить новую на сутки (`tick`)."""
+        w.last_check = 0.0
+        self._recheck.add(w.id)
 
     def find(self, kind: str, tmdb_id: int) -> Watch | None:
         return next((w for w in self.items.values()
@@ -146,7 +155,8 @@ class Watcher:
         with self._lock:
             w = self.items.get(watch_id)
             if w is not None and mode in MODE_LABELS and (mode == MOVIE) == (w.kind == library.MOVIE):
-                w.mode, w.last_check = mode, 0.0
+                w.mode = mode
+                self._again(w)
         self.save()
         self._wake.set()
 
@@ -163,7 +173,7 @@ class Watcher:
                 w.voice = voice.strip()
             if bigger is not None:
                 w.bigger = bigger
-            w.last_check = 0.0
+            self._again(w)
         self.save()
         self._wake.set()
 
@@ -177,7 +187,7 @@ class Watcher:
             w.pin_title = release_title
             if kind == library.TV:
                 w.mode = EPISODE
-            w.last_check = 0.0
+            self._again(w)
         self.save()
         self._wake.set()
         return w
@@ -186,7 +196,8 @@ class Watcher:
         with self._lock:
             w = self.items.get(watch_id)
             if w is not None:
-                w.pin, w.pin_title, w.last_check = [], "", 0.0
+                w.pin, w.pin_title = [], ""
+                self._again(w)
         self.save()
         self._wake.set()
 
@@ -194,7 +205,7 @@ class Watcher:
         with self._lock:
             for w in self.items.values():
                 if not watch_id or w.id == watch_id:
-                    w.last_check = 0.0
+                    self._again(w)
         self._wake.set()
 
     # ------------------------------------------------------------ поток --
@@ -220,13 +231,16 @@ class Watcher:
         with self._lock:
             due = [w for w in self.items.values() if now - w.last_check >= CHECK_EVERY]
         for w in due:
+            with self._lock:
+                self._recheck.discard(w.id)
             try:
                 self.check(w, meta)
                 w.error = ""
             except Exception as e:  # noqa: BLE001 — сеть, TMDb, трекеры: в отчёт и дальше
                 w.error = str(e)
                 self.log(f"⚠ Слежение, {w.title}: {e}")
-            w.last_check = now
+            with self._lock:
+                w.last_check = 0.0 if w.id in self._recheck else now
         if due:
             self.save()
             self.on_change()

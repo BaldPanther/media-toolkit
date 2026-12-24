@@ -446,6 +446,30 @@ def test_write_asks_about_tail_trim(env, monkeypatch):
     assert "звук идёт дальше картинки (до 6 с)" in ask["ask"]["text"]
 
 
+def test_tail_of_seeding_file_is_not_trimmed(env, monkeypatch):
+    """Обрезка переписывает файл целиком: раздаваемому — только .edl."""
+    st, c, show, files = env
+    files[0] = _file(show, "Show - S01E01 - Ep.mkv", tail=6.0)
+    st.apply_scan(files)
+    import pipeline
+    import qbit
+    import trim
+    monkeypatch.setattr(trim, "find_tools", lambda: (object(), []))
+    torrent = qbit.Torrent("abc", "Show.S01", "tv", 1.0, show.parent, show, [
+        qbit.TorrentFile(f"Season 01/{files[0].path.name}", 1, 1.0)])
+    monkeypatch.setattr(qbit, "torrents_in",
+                        lambda folder, settings, roots: qbit.TorrentFiles(None, [torrent]))
+    c.post("/api/edl/manual", json={"op": "outro_last", "values": {"outro_last": "60"}, "scope": "all"})
+    ask = c.post("/api/edl/write", json={"scope": "all"}).get_json()["ask"]
+    assert "Ещё раздаются в qBittorrent (хвост не обрезается): 1" in ask["text"]
+    given, real = [], pipeline.run_episode
+    monkeypatch.setattr(pipeline, "run_episode",
+                        lambda ep, *a, tools=None, **kw: given.append(tools) or real(ep, *a, **kw))
+    c.post("/api/edl/write", json={"scope": "all", "answers": {"go": True}})
+    assert st.jobs.wait() and given == [None, None, None]
+    assert edl.has_external_edl(files[0].path)
+
+
 def test_delete_edl(env):
     st, c, show, files = env
     edl.write_edl(files[0].path, edl.Segment(1, 20), None)

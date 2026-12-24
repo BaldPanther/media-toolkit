@@ -6,7 +6,8 @@ document.addEventListener("alpine:init", () => {
     ...rowSelection(),
 
     get t() { return this.$store.app.tabs.tracks || {}; },
-    get rows() { return this.t.rows || []; },
+    // Файлы прежней папки (новую ещё не просканировали) не показываем: сервер их не тронет.
+    get rows() { return this.$store.app.workspace.stale ? [] : this.t.rows || []; },
     hasFiles() { return this.rows.length > 0; },
     get stripChoice() { return this.t.strip_choice || []; },
     get stripOn() { return this.stripChoice.length > 0; },

@@ -239,7 +239,8 @@ def read_edl(video_path) -> tuple[Segment | None, Segment | None, Segment | None
     """
     p = edl_path(video_path)
     try:
-        text = p.read_text(encoding="utf-8")
+        # Чужой файл бывает и не в UTF-8: числам в нём кодировка не важна.
+        text = p.read_text(encoding="utf-8", errors="replace")
     except OSError:
         return None, None, None
 

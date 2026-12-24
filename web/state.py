@@ -63,6 +63,9 @@ class AppState:
         # Какую папку сканировали: страница по нему решает, не пора ли сканировать
         # (на «Дорожках» и «EDL» она запускает сканирование сама).
         self.scanned_path = ""
+        # Чьи файлы в `files`: папку сменили, а новую просканировать не вышло (отмена,
+        # ошибка) — они ещё от прежней, и трогать их нельзя (`stale`).
+        self.files_path = start_path
         # Вкладки: у каждой своё состояние и свои реакции на смену папки и скан.
         self.tabs: dict[str, object] = {}
         # Когда страница последний раз спрашивала статус. На своей машине сервер
@@ -96,6 +99,10 @@ class AppState:
                     hook(path)
         self.touch()
 
+    def stale(self) -> bool:
+        """Результат сканирования — от другой папки, а не от выбранной сейчас."""
+        return bool(self.files) and self.files_path != self.path
+
     def target(self) -> Path | None:
         """Текущая папка или файл, если они существуют."""
         if not self.path:
@@ -114,7 +121,7 @@ class AppState:
             if hook is not None:
                 hook(files)
         with self.lock:
-            self.files = files
+            self.files, self.files_path = files, self.path
             for tab in self.tabs.values():
                 hook = getattr(tab, "on_scan", None)
                 if hook is not None:
@@ -129,4 +136,5 @@ class AppState:
     def to_dict(self) -> dict:
         return {"path": self.path, "recursive": self.recursive, "summary": self.summary,
                 "summary_warn": bool(self.summary) and self.summary == self.summary_alert,
-                "scanned": len(self.files), "scanned_path": self.scanned_path}
+                "scanned": len(self.files), "scanned_path": self.scanned_path,
+                "stale": self.stale()}

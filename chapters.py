@@ -82,6 +82,9 @@ def build_points(ep: "edl.EpisodeEdl", padding: "edl.Padding",
     points: list[tuple[float, str]] = []
     if recap is not None:
         points.append((max(0.0, recap.start), "Recap"))
+        # Заставка не сразу за ним — между ними сцена, а не продолжение «Recap».
+        if intro is not None and intro.start > recap.end:
+            points.append((recap.end, "Cold Open"))
     if intro is not None:
         points.append((intro.start, "Intro"))
     # Тело серии начинается там, где кончилось последнее вступление.
@@ -126,11 +129,13 @@ def simple_text(points) -> str:
 # Чтение и запись
 # --------------------------------------------------------------------------- #
 
-def read_chapters(path, mkvextract: str) -> list[tuple[float, str]]:
-    """Главы файла как (секунда, название). Нет глав или ошибка → пустой список."""
+def read_chapters(path, mkvextract: str) -> list[tuple[float, str]] | None:
+    """Главы файла как (секунда, название). Нет глав — пустой список; не прочитались —
+    None: это не «глав нет», чужую разметку так не затирают. Код 1 у mkvextract —
+    предупреждение, главы при нём извлечены."""
     cp = _run([mkvextract, str(path), "chapters", "--simple", "-"])
-    if cp.returncode != 0:
-        return []
+    if cp.returncode not in (0, 1):
+        return None
     times: dict[str, float] = {}
     names: dict[str, str] = {}
     for line in cp.stdout.decode("utf-8", "replace").splitlines():
@@ -146,12 +151,15 @@ def read_chapters(path, mkvextract: str) -> list[tuple[float, str]]:
 
 
 def state(path, mkvextract: str) -> str:
-    """Чьи главы в файле: 'none' — глав нет, 'ours' — наша разметка, 'foreign' — чужие.
+    """Чьи главы в файле: 'none' — глав нет, 'ours' — наша разметка, 'foreign' — чужие
+    (и те, что не прочитались: чьи они, неизвестно).
 
     Отличать нужно, потому что перезапись стирает чужую разметку целиком: у
     фильма там осмысленное деление на сцены, и терять его нельзя.
     """
     found = read_chapters(path, mkvextract)
+    if found is None:
+        return "foreign"
     if not found:
         return "none"
     return "ours" if all(name in OUR_NAMES for _, name in found) else "foreign"

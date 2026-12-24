@@ -428,6 +428,27 @@ class TrimResult:
     new_duration: float | None = None
 
 
+def signature(path) -> tuple[int, int]:
+    """Каким был оригинал перед перепаковкой: размер и время изменения."""
+    st = Path(path).stat()
+    return st.st_size, st.st_mtime_ns
+
+
+def replace_original(tmp: Path, path: Path, before: tuple[int, int]) -> str:
+    """Готовый файл — на место оригинала. Перепаковка идёт минуты: если за это время там
+    оказался другой файл (новая версия фильма, замена с компьютера) или его убрали, класть
+    поверх нельзя. → почему не вышло; "" — заменён. Временный при неудаче удаляется."""
+    try:
+        if signature(path) != before:
+            _remove(tmp)
+            return "файл изменился, пока шла перепаковка - просканируйте папку заново"
+        os.replace(tmp, path)
+    except OSError as ex:
+        _remove(tmp)
+        return f"не удалось заменить файл: {ex}"
+    return ""
+
+
 def tmp_path(path) -> Path:
     return Path(path).with_suffix(TMP_SUFFIX)
 
@@ -514,6 +535,10 @@ def trim_file(path, tools: Tools, progress=None, cancel=None) -> TrimResult:
     отмене он остаётся как был, временный файл удаляется.
     """
     path = Path(path)
+    try:
+        before = signature(path)
+    except OSError as ex:
+        return TrimResult(False, f"нет доступа к файлу: {ex}")
     src = identify(tools.mkvmerge, path)
     if src is None:
         return TrimResult(False, "mkvmerge не прочитал файл")
@@ -620,11 +645,9 @@ def trim_file(path, tools: Tools, progress=None, cancel=None) -> TrimResult:
         shutil.copymode(path, tmp)       # права как у оригинала (на шаре может не выйти)
     except OSError:
         pass
-    try:
-        os.replace(tmp, path)
-    except OSError as ex:
-        _remove(tmp)
-        return TrimResult(False, f"не удалось заменить файл: {ex}", cut=cut, old_duration=old)
+    problem = replace_original(tmp, path, before)
+    if problem:
+        return TrimResult(False, problem, cut=cut, old_duration=old)
     new_dur = (new.get("container", {}).get("properties", {}) or {}).get("duration")
     new_dur = new_dur / 1e9 if isinstance(new_dur, (int, float)) else cut
     if progress:

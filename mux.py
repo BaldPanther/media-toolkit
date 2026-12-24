@@ -54,6 +54,8 @@ _STYLED_SUBS = {".ass", ".ssa"}
 
 # Временный файл — рядом с оригиналом, с расширением не видео (как у strip.py).
 TMP_SUFFIX = ".mux-tmp"
+# Новый файл не меньше этой доли оригинала — иначе что-то пропало (см. `mux_file`).
+SHRINK_OK = 0.95
 # Длина озвучки и видео расходятся больше этого — предупреждение: другой монтаж?
 LENGTH_SLACK = 3.0
 
@@ -378,20 +380,29 @@ def _unique(add: list[External]) -> list[External]:
 
 
 def _same_bytes(a: Path, b: Path, chunk: int = 1024 ** 2) -> bool:
-    """Те же байты. У больших — тот же размер, начало и конец (звук целиком сравнивать
-    долго, а два разных файла с одинаковым размером и краями не попадаются)."""
+    """Те же байты. Сначала размер и края — почти все разные файлы отсеиваются на них;
+    совпали — сверяется всё: у двух озвучек с постоянным битрейтом размер один, а общими
+    бывают и заставка в начале, и музыка в конце."""
     try:
         size = a.stat().st_size
         if size != b.stat().st_size:
             return False
         with a.open("rb") as fa, b.open("rb") as fb:
-            if size <= 8 * chunk:
-                return fa.read() == fb.read()
-            if fa.read(chunk) != fb.read(chunk):
-                return False
-            fa.seek(-chunk, os.SEEK_END)
-            fb.seek(-chunk, os.SEEK_END)
-            return fa.read() == fb.read()
+            if size > 8 * chunk:
+                if fa.read(chunk) != fb.read(chunk):
+                    return False
+                fa.seek(-chunk, os.SEEK_END)
+                fb.seek(-chunk, os.SEEK_END)
+                if fa.read() != fb.read():
+                    return False
+                fa.seek(0)
+                fb.seek(0)
+            while True:
+                part = fa.read(4 * chunk)
+                if part != fb.read(4 * chunk):
+                    return False
+                if not part:
+                    return True
     except OSError:
         return False
 
@@ -562,6 +573,10 @@ def mux_file(plan: MuxPlan, tools: strip.Tools, progress=None, cancel=None) -> M
     """Вшивает отдельные дорожки плана и ставит результат на место оригинала.
     Отдельные файлы не трогает — их убирает `dispose`, когда склеено всё."""
     path = plan.file.path
+    try:
+        before = trim.signature(path)
+    except OSError as ex:
+        return MuxResult(False, f"нет доступа к файлу: {ex}")
     src = trim.identify(tools.mkvmerge, path)
     if src is None:
         return MuxResult(False, "mkvmerge не прочитал файл")
@@ -605,17 +620,17 @@ def mux_file(plan: MuxPlan, tools: strip.Tools, progress=None, cancel=None) -> M
     problems = compare(src, new, plan, len(fonts))
     if problems:
         return fail("не сошлось: " + "; ".join(problems[:4]))
-    if tmp.stat().st_size <= size:
-        return fail("новый файл не больше оригинала")
+    # Дорожки, кадры и вложения сверены (`compare`). Чуть меньше оригинала — нормально:
+    # mkvmerge убирает пустое место, которое оставил в заголовке mkvpropedit.
+    if tmp.stat().st_size < size * SHRINK_OK:
+        return fail("новый файл заметно меньше оригинала")
     try:
         shutil.copymode(path, tmp)
     except OSError:
         pass
-    try:
-        os.replace(tmp, path)
-    except OSError as ex:
-        _remove(tmp)
-        return MuxResult(False, f"не удалось заменить файл: {ex}")
+    problem = trim.replace_original(tmp, path, before)
+    if problem:
+        return MuxResult(False, problem)
     if progress:
         progress(1.0)
     text = ", ".join(e.label() for e in plan.add)

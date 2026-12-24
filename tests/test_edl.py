@@ -501,3 +501,9 @@ def test_hw_device_only_on_linux_and_can_be_switched_off(monkeypatch):
     monkeypatch.delenv("MT_HWDEC")
     monkeypatch.setattr(edl.sys, "platform", "win32")
     assert edl.hw_device() is None
+
+
+def test_read_edl_not_in_utf8(tmp_path):
+    video = tmp_path / "a.mkv"
+    video.with_suffix(".edl").write_bytes("## Заставка\n0 90 3\n".encode("cp1251"))
+    assert edl.read_edl(video)[1] == edl.Segment(0, 90)

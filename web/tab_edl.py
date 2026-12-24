@@ -19,13 +19,14 @@ from pathlib import Path
 
 from flask import Blueprint, current_app, jsonify, send_file
 
+import busy
 import chapters
 import core
 import edl
 import paths
 import pipeline
 import trim
-from web import replies
+from web import replies, seeding
 from web.replies import Info, UserError
 from web.state import load_app_settings, update_app_settings
 
@@ -388,7 +389,7 @@ class EdlTab:
 
     def scope(self, data: dict) -> list[edl.EpisodeEdl]:
         """Серии, к которым применять действие: все или выделенные («Применять к»)."""
-        if not self.eps:
+        if not self.eps or self.st.stale():
             raise Info("Нет данных", "Сначала просканируйте папку.")
         if data.get("scope") == "sel":
             wanted = {str(p) for p in data.get("selected") or []}
@@ -763,7 +764,7 @@ def manual():
     elif op == "clear_all":
         replies.confirm("clear", "Убрать всё?",
                         f"Сбросить интро, титры и recap у {len(eps)} серий?", yes="Сбросить",
-                        danger=True)
+                        danger=True, about=[e.path for e in eps])
         for ep in eps:
             ep.intro = ep.outro = ep.recap = None
             ep.outro_fixed_end = False
@@ -936,7 +937,8 @@ def frames_status(token):
     if session is None:
         raise UserError("Кадры устарели", "Нажмите «Показать кадры» ещё раз.")
     return jsonify({"done": session["done"],
-                    "ready": {i: bool(png) for i, png in session["pngs"].items()}})
+                    # Кадры дописывает другой поток — перебираем снимок словаря.
+                    "ready": {i: bool(png) for i, png in list(session["pngs"].items())}})
 
 
 @bp.get("/api/edl/frames/<token>/<int:i>.png")
@@ -1002,7 +1004,7 @@ def _compare_with_chapters(eps, before) -> None:
     for e, was in zip(eps, before):
         if not e.chapters or e.intro is None or e.intro is was:
             continue
-        op = chapters.opening_start(chapters.read_chapters(e.path, extract), e.intro.start)
+        op = chapters.opening_start(chapters.read_chapters(e.path, extract) or [], e.intro.start)
         if op is None or abs(op - e.intro.start) <= CHAPTER_TOL_S:
             continue
         note = f"интро: в главах файла начало {fmt_time(op)}, найдено {fmt_time(e.intro.start)} - проверьте"
@@ -1117,6 +1119,8 @@ def _chapters_plan(t: EdlTab, scope):
             continue
         # Глав нет — проверять нечего; иначе смотрим, наша ли это разметка.
         state = chapters.state(e.path, extract) if e.chapters else "none"
+        if state == "none" and e.chapters:
+            state = "foreign"           # скан главы видел, а прочитать их не вышло
         if state == "foreign" and not t.chapters_force:
             skipped.append(e)
         else:
@@ -1140,8 +1144,9 @@ def write_chapters():
     tail = f"\nПропущено с чужими главами: {len(skipped)}." if skipped else ""
     replies.confirm("go", "Запись глав",
                     f"Записать главы в {len(plan)} файлов - по {t.scope_phrase(data)}?\n"
-                    "Правится только заголовок MKV, видео не перекодируется." + tail,
-                    yes="Записать")
+                    "Правится только заголовок MKV, видео не перекодируется." + tail
+                    + seeding.header_note(st.path, [e.path for e, _ in plan]),
+                    yes="Записать", about=[f"{e.path}|{points}" for e, points in plan])
 
     def work(job):
         ok = 0
@@ -1149,7 +1154,9 @@ def write_chapters():
             if job.cancelled():
                 break
             job.progress(n - 1, len(plan), f"{n}/{len(plan)}: {ep.path.name}")
-            if chapters.write_chapters(ep.path, points, propedit):
+            with busy.hold(ep.path.parent, cancel=job.cancelled) as mine:
+                done = mine and chapters.write_chapters(ep.path, points, propedit)
+            if done:
                 ep.chapters = len(points)
                 ok += 1
                 st.log.add(f"  ✓ {ep.path.name}: глав {len(points)}")
@@ -1178,8 +1185,9 @@ def clear_chapters():
     if not ours:
         raise Info("Нет наших глав", "Среди этих серий нет файлов с нашей разметкой. "
                                      "Чужие главы кнопка не трогает.")
-    replies.confirm("go", "Удаление глав", f"Убрать главы из {len(ours)} файлов?",
-                    yes="Убрать", danger=True)
+    replies.confirm("go", "Удаление глав", f"Убрать главы из {len(ours)} файлов?"
+                    + seeding.header_note(st.path, [e.path for e in ours]),
+                    yes="Убрать", danger=True, about=[e.path for e in ours])
 
     def work(job):
         gone = 0
@@ -1187,7 +1195,9 @@ def clear_chapters():
             if job.cancelled():
                 break
             job.progress(n - 1, len(ours), f"{n}/{len(ours)}: {e.path.name}")
-            if chapters.clear_chapters(e.path, propedit):
+            with busy.hold(e.path.parent, cancel=job.cancelled) as mine:
+                done = mine and chapters.clear_chapters(e.path, propedit)
+            if done:
                 e.chapters = 0
                 gone += 1
         st.log.add(f"Главы убраны: {gone}.")
@@ -1207,7 +1217,7 @@ def delete_edl():
         raise Info("Нет .edl", f"Рядом с этими сериями ({t.scope_phrase(data)}) нет .edl файлов.")
     replies.confirm("go", "Удаление .edl",
                     f"Удалить {len(existing)} файлов .edl - по {t.scope_phrase(data)}?",
-                    yes="Удалить", danger=True)
+                    yes="Удалить", danger=True, about=[e.path for e in existing])
     n = 0
     for e in existing:
         if edl.delete_edl(e.path):
@@ -1235,6 +1245,10 @@ def write_edl():
     # Хвост режется до записи .edl этой серии: конец титров в .edl и главах
     # должен лечь на новый конец файла, а не на старый, за концом видео.
     to_trim = [e for e in scope if trim.needs_trim(e.tail)] if t.trim_tail else []
+    # Обрезка переписывает файл целиком, поэтому раздаваемые — только .edl, без неё.
+    owners, qbit_error = seeding.owners(t.st.path, [e.path for e in to_trim]) if to_trim else ({}, "")
+    seeded = [e for e in to_trim if str(e.path) in owners]
+    to_trim = [e for e in to_trim if str(e.path) not in owners]
     tools = None
     if to_trim:
         tools, missing = trim.find_tools()
@@ -1250,6 +1264,17 @@ def write_edl():
         extra = f"\nЗаодно главы в MKV: {len(plan)} файлов."
         if skipped:
             extra += f" Пропущено с чужими главами: {len(skipped)}."
+        extra += seeding.header_note(t.st.path, [e.path for e, _ in plan])
+    if to_trim and qbit_error:
+        replies.confirm("qbit", "qBittorrent не ответил",
+                        f"{qbit_error}\n\nНе проверить, нет ли этих файлов в раздаче, а хвост "
+                        "после конца видео обрезается перепаковкой. Если есть, qBittorrent при "
+                        "перепроверке будет докачивать их заново поверх.\n\nЗаписать без "
+                        "обрезки - снимите галку «Обрезать хвост после конца видео».",
+                        yes="Обрезать всё равно", danger=True, about=[e.path for e in to_trim])
+    if seeded:
+        extra += (f"\n\nЕщё раздаются в qBittorrent (хвост не обрезается): {len(seeded)} - "
+                  "уберите раздачу и запишите .edl ещё раз.")
     if to_trim:
         longest = max(e.tail for e in to_trim)
         extra += (f"\n\nУ {len(to_trim)} файлов звук идёт дальше картинки (до {longest:.0f} с) - "
@@ -1259,8 +1284,9 @@ def write_edl():
     replies.confirm("go", "Запись .edl",
                     f"Записать {len(to_write)} файлов .edl - по {t.scope_phrase(data)}?\n"
                     "Существующие .edl будут перезаписаны."
-                    + ("" if to_trim else " Видео не трогается.") + extra,
-                    yes="Записать")
+                    + ("" if to_trim else " Видео не трогается.") + extra, yes="Записать",
+                    about=[f"{e.path}|{e.recap}|{e.intro}|{e.outro}|{e in to_trim}" for e in scope]
+                    + [keep, to_end, pad, len(prepared[1]) if prepared else 0])
     job = _run_edl(t, scope, pad, keep, to_end, tools, to_trim, prepared)
     return jsonify({"job": job.to_dict()})
 
@@ -1347,14 +1373,17 @@ def _run_edl(t: EdlTab, scope, pad, keep, to_end, tools, to_trim, prepared):
             if str(ep.path) in trim_set:
                 log(f"  … {ep.path.name}: хвост {ep.tail:.0f} с, обрезаю")
             show(n, 0.0)
-            run = pipeline.run_episode(
-                ep, pad, keep, to_end,
-                tools=tools if str(ep.path) in trim_set else None,
-                propedit=propedit if str(ep.path) in planned else None,
-                progress=lambda frac, n=n: show(n, frac),
-                cancel=job.cancelled,
-                waiting=lambda on, step, n=n, ep=ep: waiting(on, step, n, ep),
-                trimmed=lambda run, ep=ep: trimmed(run, ep))
+            with busy.hold(ep.path.parent, cancel=job.cancelled) as mine:
+                if not mine:
+                    break               # отменили, пока папку держала автоматика
+                run = pipeline.run_episode(
+                    ep, pad, keep, to_end,
+                    tools=tools if str(ep.path) in trim_set else None,
+                    propedit=propedit if str(ep.path) in planned else None,
+                    progress=lambda frac, n=n: show(n, frac),
+                    cancel=job.cancelled,
+                    waiting=lambda on, step, n=n, ep=ep: waiting(on, step, n, ep),
+                    trimmed=lambda run, ep=ep: trimmed(run, ep))
             tally["seen"] += 1
             name = ep.path.name
             if run.edl:

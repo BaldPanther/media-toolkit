@@ -1516,3 +1516,81 @@ def test_tv_plan_release_specials_not_named_by_their_own_number(tmp_path):
     plan = library.build_tv_plan(raw, info, make_settings(), overrides={sp1: (0, [2])})
     assert dst_of(plan, "SP - 01").relative_to(plan.root).as_posix() == \
         "Specials/High School DxD - S00E02 - Sunbathing.mkv"
+
+
+def _renames(root, *pairs):
+    return library.Plan(kind=library.TV, root=root, rows=[
+        library.Row(root / a, root / b, library.A_RENAME, "", "video") for a, b in pairs])
+
+
+def test_cancel_in_the_middle_of_a_chain_leaves_no_hidden_files(tmp_path):
+    """E00→E01, E01→E02: первый ждёт под скрытым именем, а второй из-за отмены не уехал."""
+    for n in ("E00.mkv", "E01.mkv"):
+        touch(tmp_path / n, n.encode())
+    calls = []
+    out = library.apply_plan(_renames(tmp_path, ("E00.mkv", "E01.mkv"), ("E01.mkv", "E02.mkv")),
+                             stop=lambda: calls.append(1) or len(calls) > 1)
+    assert sorted(p.name for p in tmp_path.iterdir()) == ["E00.mkv", "E01.mkv"]
+    assert (tmp_path / "E00.mkv").read_bytes() == b"E00.mkv"
+    assert [r.ok for r in out] == [False]
+
+
+def test_long_chain_is_renamed_whole(tmp_path):
+    names = [f"E{n:02}.mkv" for n in range(5)]
+    for n in names[:4]:
+        touch(tmp_path / n, n.encode())
+    out = library.apply_plan(_renames(tmp_path, *zip(names, names[1:])))
+    assert all(r.ok for r in out)
+    assert [(tmp_path / n).read_bytes().decode() for n in names[1:]] == names[:4]
+
+
+def test_chain_through_qbittorrent_waits_for_the_first_renames(tmp_path):
+    """qBittorrent переименовывает не сразу: до `wait` прежние имена ещё заняты."""
+    for n in ("E00.mkv", "E01.mkv"):
+        touch(tmp_path / n, n.encode())
+
+    class Files:
+        def __init__(self):
+            self.queue = []
+
+        def owns(self, path):
+            return path is not None
+
+        def moves(self, a, b):
+            return [(a, b)]
+
+        def rename(self, a, b):
+            self.queue.append((a, b))
+
+        def wait(self, stop=None):
+            for a, b in self.queue:
+                a.rename(b)
+            self.queue = []
+            return []
+
+    out = library.apply_plan(_renames(tmp_path, ("E00.mkv", "E01.mkv"), ("E01.mkv", "E02.mkv")),
+                             files=Files())
+    assert all(r.ok for r in out), [r.error for r in out]
+    assert {p.name: p.read_bytes().decode() for p in tmp_path.iterdir()} == {
+        "E01.mkv": "E00.mkv", "E02.mkv": "E01.mkv"}
+
+
+def test_name_differing_by_case_may_be_another_file(tmp_path, monkeypatch):
+    """На диске Linux «film.mkv» и «Film.mkv» — два файла: второй нельзя затереть."""
+    src, dst = touch(tmp_path / "film.mkv", b"1"), tmp_path / "Film.mkv"
+    monkeypatch.setattr(library.Path, "exists", lambda self: True)
+    monkeypatch.setattr(library.os.path, "samefile", lambda a, b: False)
+    assert library._taken(src or tmp_path / "film.mkv", dst)
+    monkeypatch.setattr(library.os.path, "samefile", lambda a, b: True)
+    assert not library._taken(tmp_path / "film.mkv", dst)
+
+
+def test_movie_with_old_version_in_extras_is_not_a_collection(tmp_path):
+    root = tmp_path / "movies" / "Deadpool & Wolverine (2024)"
+    touch(root / "Deadpool & Wolverine (2024).mkv", b"x" * 50)
+    touch(root / "Extras" / "Deadpool & Wolverine (2024).mkv", b"x" * 90)
+    plan = library.build_movie_plan(root, movie_info(),
+                                    make_settings(movies_roots=[str(tmp_path / "movies")]))
+    assert not any(r.status == library.S_COLLECTION for r in plan.rows)
+    assert [r.src.parent for r in plan.rows if r.what == "video"] == [root]
+    assert not plan.changed()

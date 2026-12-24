@@ -20,7 +20,8 @@ document.addEventListener("alpine:init", () => {
 
     get t() { return this.$store.app.tabs.edl || {}; },
     get busy() { return this.$store.app.busy; },
-    get rows() { return this.t.rows || []; },
+    // Файлы прежней папки (новую ещё не просканировали) не показываем: сервер их не тронет.
+    get rows() { return this.$store.app.workspace.stale ? [] : this.t.rows || []; },
     // Следующий шаг: серии есть, а таймингов нет — «Определить автоматически»;
     // тайминги есть, а .edl у серии ещё нет или запишется не то, что в нём, —
     // «Записать .edl».
@@ -186,11 +187,17 @@ document.addEventListener("alpine:init", () => {
       this.pollFrames(res.token);
     },
     async pollFrames(token) {
+      let missed = 0;
       while (this.fr && this.fr.token === token) {
         let data;
         try {
           data = await (await fetch(`/api/edl/frames/${token}`)).json();
-        } catch (e) { return; }
+          missed = 0;
+        } catch (e) {                                // разовый сбой — спросить ещё
+          if (++missed > 5) { this.fr.status = "кадры не пришли - нажмите «Показать кадры» ещё раз"; return; }
+          await new Promise((r) => setTimeout(r, 500));
+          continue;
+        }
         if (!this.fr || this.fr.token !== token || data.error) return;
         this.fr.ready = data.ready;
         const got = Object.keys(data.ready).length;

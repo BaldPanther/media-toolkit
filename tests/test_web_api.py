@@ -344,3 +344,35 @@ def test_scan_summary_names_videos_that_are_not_mkv(tmp_path):
     assert st.to_dict()["summary_warn"] is True
     st.set_path(str(empty))
     assert st.to_dict()["summary_warn"] is False
+
+
+def test_new_password_ends_old_logins(state, cfg):
+    c = server.create_app(state, password="один").test_client()
+    assert c.post("/api/login", json={"password": "один"}).status_code == 200
+    cookie = c.get_cookie("session").value
+    other = server.create_app(state, password="два").test_client()
+    other.set_cookie("session", cookie)
+    assert other.get("/api/state").status_code == 401
+
+
+def test_answer_is_for_the_question_that_was_asked(state):
+    """Пока висел вопрос, на другой странице сменили папку: ответ к ней не относится."""
+    from web import replies
+    app = server.create_app(state)
+    done = []
+
+    @app.post("/api/test-about")
+    def ask():
+        replies.confirm("go", "Удалить?", "Файлов: 1", about=[state.path + "/S01E01.mkv"])
+        done.append(state.path)
+        return {"ok": True}
+
+    c = app.test_client()
+    state.path = "/lib/A"
+    asked = c.post("/api/test-about", json={}).get_json()["ask"]
+    said = {"answers": {"go": {"value": True, "about": asked["about"]}}}
+    state.path = "/lib/B"
+    again = c.post("/api/test-about", json=said).get_json()
+    assert again["ask"]["about"] != asked["about"] and done == []
+    state.path = "/lib/A"
+    assert c.post("/api/test-about", json=said).get_json() == {"ok": True} and done == ["/lib/A"]

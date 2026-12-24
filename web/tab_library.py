@@ -12,6 +12,7 @@ from flask import Blueprint, abort, current_app, jsonify, send_file
 
 import arrange
 import artwork
+import busy
 import core
 import edl
 import kodisync
@@ -901,6 +902,9 @@ def options():
     """Галка «удалять мусор» и судьба существующих .nfo и картинок."""
     t = _idle()
     data = replies.body()
+    # Свежие с диска: коллекции фильмов («Торренты») и папку их картинок (автоматика)
+    # записывают мимо этой вкладки — старая копия затёрла бы их.
+    t.settings = metaconf.load_settings()
     if "delete_junk" in data:
         want = bool(data["delete_junk"]) and library.send_to_trash_available()
         t.settings.junk_action = metaconf.JUNK_DELETE if want else metaconf.JUNK_EXTRAS
@@ -982,24 +986,34 @@ def apply():
             "Плюс будут записаны .nfo и скачаны картинки.")
     if t.plan.conflicts():
         text = f"⚠ Конфликтных строк: {len(t.plan.conflicts())} - они будут пропущены.\n\n" + text
-    replies.confirm("apply", "Применить план?", text, yes="Применить")
+    about = [t.info.kind, t.info.tmdb_id, delete,
+             *(f"{r.src}|{r.dst}|{r.selected}" for r in changed)]
+    replies.confirm("apply", "Применить план?", text, yes="Применить", about=about)
     if t.torrent_error:
         replies.confirm("qbit", "qBittorrent не ответил",
                         f"{t.torrent_error}\n\nФайлы будут переименованы прямо на диске. Если "
                         "это раздача, которая ещё качается или раздаётся, qBittorrent потеряет "
-                        "её файлы.", yes="Переименовать на диске", danger=True)
+                        "её файлы.", yes="Переименовать на диске", danger=True, about=about)
     policy = t.settings.existing_policy
     if policy == metaconf.POLICY_ASK:
         policy = replies.choose("policy", "Существующие файлы",
                                 "Перезаписать уже существующие .nfo и картинки?",
                                 [("Отмена", None, "secondary"),
                                  ("Оставить как есть", metaconf.POLICY_MISSING, "secondary"),
-                                 ("Перезаписать", metaconf.POLICY_OVERWRITE, "primary")])
+                                 ("Перезаписать", metaconf.POLICY_OVERWRITE, "primary")],
+                                about=about)
     plan, recursive = t.plan, st.recursive
     picked = set(t.picked)
     before = Path(st.path) if st.path else None
 
     def work(job):
+        with busy.hold(plan.root, cancel=job.cancelled) as mine:
+            if not mine:                # отменили, пока папку держала автоматика
+                job.summary = t.status = "Отменено"
+                return None
+            return run(job)
+
+    def run(job):
         stop = job.cancelled
         progress = lambda i, total, item: job.progress(i, total, f"{i}/{total}: {Path(str(item)).name}")
         torrents = t.torrents
@@ -1212,7 +1226,8 @@ def system_junk_delete():
               "системы создают их заново сами.\n\n"
               "Уйдут в Корзину, а на сетевом томе - сразу и безвозвратно: Корзины у него нет. "
               "Папки, которые после этого останутся пустыми, тоже уберутся.")
-    replies.confirm("delete", "Убрать служебные файлы?", text, yes="Убрать", danger=True)
+    replies.confirm("delete", "Убрать служебные файлы?", text, yes="Убрать", danger=True,
+                    about=items)
     t.system_junk = []
     roots = list(t.settings.movies_roots) + list(t.settings.tv_roots)
 

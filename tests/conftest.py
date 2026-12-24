@@ -5,12 +5,35 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
+import flask  # noqa: E402
 import pytest  # noqa: E402
+from flask.testing import FlaskClient  # noqa: E402
 
 import search  # noqa: E402
 import swarm  # noqa: E402
 import tmdb  # noqa: E402
 import tvmaze  # noqa: E402
+
+
+class PageClient(FlaskClient):
+    """Клиент, который отвечает на вопросы, как страница: `answers={"go": True}` уходит
+    вместе с меткой вопроса — её сервер присылает в самом вопросе (web/replies.py)."""
+
+    def post(self, *args, **kw):
+        wanted = (kw.get("json") or {}).get("answers") if isinstance(kw.get("json"), dict) else None
+        if not wanted or any(isinstance(v, dict) for v in wanted.values()):
+            return super().post(*args, **kw)
+        given = {}
+        for _ in range(len(wanted) + 1):
+            res = super().post(*args, **{**kw, "json": {**kw["json"], "answers": given}})
+            ask = (res.get_json(silent=True) or {}).get("ask")
+            if not ask or ask["id"] not in wanted or ask["id"] in given:
+                return res
+            given = {**given, ask["id"]: {"value": wanted[ask["id"]], "about": ask["about"]}}
+        return res
+
+
+flask.Flask.test_client_class = PageClient
 
 
 @pytest.fixture(autouse=True)

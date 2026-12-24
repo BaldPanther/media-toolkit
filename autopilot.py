@@ -47,6 +47,7 @@ from dataclasses import asdict, dataclass, field, replace
 from pathlib import Path
 
 import arrange
+import busy
 import core
 import kodisync
 import library
@@ -75,6 +76,11 @@ KEEP_GONE = 86400
 STUCK = 300
 # Сколько ссылок на одну раздачу пускать наперегонки (главная и двойники, см. add).
 RACE = 4
+# Обновление раздачи: прежнее видео узнано, если перепроверка нашла в нём хотя бы столько
+# (крайние куски могут не сойтись: заголовок правят дорожки по умолчанию и главы).
+UPDATE_SAME = 0.5
+# Папку тайтла держит операция страницы — снова пробовать через столько секунд.
+BUSY_RETRY = 30
 
 NEW, ASK, DONE, ERROR, SKIP = "new", "ask", "done", "error", "skip"
 STATUS_LABELS = {NEW: "в очереди", ASK: "ждёт выбора", DONE: "разложено",
@@ -110,6 +116,8 @@ class Item:
     replaces: str = ""             # хеш старой версии, которую эта обновляет
     update_step: str = ""          # шаг обновления: "" → «rename» → «check»
     update_since: float = 0.0      # когда запущена перепроверка
+    update_kept: list = field(default_factory=list)   # обновление: уже скачанные видео — перепроверка обязана их узнать
+    fresh: list = field(default_factory=list)    # обновление: новые файлы раздачи, ещё под своими именами (`_part_shift`)
     redo: bool = False             # «Заново»: снять прежние «не загружать» перед раскладкой
     shift: int = 0                 # часть сезона со своей нумерацией (из поиска): к сериям
     shift_upto: int = 0            #   1…shift_upto в файлах прибавить shift (`_part_shift`)
@@ -273,6 +281,12 @@ class Autopilot:
         self._lock = threading.RLock()
         self._wake = threading.Event()
         self._answers: list[tuple[str, int]] = []     # (hash, номер кандидата | -1)
+        # Добавление раздачи (сама, двойники, запись о ней) и список раздач из qBittorrent —
+        # не вперемешку: иначе проверка застала бы раздачу, о которой ещё не записано, и
+        # приняла за добавленную руками.
+        self._adding = threading.Lock()
+        self._saving = threading.Lock()
+        self._busy: dict[str, float] = {}             # папка занята страницей — до какого времени не трогать
         self._thread: threading.Thread | None = None
         # Сканы и очистки Kodi — очередью, когда он свободен; сверка медиатеки.
         self.kodi = kodisync.KodiSync(self.log)
@@ -290,12 +304,13 @@ class Autopilot:
                 continue
 
     def save(self) -> None:
-        with self._lock:
-            data = {"items": {h: asdict(i) for h, i in self.items.items()}}
-        try:
-            paths.write_json(paths.settings_path(_STATE_NAME), data)
-        except OSError as e:
-            self.log(f"⚠ Автоматика: не сохранилось состояние: {e}")
+        with self._saving:              # снимок и запись — вместе: старый не ляжет поверх нового
+            with self._lock:
+                data = {"items": {h: asdict(i) for h, i in self.items.items()}}
+            try:
+                paths.write_json(paths.settings_path(_STATE_NAME), data)
+            except OSError as e:
+                self.log(f"⚠ Автоматика: не сохранилось состояние: {e}")
 
     def recent(self, limit: int = 50) -> list[Item]:
         """Раздачи, что есть в qBittorrent сейчас (на последней проверке), свежие сверху.
@@ -400,12 +415,26 @@ class Autopilot:
         category = qs.tv_category if kind == library.TV else qs.movies_category
         old = self.replaced_by(pages, torrent_hash) if qs.auto else None
         client = qbit.connect(qs)
-        client.add(swarm.with_trackers(magnet), category=category, stop_on_metadata=qs.auto)
-        rivals = []
-        # Гонку рассудит только автоматика. Двойник, что уже был в qBittorrent, — не
-        # соперник: проигравших программа убирает, а чужую раздачу трогать нельзя.
-        if qs.auto and alts:
-            have = {str(i.get("hash", "")) for i in client.torrents()}
+        with self._adding:
+            client.add(swarm.with_trackers(magnet), category=category, stop_on_metadata=qs.auto)
+            # С этого места раздача в qBittorrent есть — что бы ни случилось дальше, автоматика
+            # должна о ней знать, иначе та так и стояла бы на паузе.
+            rivals = self._add_rivals(client, torrent_hash, alts, category) if qs.auto else []
+            self.expect(torrent_hash, kind, tmdb_id, name, wanted, pages,
+                        replaces=old.hash if old is not None else "", seasons=seasons,
+                        hold=qs.auto, rivals=rivals, shift=shift)
+        if old is None:
+            return "Скачиваю"
+        self.log(f"Автоматика: «{name}» - новая версия «{old.name}», обновляю")
+        return "Новая версия вашей раздачи - докачаю только новые серии"
+
+    def _add_rivals(self, client, torrent_hash: str, alts, category: str) -> list[str]:
+        """Двойники раздачи — в qBittorrent, наперегонки с ней. → их хеши. Двойник, что уже
+        был там, — не соперник: проигравших программа убирает, а чужую раздачу трогать
+        нельзя. qBittorrent не ответил — гонки нет, раздача качается одна."""
+        rivals: list[str] = []
+        try:
+            have = {str(i.get("hash", "")) for i in client.torrents()} if alts else set()
             for alt in alts:
                 if len(rivals) + 1 >= RACE:
                     break
@@ -417,20 +446,16 @@ class Autopilot:
                 except qbit.QbitError:
                     continue
                 rivals.append(alt["hash"])
-        self.expect(torrent_hash, kind, tmdb_id, name, wanted, pages,
-                    replaces=old.hash if old is not None else "", seasons=seasons,
-                    hold=qs.auto and old is None, rivals=rivals, shift=shift)
-        if old is None:
-            return "Скачиваю"
-        self.log(f"Автоматика: «{name}» - новая версия «{old.name}», обновляю")
-        return "Новая версия вашей раздачи - докачаю только новые серии"
+        except qbit.QbitError as e:
+            self.log(f"⚠ Автоматика: другие ссылки на раздачу не добавлены: {e}")
+        return rivals
 
     def retry(self, torrent_hash: str) -> None:
         with self._lock:
             item = self.items.get(torrent_hash)
             if item is not None and item.status in (ERROR, SKIP, DONE, ASK):
                 item.status, item.error, item.warned = NEW, "", False
-                item.note, item.redo = "", True
+                item.note, item.redo, item.update_step = "", True, ""
         self._wake.set()
 
     # ------------------------------------------------------------ проверка --
@@ -446,13 +471,15 @@ class Autopilot:
         pmap = qbit.resolve_map(client, qs, roots)
         now = time.time()
         with self._lock:
-            answers, self._answers = self._answers, []
-        infos = client.torrents()
-        by_hash = {str(i.get("hash", "")): i for i in infos}
-        # Соперники в гонке и убранные из неё — не новые раздачи: их не опознавать.
-        gone = self._race(by_hash, client)
-        with self._lock:
-            racing = {h for i in self.items.values() for h in i.rivals}
+            answers = list(self._answers)
+        with self._adding:
+            infos = client.torrents()
+            by_hash = {str(i.get("hash", "")): i for i in infos}
+            # Соперники в гонке и убранные из неё — не новые раздачи: их не опознавать.
+            gone = self._race(by_hash, client, qs)
+            with self._lock:
+                racing = {h for i in self.items.values() for h in i.rivals}
+        failure = None
         for item_info in infos:
             kind = qs.kind_of(str(item_info.get("category", "")))
             if kind is None:
@@ -475,15 +502,30 @@ class Autopilot:
             item.seen = now
             item.added_on = added or item.added_on
             item.progress = float(item_info.get("progress") or 0)
-            if item.status != SKIP:
-                self._check(item, item_info, client, pmap, by_hash, now, answers, meta, roots)
-            self._settle(item, client)
+            # Сбой на одной раздаче — не повод бросить остальные. Второй подряд от
+            # qBittorrent — он просто не отвечает, ждать таймаут на каждой незачем.
+            try:
+                if item.status != SKIP:
+                    self._check(item, item_info, client, pmap, by_hash, now, answers, meta, roots)
+                self._settle(item, client)
+            except qbit.QbitError as e:
+                if failure is not None:
+                    raise
+                failure = e
+            else:
+                failure = None
         with self._lock:
+            # Ответ остаётся, пока раздача ждёт выбора: не вышло применить сейчас (сбой сети,
+            # папка занята) — применится в следующий раз.
+            self._answers = [a for a in self._answers if a not in answers
+                             or (a[0] in self.items and self.items[a[0]].status == ASK)]
             for h in [h for h, i in self.items.items() if now - i.seen > KEEP_GONE]:
                 del self.items[h]
         self.last_check = now
         self.save()
         self.on_change()
+        if failure is not None:
+            raise failure
 
     def _check(self, item: Item, info: dict, client, pmap, by_hash, now, answers, meta,
                roots) -> None:
@@ -501,14 +543,20 @@ class Autopilot:
             return
         if item.stuck:
             item.stuck, item.error = False, ""      # дождались
+        if not item.name or item.name.lower() == item.hash:
+            # Добавлена хешем без названия — теперь оно известно: по нему и опознавать.
+            item.name = torrent.name or item.name
         if not is_video_torrent(torrent):
             item.status = SKIP
             return
         if not item.seq_set:
             self._sequential(client, info)
             item.seq_set = True
-        if item.replaces:
+        if item.replaces and item.status == NEW:
             self._update(item, info, torrent, client, pmap, by_hash, now)
+        if item.replaces:
+            return
+        if self._busy.get(item.hash, 0) > now:
             return
         for h_answer, index in answers:
             if h_answer == item.hash and item.status == ASK:
@@ -539,11 +587,12 @@ class Autopilot:
         self.log(f"⚠ Автоматика: {text}")
         self.notify(f"⏳ {text}.")
 
-    def _race(self, by_hash: dict, client) -> set[str]:
+    def _race(self, by_hash: dict, client, qs) -> set[str]:
         """Гонка ссылок одной раздачи (`add`): у какой первой пришёл список файлов, ту и
         качаем, остальные — из qBittorrent. Скачать они ничего не успели: до списка
         файлов качать нечего, а с ним раздача из программы сразу встаёт на паузу.
-        Пришёл сразу у нескольких — где больше сидов. → убранные хеши."""
+        Пришёл сразу у нескольких — где больше сидов. Ссылку, которую за это время перенесли
+        в другую категорию, не трогаем. → убранные хеши."""
         gone: set[str] = set()
         with self._lock:
             racing = [i for i in self.items.values() if i.rivals]
@@ -553,7 +602,8 @@ class Autopilot:
             if not ready:
                 continue
             win = max(ready, key=lambda h: (int(by_hash[h].get("num_seeds") or 0), h == item.hash))
-            losers = [h for h in group if h != win and h in by_hash]
+            losers = [h for h in group if h != win and h in by_hash
+                      and qs.kind_of(str(by_hash[h].get("category", ""))) is not None]
             for h in losers:
                 try:
                     client.remove_keep_files(h)
@@ -575,9 +625,9 @@ class Autopilot:
         """Добавленная программой раздача стоит на паузе, пока её не разложат.
         Разложена (или это не видео) — запустить. Не вышло — оставить на паузе,
         чтобы не качать мимо медиатеки и не дублировать, и предупредить один раз."""
-        if not item.hold or item.replaces or item.status == NEW:
+        if not item.hold or item.status == NEW:
             return
-        if item.status in (DONE, SKIP):
+        if item.status in (DONE, SKIP) and not item.replaces:
             client.start(item.hash)
             item.hold = item.warned = False
             return
@@ -586,15 +636,20 @@ class Autopilot:
         item.warned = True
         why = item.error if item.status == ERROR else "не уверена, что это за тайтл"
         self.log(f"⚠ Автоматика: «{item.name}» на паузе - {why}")
-        self.notify(f"⏸ Раздача на паузе: {item.name}\n\n{why}.\n\nРазберитесь на вкладке "
-                    f"«Торренты» → «Автоматика» и нажмите «Заново» - или запустите её в "
-                    f"qBittorrent как есть.")
+        # Обновление, что не сошлось со скачанным, запускать как есть нельзя: пойдёт поверх.
+        then = ("" if item.replaces else "\n\nРазберитесь на вкладке «Торренты» → «Автоматика» и "
+                "нажмите «Заново» - или запустите её в qBittorrent как есть.")
+        self.notify(f"⏸ Раздача на паузе: {item.name}\n\n{why}.{then}")
 
     def _update(self, item: Item, info: dict, torrent, client, pmap, by_hash, now) -> None:
         """Обновление раздачи — по шагам, раз в проверку: qBittorrent делает всё не
         сразу. Список файлов есть → переименовать их в уже скачанные → перепроверить →
-        старую версию убрать (файлы остаются) и запустить новую. Дальше — обычная
-        раскладка: старые серии уже на местах, новые переименуются."""
+        старую версию убрать (файлы остаются). Дальше — обычная раскладка: старые серии уже
+        на местах, новые переименуются, и только после неё раздача запускается (`_settle`).
+
+        Перепроверка обязана узнать прежние видео. Не узнала (под тем же размером оказалась
+        другая серия, файл переделан, раздача в ошибке) — новая версия начала бы писать
+        поверх них, поэтому остаётся на паузе, а старая — в qBittorrent, как была."""
         old_info = by_hash.get(item.replaces)
         if item.update_step == "":
             old = qbit.torrent_of(old_info, client, pmap) if old_info else None
@@ -606,13 +661,19 @@ class Autopilot:
             if not pairs:
                 self.log(f"Автоматика: «{item.name}» - со старой версией общих файлов нет, "
                          f"качаю целиком")
-                item.replaces = ""
-                client.start(item.hash)
+                item.replaces, item.hold = "", True     # запустит раскладка (`_settle`)
                 return
             # Новые серии — тоже в папку тайтла: у раздачи одна общая папка, и
             # раскладка дальше смотрит только её.
             matched = {new_rel for new_rel, _ in pairs}
-            moves = pairs + [(f.rel, f"{top}/{f.rel}") for f in torrent.files if f.rel not in matched]
+            # («Заново» после неудачной сверки — файлы уже там.)
+            fresh = [(f.rel, f.rel if f.rel.startswith(f"{top}/") else f"{top}/{f.rel}")
+                     for f in torrent.files if f.rel not in matched]
+            moves = pairs + fresh
+            done = {f.rel for f in old.files if f.progress >= 1}
+            item.update_kept = [target for _, target in pairs
+                                if target in done and library.is_video(Path(target))]
+            item.fresh = [target for _, target in fresh]
             for new_rel, target in moves:
                 if new_rel != target:
                     client.rename_file(item.hash, new_rel, target)
@@ -625,14 +686,22 @@ class Autopilot:
             state = str(info.get("state", ""))
             if state.startswith("checking") or state in ("queuedForChecking", "moving"):
                 return
-            if item.progress <= 0 and now - item.update_since < 120:
+            broken = state in ("error", "missingFiles")
+            if not broken and item.progress <= 0 and now - item.update_since < 120:
                 return                      # перепроверка ещё не началась
+            got = {f.rel: f.progress for f in torrent.files}
+            lost = [rel for rel in item.update_kept if got.get(rel, 0) < UPDATE_SAME]
+            if broken or lost:
+                what = ("qBittorrent сообщает об ошибке" if broken else
+                        f"не совпало с уже скачанным: {', '.join(Path(r).name for r in lost[:3])}")
+                self._fail(item, f"новая версия на паузе - {what}. Старая раздача и файлы на "
+                                 f"месте. Уберите новую из qBittorrent без удаления файлов")
+                return
             if old_info is not None:
                 client.remove_keep_files(item.replaces)
-            client.start(item.hash)
             self.log(f"Автоматика: «{item.name}» - обновлено: уже было {item.progress:.0%}, "
                      f"старая версия убрана из qBittorrent (файлы на месте), докачиваю новое")
-            item.replaces, item.update_step = "", ""
+            item.replaces, item.update_step, item.update_kept, item.hold = "", "", [], True
 
     def _codec_check(self, item: Item, torrent, client) -> None:
         """Видео раздачи — H.264, который приставки не тянут (`core.avc_hi10`): раздачу
@@ -714,7 +783,7 @@ class Autopilot:
         try:
             extra, overrides = files.extra(), {}
             if item.kind == library.TV:
-                full = library.scan_folder(folder, extra)
+                full = library.scan_folder(folder, extra, meta.extras_folder)
                 nb = numbering.for_title(tmdb_id, meta.tmdb_key)
                 # Сборник со своей нумерацией (VCB-Studio): сезоны из пометок папок,
                 # режиссёрская версия — склеенными сериями (`packs`).
@@ -723,16 +792,17 @@ class Autopilot:
                 single = self._torrent_season(item, full, pack, tmdb_id, meta)
                 tracker = (self._tracker_episodes(item, full, nb, pack, single) if nb.grouped
                            else self._season_episodes(full, pack, single))
-                tracker = self._part_shift(item, full, tracker, single)
+                tracker = self._part_shift(item, full, tracker, single,
+                                           {torrent.local(rel) for rel in item.fresh})
                 minis = set() if search.load_prefs().minis else packs.minis(full)
                 if item.redo:
                     # «Заново»: прежние «не загружать» — от прошлой раскладки, нужное
                     # отметится снова (`_skip_unwanted`, `_skip_owned`).
                     client.set_file_priority(torrent.hash, [f.index for f in torrent.files], 1)
                     item.redo = False
-                skipped = self._skip_unwanted(item, torrent, client, tracker, minis)
+                skipped = self._skip_unwanted(item, torrent, client, tracker, minis, full)
                 extra = {p: s for p, s in extra.items() if p not in skipped}
-                scan = library.scan_folder(folder, extra)
+                scan = library.scan_folder(folder, extra, meta.extras_folder)
                 if nb.grouped:
                     info, overrides = self._grouped_info(tmdb_id, meta, nb, scan, tracker)
                 else:
@@ -766,15 +836,23 @@ class Autopilot:
             if any(r.status == library.S_COLLECTION for r in plan.rows):
                 self._fail(item, "в раздаче несколько фильмов - разложите вручную")
                 return
-            owned = self._skip_owned(item, plan, files, client) if item.kind == library.TV else 0
-            if item.kind == library.MOVIE:
-                self._retire_old_movie(item, plan, files, meta, roots)
-            policy = (meta.existing_policy if meta.existing_policy != metaconf.POLICY_ASK
-                      else metaconf.POLICY_MISSING)
-            out = arrange.apply(plan, info, chosen, policy, torrents=files, settings=meta)
+            with busy.hold(plan.root, wait=0) as mine:
+                if not mine:
+                    # Страница перепаковывает или раскладывает этот тайтл — после неё.
+                    self._busy[item.hash] = time.time() + BUSY_RETRY
+                    item.later = item.later or durations
+                    return
+                owned = self._skip_owned(item, plan, files, client) if item.kind == library.TV else 0
+                if item.kind == library.MOVIE:
+                    self._retire_old_movie(item, plan, files, meta, roots)
+                policy = (meta.existing_policy if meta.existing_policy != metaconf.POLICY_ASK
+                          else metaconf.POLICY_MISSING)
+                out = arrange.apply(plan, info, chosen, policy, torrents=files, settings=meta)
         except Exception as e:  # noqa: BLE001 — сеть, TMDb, qBittorrent: всё в отчёт
             self._fail(item, str(e))
             return
+        self._busy.pop(item.hash, None)
+        item.fresh = []
         item.tmdb_id = tmdb_id
         item.title = library.title_with_year(info.folder_title, info.year)
         item.root = str(plan.root)
@@ -855,17 +933,21 @@ class Autopilot:
         return out
 
     @staticmethod
-    def _part_shift(item: Item, scan, tracker: dict, single: int | None) -> dict:
+    def _part_shift(item: Item, scan, tracker: dict, single: int | None, fresh=()) -> dict:
         """Раздача — часть сезона со своей нумерацией: «Dr. Stone Science Future 3 -
         AniLiberty [1-13]» — серии 25-37 4-го сезона, а в файлах «[01]»-«[13]». Без сдвига
         они легли бы на S04E01-13 — серии первой части, что уже есть, и раздача не
         скачалась бы вовсе. Сдвиг знает поиск (`search._part_episodes`). Только если все
         номера в раздаче — в пределах части и одного её сезона: сквозные («S04E25») и
-        сборники — как есть."""
+        сборники — как есть. `fresh` — у обновлённой раздачи только новые файлы: она уже в
+        папке тайтла, и остальные серии там — разложенные, со своими номерами."""
         if not item.shift or single is None:
             return tracker
         local = {}
+        fresh = {library.norm(p) for p in fresh}
         for v in scan.videos:
+            if fresh and library.norm(v) not in fresh:
+                continue
             season, numbers = tracker.get(v) or scan.episodes_of(v)
             if season == 0 or not numbers:
                 continue                    # спецвыпуск, видео без номера — разберёт план
@@ -988,7 +1070,8 @@ class Autopilot:
                 season = library.season_of_tag(name)
         return season
 
-    def _skip_unwanted(self, item: Item, torrent, client, tracker=None, minis=()) -> set:
+    def _skip_unwanted(self, item: Item, torrent, client, tracker=None, minis=(),
+                       scan=None) -> set:
         """Файлам, которые не нужны, — «не загружать»: сезонам сборника, которые не
         выбраны в поиске, и мини-спецвыпускам (`packs.minis`), если их не просили.
         Остальные спецвыпуски не трогаем: их в поиске не выбрать, а качается по
@@ -1014,7 +1097,11 @@ class Autopilot:
             skip.add(path)
             ids.append(f.index)
         videos = len(ids)
-        # Дорожка — того видео, чьё имя с точкой длиннее всех совпало с началом её имени.
+        # Чьи дорожки — уже разобрано сканом: по папкам, потому что в сборнике у каждого
+        # сезона своя «01.mkv» со своей «RUS/01.mka». Чего он не связал — по имени: того
+        # видео, чьё имя с точкой длиннее всех совпало с началом её имени.
+        owners = {library.norm(p): v for v, sides in (scan.sidecars if scan else {}).items()
+                  for p in sides}
         stems = sorted(((library.norm(p.stem) + ".", p) for f in torrent.files if skip
                         for p in [torrent.local(f.rel)] if library.is_video(p)),
                        key=lambda sp: -len(sp[0]))
@@ -1023,7 +1110,8 @@ class Autopilot:
             if path.suffix.lower() not in library.TRACK_EXTS or library.is_video(path):
                 continue
             name = library.norm(path.name)
-            owner = next((v for s, v in stems if name.startswith(s)), None)
+            owner = owners.get(library.norm(path)) or next(
+                (v for s, v in stems if name.startswith(s)), None)
             if owner in skip:
                 skip.add(path)
                 ids.append(f.index)

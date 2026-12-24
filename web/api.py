@@ -282,6 +282,9 @@ def save_settings():
     """
     data = replies.body()
     st = state()
+    # Раскладка идёт по плану, а новые настройки его пересобирают — сначала пусть закончит.
+    if st.jobs.busy() and "library" in getattr(st.jobs.current, "tabs", ()):
+        st.jobs.ensure_idle()
     meta_in = data.get("meta")
     if isinstance(meta_in, dict):
         s = metaconf.load_settings()

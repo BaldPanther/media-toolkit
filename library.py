@@ -629,7 +629,8 @@ def scan_folder(folder, extra=None, extras_name: str = "Extras") -> Scan:
     Спутники в результат не попадают отдельной строкой — они привязаны к своему
     видео и переезжают вместе с ним (`Scan.sidecars`), как и отдельные дорожки из
     подпапок раздачи (`_deep_tracks`). Заставки без титров (`is_creditless`) — не
-    видео, а мусор: уедут в `Extras`.
+    видео, а мусор: уедут в `Extras`. Видео, что уже лежат в `Extras` (прежняя версия
+    фильма, бонусы), — тоже не фильм и не серии: остаются там.
 
     `extra` — {путь: размер} файлов, которых на диске может ещё не быть: раздача
     qBittorrent знает весь свой список сразу, а серии создаёт по мере загрузки.
@@ -653,7 +654,8 @@ def scan_folder(folder, extra=None, extras_name: str = "Extras") -> Scan:
         by_dir.setdefault(path.parent, []).append(path)
     sidecars: set[Path] = set()
     for path in files:
-        if is_video(path) and not is_creditless(path, root):
+        if (is_video(path) and not is_creditless(path, root)
+                and path.relative_to(root).parts[0] != extras_name):
             scan.videos.append(path)
             scan.sidecars[path] = find_sidecars(path, by_dir[path.parent])
             sidecars.update(scan.sidecars[path])
@@ -1276,16 +1278,30 @@ def _same_name_ci(a: Path, b: Path) -> bool:
     return a.parent == b.parent and a.name != b.name and a.name.lower() == b.name.lower()
 
 
+def _taken(src: Path, dst: Path) -> bool:
+    """На месте `dst` лежит другой файл. Имя, что отличается от `src` только регистром,
+    на Windows, macOS и SMB — он сам, а на диске Linux — отдельный: переименование молча
+    затёрло бы его."""
+    if not dst.exists():
+        return False
+    if not _same_name_ci(src, dst):
+        return True
+    try:
+        return not os.path.samefile(src, dst)
+    except OSError:
+        return True
+
+
 def _move(src: Path, dst: Path) -> None:
     dst.parent.mkdir(parents=True, exist_ok=True)
+    if _taken(src, dst):
+        raise FileExistsError(f"уже существует: {dst}")
     if _same_name_ci(src, dst):
         # Регистронезависимая ФС не даст переименовать напрямую — через временное имя.
         tmp = src.with_name(f".rename-{os.getpid()}-{src.name}")
         src.rename(tmp)
         tmp.rename(dst)
         return
-    if dst.exists():
-        raise FileExistsError(f"уже существует: {dst}")
     src.rename(dst)
 
 
@@ -1311,11 +1327,6 @@ def _delete(path: Path) -> None:
         tmp.unlink()
 
 
-# Как именно избавились от мусора — у тома может не быть Корзины.
-DISPOSE_TRASH = "trash"
-DISPOSE_DELETE = "delete"
-
-
 @dataclass
 class ApplyResult:
     row: Row
@@ -1330,7 +1341,7 @@ def _torrent_move(files, src: Path, dst: Path) -> None:
     moves = files.moves(src, dst)
     for a, b in moves:
         # Проверка — наша: libtorrent переименовывает поверх существующего файла молча.
-        if b.exists() and not _same_name_ci(a, b):
+        if _taken(a, b):
             raise FileExistsError(f"уже существует: {b}")
     for a, b in moves:
         files.rename(a, b)
@@ -1342,7 +1353,9 @@ def apply_plan(plan: Plan, delete_junk: bool = False,
 
     Каждый файл едет со своего текущего места сразу на конечное — так строки не
     зависят друг от друга и прерывание на середине оставляет корректное состояние.
-    Циклы имён (E01→E02, E02→E01) разводятся временными именами.
+    Циклы имён (E01→E02, E02→E01) разводятся временными именами: файл, чьё место занято
+    другим, ждёт под скрытым именем, а не вышло (отмена, ошибка) — возвращается к своему,
+    иначе он пропал бы из виду и у Kodi, и у программы.
 
     `files` — раздачи qBittorrent (`qbit.TorrentFiles`). Их файлы переименовывает
     сам qBittorrent, чтобы загрузка продолжилась, а удалить их нельзя — он скачал
@@ -1350,7 +1363,7 @@ def apply_plan(plan: Plan, delete_junk: bool = False,
     """
     results: list[ApplyResult] = []
     todo = [r for r in plan.rows if r.changes and (r.what != "junk" or r.selected)]
-    sources = {r.src for r in todo if r.src is not None}
+    sources = {norm(r.src) for r in todo if r.src is not None}
     staged: list[tuple[Path, Row]] = []
     trash = _trash_func() if delete_junk else None
 
@@ -1381,7 +1394,7 @@ def apply_plan(plan: Plan, delete_junk: bool = False,
                     row.note = "на этом томе нет Корзины - удалено насовсем"
                     results.append(ApplyResult(row, True, disposal=DISPOSE_DELETE))
                 continue
-            if row.dst in sources:
+            if norm(row.dst) in sources and norm(row.dst) != norm(row.src):
                 # Цель занята файлом, который сам ещё поедет: паркуем во временное имя.
                 tmp = row.src.with_name(f".stage-{os.getpid()}-{row.src.name}")
                 if owned:
@@ -1395,12 +1408,30 @@ def apply_plan(plan: Plan, delete_junk: bool = False,
         except (OSError, RuntimeError) as e:
             results.append(ApplyResult(row, False, str(e)))
 
+    if staged and files is not None:
+        # qBittorrent переименовывает не сразу: пока он не закончил, места ещё заняты.
+        files.wait()
+    # Место занял тот, кто сам ждёт очереди, — повторить, когда он уедет.
+    errors: dict[int, str] = {}
+    while staged:
+        waiting = []
+        for tmp, row in staged:
+            try:
+                mover(tmp)(tmp, row.dst)
+                results.append(ApplyResult(row, True))
+            except (OSError, RuntimeError) as e:
+                errors[id(row)] = str(e)
+                waiting.append((tmp, row))
+        if len(waiting) == len(staged):
+            break
+        staged = waiting
     for tmp, row in staged:
+        error = errors[id(row)]
         try:
-            mover(tmp)(tmp, row.dst)
-            results.append(ApplyResult(row, True))
+            mover(tmp)(tmp, row.src)
         except (OSError, RuntimeError) as e:
-            results.append(ApplyResult(row, False, str(e)))
+            error += f"; файл остался под именем «{tmp.name}»: {e}"
+        results.append(ApplyResult(row, False, error))
 
     if files is not None:
         # Переезд у qBittorrent асинхронный: пустые папки убирать только после него.

@@ -154,3 +154,16 @@ def test_write_chapters_refuses_empty(monkeypatch):
     monkeypatch.setattr(chapters, "_run", lambda args: called.append(args) or _Result(""))
     assert chapters.write_chapters("x.mkv", [], "mkvpropedit") is False
     assert not called          # пустую разметку в файл не несём
+
+
+def test_unreadable_chapters_are_treated_as_foreign(monkeypatch):
+    """mkvextract не смог прочитать — это не «глав нет»: чужие так не затирают."""
+    monkeypatch.setattr(chapters, "_run", lambda a: type("R", (), {"returncode": 2, "stdout": b""})())
+    assert chapters.read_chapters("x.mkv", "mkvextract") is None
+    assert chapters.state("x.mkv", "mkvextract") == "foreign"
+
+
+def test_scene_between_recap_and_intro_is_not_recap():
+    ep = _ep(recap=Segment(0, 12), intro=Segment(120, 210))
+    assert chapters.build_points(ep, Padding(), keep_first_intro=False)[:4] == [
+        (0.0, "Recap"), (12, "Cold Open"), (120, "Intro"), (210, "Episode")]

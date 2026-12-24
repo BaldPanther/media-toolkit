@@ -357,12 +357,17 @@ def list_mkv(folder, recursive: bool, skip: str = "") -> list[Path]:
 
     `skip` — папка, в которую ниже выбранной не заходить: Extras тайтла (заставки
     без титров, прежние версии фильма) — не серии. Выбрана она сама — список как обычно.
+    Расширение — в любом регистре («.MKV»: на диске Linux маска «*.mkv» такой не видит);
+    служебные «._Серия.mkv» от macOS и скрытые папки — мимо.
     """
     path = Path(folder)
     if path.is_file():
         return [path] if path.suffix.lower() == ".mkv" else []
     globber = path.rglob if recursive else path.glob
-    return sorted(p for p in globber("*.mkv") if p.is_file() and not in_skipped(p, path, skip))
+    return sorted(p for p in globber("*") if p.suffix.lower() == ".mkv"
+                  and not p.name.startswith("._")
+                  and not any(d.startswith(".") for d in p.relative_to(path).parts[:-1])
+                  and p.is_file() and not in_skipped(p, path, skip))
 
 
 def scan_folder(folder, recursive: bool, progress=None, stop=None,

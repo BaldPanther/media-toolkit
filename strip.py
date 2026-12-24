@@ -205,6 +205,10 @@ def strip_file(path, drop: list[core.Track], tools: Tools,
     progress(доля 0..1) и cancel() -> bool зовутся из того же потока.
     """
     path = Path(path)
+    try:
+        before = trim.signature(path)
+    except OSError as ex:
+        return StripResult(False, f"нет доступа к файлу: {ex}")
     src = trim.identify(tools.mkvmerge, path)
     if src is None:
         return StripResult(False, "mkvmerge не прочитал файл")
@@ -268,11 +272,9 @@ def strip_file(path, drop: list[core.Track], tools: Tools,
         shutil.copymode(path, tmp)       # права как у оригинала (на шаре может не выйти)
     except OSError:
         pass
-    try:
-        os.replace(tmp, path)
-    except OSError as ex:
-        _remove(tmp)
-        return StripResult(False, f"не удалось заменить файл: {ex}")
+    problem = trim.replace_original(tmp, path, before)
+    if problem:
+        return StripResult(False, problem)
     if progress:
         progress(1.0)
     names = ", ".join(t.label() for t in drop)

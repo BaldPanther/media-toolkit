@@ -299,3 +299,12 @@ def test_video_hi10_waits_for_header(monkeypatch):
     assert core.video_hi10("a.mkv") is False
     monkeypatch.setattr(core, "find_tool", lambda name: None)
     assert core.video_hi10("a.mkv") is False          # нечем узнать — не ждать
+
+
+def test_list_mkv_any_case_without_system_files(tmp_path):
+    for name in ("a.MKV", "b.mkv", "._b.mkv", ".trash/c.mkv", "Season 01/d.Mkv", "e.mp4"):
+        p = tmp_path / name
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_bytes(b"")
+    assert {p.relative_to(tmp_path).as_posix() for p in core.list_mkv(tmp_path, True)} == {
+        "Season 01/d.Mkv", "a.MKV", "b.mkv"}

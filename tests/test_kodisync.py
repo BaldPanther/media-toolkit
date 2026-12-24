@@ -263,3 +263,51 @@ def test_sets_folder_from_kodi_setting(monkeypatch):
         raise kodi.KodiOffline("Kodi недоступен")
     monkeypatch.setattr(kodi.Client, "rpc", offline)
     assert kodi.sets_folder(s, roots) is None
+
+
+def test_collection_folder_with_films_below_is_never_removed(lib):
+    """Фильм лежал прямо в папке коллекции и переехал в свою подпапку: своих видео у
+    коллекции больше нет, но фильмы внутри — есть."""
+    _, tv, movies = lib
+    loose = put(movies / "Collection" / "Film.mkv")
+    other = put(movies / "Collection" / "Other (2001)" / "Other (2001).mkv")
+    sync = kodisync.KodiSync()
+    run(sync, tv, movies, 0)
+    home = movies / "Collection" / "Film (2000)" / "Film (2000).mkv"
+    home.parent.mkdir()
+    loose.rename(home)
+    for n in range(1, 5):
+        run(sync, tv, movies, n)
+    assert home.exists() and other.exists()
+
+
+def test_unreadable_folder_is_not_an_empty_one(lib, monkeypatch):
+    """Диск не отдал папку тайтла две сверки подряд — это не «видео удалили»."""
+    _, tv, movies = lib
+    ep = put(tv / "Show (2016)" / "Season 01" / "Show - S01E01.mkv")
+    sync = kodisync.KodiSync()
+    run(sync, tv, movies, 0)
+    real = kodisync.os.scandir
+
+    def scandir(path="."):
+        if Path(path).name == "Season 01":
+            raise OSError(5, "Input/output error", str(path))
+        return real(path)
+
+    monkeypatch.setattr(kodisync.os, "scandir", scandir)
+    for n in range(1, 5):
+        run(sync, tv, movies, n)
+    monkeypatch.undo()
+    assert ep.exists() and sync.queue == []
+
+
+def test_root_taken_out_of_settings_does_not_empty_its_titles(lib):
+    _, tv, movies = lib
+    film = put(movies / "Film (1999)" / "Film (1999).mkv")
+    sync = kodisync.KodiSync()
+    run(sync, tv, movies, 0)
+    film.rename(movies / "gone.mkv")
+    run(sync, tv, movies, 1)                               # отмечена: видео нет
+    for n in (2, 3):
+        sync.check([str(tv)], [], "Extras", lambda f: False, now=T0 + n * STEP)
+    assert film.parent.is_dir()

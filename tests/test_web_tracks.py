@@ -545,3 +545,27 @@ def test_mux_refuses_files_still_in_qbittorrent(env, tmp_path, monkeypatch):
     ask = c.post("/api/tracks/mux", json={}).get_json()["ask"]
     assert "Вшить в файлы: 1." in ask["text"]
     assert "Ещё в раздаче qBittorrent (будут пропущены): 1" in ask["text"]
+
+
+def test_files_of_the_previous_folder_are_not_touched(env, monkeypatch):
+    """Папку сменили, а просканировать новую не вышло: в списке ещё файлы прежней."""
+    st, c = env
+    done = _strip_env(st, monkeypatch, [_sized("S01E01.mkv")])
+    c.post("/api/tracks/strip_choice", json={"ids": [_strip_id(c, "LostFilm")]})
+    st.set_path("/lib/Other")
+    for url in ("/api/tracks/strip", "/api/tracks/apply", "/api/tracks/mux", "/api/edl/write"):
+        res = c.post(url, json={"answers": {"strip": True, "apply": True}}).get_json()
+        assert res["message"]["title"] == "Нет данных", url
+    assert done == []
+
+
+def test_apply_warns_about_seeding_files(env, monkeypatch):
+    st, c = env
+    st.apply_scan([_file("S01E01.mkv")])
+    monkeypatch.setattr(core, "find_tools", lambda: ("mkvmerge", "mkvpropedit"))
+    lost = next(o["id"] for o in _tab(c)["audio_options"] if o["label"].startswith("LostFilm"))
+    c.post("/api/tracks/choice", json={"audio": lost})
+    assert "раздаются" not in c.post("/api/tracks/apply", json={}).get_json()["ask"]["text"]
+    _seeding(monkeypatch, "S01E01.mkv")
+    text = c.post("/api/tracks/apply", json={}).get_json()["ask"]["text"]
+    assert "Ещё раздаются в qBittorrent: 1 - «Show.S01.1080p»" in text

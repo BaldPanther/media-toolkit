@@ -435,3 +435,17 @@ def test_cancel_while_waiting_for_network(monkeypatch, tmp_path):
     assert result.cancelled and not result.ok
     assert trim.tmp_path(share.path).name in result.message
     assert share.calls == 1 and events == [True]
+
+
+def test_replaced_original_is_not_overwritten(tmp_path):
+    """Пока шла перепаковка, на месте фильма оказался другой файл — он важнее."""
+    movie, tmp = tmp_path / "Film.mkv", tmp_path / "Film.mkv.tmp"
+    movie.write_bytes(b"old")
+    before = trim.signature(movie)
+    tmp.write_bytes(b"repacked")
+    movie.write_bytes(b"new version")
+    assert "изменился" in trim.replace_original(tmp, movie, before)
+    assert movie.read_bytes() == b"new version" and not tmp.exists()
+    tmp.write_bytes(b"repacked")
+    assert trim.replace_original(tmp, movie, trim.signature(movie)) == ""
+    assert movie.read_bytes() == b"repacked"

@@ -4,6 +4,7 @@ import pytest
 
 import artwork
 import autopilot
+import busy
 import core
 import kodi
 import library
@@ -968,14 +969,157 @@ def test_updated_release_reuses_downloaded_files(env):
     ap.tick()
     assert ("remove", "h1") not in fake.events  # ещё проверяет
     fake.states["h2"] = "stoppedDL"
-    ap.tick()
+    fake.renamed.clear()
+    ap.tick()                                   # старую убрать, новую серию на место — и запуск
     assert fake.events[-2:] == [("remove", "h1"), ("start", "h2")]
     assert ap.items["h2"].replaces == ""
-    fake.renamed.clear()
-    ap.tick()                                   # обычная раскладка: новая серия на место
     assert ap.items["h2"].status == autopilot.DONE, ap.items["h2"].error
     assert fake.renamed == [("Show (2026)/Show.S01.1080p/Show.S01E03.1080p.mkv",
                              "Show (2026)/Season 01/Show - S01E03.mkv")]
+
+
+def _updating(env):
+    """Обновление раздачи на шаге сверки: h1 скачана, h2 — её новая версия с третьей серией."""
+    tv, fake, _ = env
+    page = "https://rutracker.org/forum/viewtopic.php?t=1"
+    _add(tv, fake, on_disk=(1, 2))
+    fake.file_progress = {f"Show (2026)/Season 01/Show - S01E0{n} - Ep {n}.mkv": 1 for n in (1, 2)}
+    ap = autopilot.Autopilot()
+    ap.expect("h1", library.TV, 1, "Show.S01.1080p", pages=[page])
+    ap.tick()
+    fake.add("h2", {f"Show.S01.1080p/Show.S01E0{n}.1080p.mkv": 100 for n in (1, 2, 3)})
+    ap.expect("h2", library.TV, 1, "Show.S01.1080p v2", pages=[page], replaces="h1", hold=True)
+    ap.tick()
+    ap.tick()
+    assert ap.items["h2"].update_step == "check" and len(ap.items["h2"].update_kept) == 2
+    return ap, fake
+
+
+def test_update_that_does_not_match_downloaded_stays_paused(env):
+    """Перепроверка не узнала прежнюю серию: новая версия писала бы поверх неё."""
+    ap, fake = _updating(env)
+    fake.states["h2"] = "stoppedDL"
+    fake.file_progress["Show (2026)/Season 01/Show - S01E02 - Ep 2.mkv"] = 0
+    ap.tick()
+    item = ap.items["h2"]
+    assert item.status == autopilot.ERROR and "S01E02" in item.error
+    assert ("remove", "h1") not in fake.events and ("start", "h2") not in fake.events
+    ap.tick()
+    assert ("start", "h2") not in fake.events
+
+
+def test_update_with_qbittorrent_error_keeps_old_version(env):
+    ap, fake = _updating(env)
+    fake.states["h2"] = "missingFiles"
+    ap.tick()
+    assert ap.items["h2"].status == autopilot.ERROR
+    assert ("remove", "h1") not in fake.events and ("start", "h2") not in fake.events
+
+
+def test_part_shift_of_update_looks_only_at_new_files(tmp_path):
+    item = autopilot.Item("h", "Dr", library.TV, shift=24, shift_upto=13)
+    new, old = [tmp_path / "[06].mkv"], [tmp_path / f"S04E{n}.mkv" for n in (24, 25, 29)]
+
+    class Scan:
+        videos = new + old
+
+        @staticmethod
+        def episodes_of(v):
+            return (None, [6]) if v in new else (4, [int(v.stem[4:])])
+
+    out = autopilot.Autopilot._part_shift(item, Scan, {}, 4, set(new))
+    assert out == {new[0]: (4, [30])}
+
+
+def test_answer_survives_qbittorrent_failure(env, monkeypatch):
+    tv, fake, hits = env
+    hits[:] = [metadata.SearchHit(library.TV, 1, "Show", 2015),
+               metadata.SearchHit(library.TV, 2, "Show", 2024)]
+    _add(tv, fake)
+    ap = autopilot.Autopilot()
+    ap.tick()
+    assert ap.items["h1"].status == autopilot.ASK
+    ap.answer("h1", 0)
+    with monkeypatch.context() as m:
+        m.setattr(fake, "torrents", lambda: (_ for _ in ()).throw(qbit.QbitError("сеть")))
+        with pytest.raises(qbit.QbitError):
+            ap.tick()
+    ap.tick()
+    assert ap.items["h1"].status == autopilot.DONE and ap._answers == []
+
+
+def test_failure_of_one_torrent_does_not_stop_others(env, monkeypatch):
+    tv, fake, _ = env
+    _add(tv, fake, h="h1")
+    _add(tv, fake, h="h2", root="Show.S02.1080p", on_disk=())
+    real = fake.files
+    monkeypatch.setattr(fake, "files", lambda h: (_ for _ in ()).throw(qbit.QbitError("сбой"))
+                        if h == "h1" else real(h))
+    ap = autopilot.Autopilot()
+    ap.tick()
+    assert ap.items["h2"].status != autopilot.NEW
+
+
+def test_added_torrent_is_known_even_if_rivals_fail(env, monkeypatch):
+    """Раздача добавлена, а список раздач для гонки не пришёл: она не должна остаться
+    на паузе, неизвестной автоматике."""
+    tv, fake, _ = env
+    monkeypatch.setattr(fake, "torrents", lambda: (_ for _ in ()).throw(qbit.QbitError("сбой")))
+    ap = autopilot.Autopilot()
+    said = ap.add(f"magnet:?xt=urn:btih:{A}", A, library.TV, 1, "Show", alts=[{"hash": B, "magnet": "m"}])
+    assert said == "Скачиваю"
+    assert ap.items[A].hold and ap.items[A].tmdb_id == 1 and ap.items[A].rivals == []
+
+
+def test_rival_moved_to_other_category_is_not_removed(env):
+    tv, fake, _ = env
+    fake.add(A, EPISODE)
+    fake.add(B, {})
+    ap = autopilot.Autopilot()
+    ap.expect(A, library.TV, 1, "Show", rivals=[B], hold=True)
+    real = fake.torrents
+    fake.torrents = lambda: [{**i, "category": "soft"} if i["hash"] == B else i for i in real()]
+    ap.tick()
+    assert ("remove", B) not in fake.events
+
+
+def test_name_of_torrent_added_by_hash_comes_with_metadata(env, monkeypatch):
+    tv, fake, _ = env
+    asked = []
+    monkeypatch.setattr(metadata, "search", lambda kind, q, s, year=None:
+                        asked.append(q) or [metadata.SearchHit(library.TV, 1, "Show", 2026)])
+    fake.add(A, EPISODE)
+    ap = autopilot.Autopilot()
+    ap.expect(A, library.TV, 0, A, hold=True)
+    ap.tick()
+    assert ap.items[A].status == autopilot.DONE and asked == ["Show"]
+
+
+def test_season_pack_keeps_audio_of_wanted_season(env):
+    """У каждого сезона сборника своя «01.mkv» и своя «RUS/01.mka»."""
+    tv, fake, _ = env
+    fake.add("h9", {f"Show/Season {s}/{f}": 100 for s in (1, 2) for f in ("01.mkv", "RUS/01.mka")})
+    info = next(i for i in fake.torrents() if i["hash"] == "h9")
+    torrent = qbit.torrent_of(info, fake, qbit.resolve_map(fake, qbit.load_settings(), [str(tv)]))
+    full = library.scan_folder(tv / "Show", qbit.TorrentFiles(fake, [torrent]).extra())
+    item = autopilot.Item("h9", "Show", library.TV, wanted=[2])
+    skipped = autopilot.Autopilot()._skip_unwanted(item, torrent, fake, scan=full)
+    assert {p.relative_to(tv).as_posix() for p in skipped} == {
+        "Show/Season 1/01.mkv", "Show/Season 1/RUS/01.mka"}
+
+
+def test_folder_held_by_page_is_left_for_later(env):
+    """Страница перепаковывает тайтл — автоматика его не трогает, а потом раскладывает."""
+    tv, fake, _ = env
+    _add(tv, fake)
+    ap = autopilot.Autopilot()
+    with busy.hold(tv / "Show (2026)" / "Season 01") as mine:
+        assert mine
+        ap.tick()
+    assert ap.items["h1"].status == autopilot.NEW and fake.renamed == []
+    ap._busy.clear()
+    ap.tick()
+    assert ap.items["h1"].status == autopilot.DONE
 
 
 def test_update_without_common_files_downloads_whole(env):

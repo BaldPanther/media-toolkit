@@ -141,7 +141,7 @@ def set_original_filename(path, name: str) -> None:
     p = Path(path)
     try:
         text = p.read_text("utf-8")
-    except OSError:
+    except (OSError, UnicodeDecodeError):     # не UTF-8 — переписав, испортили бы
         return
     tag = f"<original_filename>{_escape(name)}</original_filename>"
     if "<original_filename>" in text:
@@ -158,7 +158,7 @@ def set_movie_set(path, name: str, overview: str = "") -> None:
     p = Path(path)
     try:
         text = p.read_text("utf-8")
-    except OSError:
+    except (OSError, UnicodeDecodeError):     # не UTF-8 — переписав, испортили бы
         return
     text = re.sub(r"\s*<set>.*?</set>", "", text, flags=re.S | re.I)
     if name:

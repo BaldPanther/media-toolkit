@@ -365,3 +365,23 @@ def test_any_russian_then_dub_two_messages(env, monkeypatch):
     w.tick(now=10 ** 9 + 3)
     assert len(bot.sent) == 2 and "с дубляжом" in bot.sent[1][0]
     assert item.offer[0]["hash"] == "d" * 40                 # дубляж — первым
+
+
+def test_conditions_changed_during_check_are_checked_again(tmp_path, monkeypatch):
+    monkeypatch.setattr(paths, "config_dir", lambda: tmp_path / "cfg")
+    monkeypatch.setattr(paths, "_LEGACY_DIR", tmp_path / "legacy")
+    metaconf.save_settings(metaconf.Settings(tmdb_key="k"))
+    wl = watchlist.Watcher()
+    w = wl.add(library.TV, 5, "Тёмная материя")
+    checked = []
+
+    def check(w, meta):
+        checked.append(w.quality)
+        if len(checked) == 1:
+            wl.set_filter(w.id, quality=2160)
+
+    monkeypatch.setattr(wl, "check", check)
+    wl.tick(now=1e9)
+    wl.tick(now=1e9 + 1)
+    wl.tick(now=1e9 + 2)
+    assert checked == [0, 2160]

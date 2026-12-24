@@ -162,7 +162,8 @@ function rowSelection() {
 // ------------------------------------------------------------ запросы --
 // Ответ сервера бывает четырёх видов: данные, ошибка (показать и остановиться),
 // сообщение (показать и продолжить) и вопрос. На вопрос страница показывает
-// диалог и повторяет тот же запрос с ответом в `answers` — см. web/replies.py.
+// диалог и повторяет тот же запрос с ответом в `answers` (вместе с меткой вопроса `about`:
+// если за это время сменили папку или план, сервер спросит заново) — см. web/replies.py.
 // quietBusy — не показывать окно «Идёт операция» (ответ 409): так делает то, что страница
 // запускает сама, без нажатия.
 const api = {
@@ -195,7 +196,7 @@ const api = {
       if (data.ask) {
         const value = await Alpine.store("ui").ask(data.ask);
         if (value === null || value === undefined) return null;
-        answers[data.ask.id] = value;
+        answers[data.ask.id] = { value, about: data.ask.about };
         continue;
       }
       if (data.message) await Alpine.store("ui").info(data.message.title, data.message.text);

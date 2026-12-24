@@ -273,3 +273,12 @@ def test_mux_real_file(tmp_path):
     assert not mux.tmp_path(path).exists()
     where = mux.dispose(plan.sources + plan.fonts, show)
     assert where and not (show / "RUS Sound").exists()
+
+
+def test_same_size_and_edges_is_not_the_same_audio(tmp_path):
+    """Две озвучки с постоянным битрейтом: длина одна, заставка и финальная музыка — общие."""
+    edge, middle = b"\1" * 1024 ** 2, 7 * 1024 ** 2
+    a = put(tmp_path / "a.ac3", edge + b"a" * middle + edge)
+    b = put(tmp_path / "b.ac3", edge + b"b" * middle + edge)
+    same = put(tmp_path / "c.ac3", a.read_bytes())
+    assert not mux._same_bytes(a, b) and mux._same_bytes(a, same)

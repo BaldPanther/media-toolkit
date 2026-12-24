@@ -41,6 +41,7 @@ DEFAULT_PORT = 5800
 # Без вопросов страницы столько секунд — на своей машине сервер выключается.
 # Фоновые вкладки браузер будит редко (раз в минуту), поэтому запас большой.
 IDLE_EXIT_S = 15 * 60
+STOP_WAIT_S = 8               # сколько ждать, пока свернётся операция (`_stop`)
 _OPEN_PATHS = {"/login", "/api/login", "/api/info"}
 
 
@@ -62,6 +63,15 @@ def _secret_key() -> bytes:
     return key
 
 
+def _stop(state: AppState) -> None:
+    """Контейнер останавливают (обновление). Идёт перепаковка или раскладка — отменить её и
+    дать свернуться: убрать временный файл на гигабайты, вернуть файлы на свои имена.
+    `docker stop` ждёт 10 секунд — укладываемся."""
+    if state.jobs.cancel():
+        state.jobs.wait(STOP_WAIT_S)
+    sys.exit(0)
+
+
 def create_app(state: AppState, password: str = "") -> Flask:
     app = Flask(__name__, static_folder=str(STATIC), static_url_path="/static",
                 template_folder=str(TEMPLATES))
@@ -76,13 +86,19 @@ def create_app(state: AppState, password: str = "") -> Flask:
     app.permanent_session_lifetime = timedelta(days=30)
     app.config["SESSION_COOKIE_SAMESITE"] = "Lax"
 
+    # Вход помнит, с каким паролем он сделан: пароль сменили — прежние недействительны.
+    ticket = hmac.new(app.secret_key, password.encode(), "sha256").hexdigest() if password else ""
+
+    def logged_in() -> bool:
+        return hmac.compare_digest(str(session.get("auth") or ""), ticket)
+
     app.register_blueprint(api.bp)
     from web import tabs
     tabs.register(app, state)
 
     @app.before_request
     def guard():
-        if not password or session.get("auth"):
+        if not password or logged_in():
             return None
         if request.path in _OPEN_PATHS or request.path.startswith("/static/"):
             return None
@@ -102,7 +118,7 @@ def create_app(state: AppState, password: str = "") -> Flask:
 
     @app.get("/login")
     def login_page():
-        if not password or session.get("auth"):
+        if not password or logged_in():
             return redirect("/")
         return render_template("login.html", v=asset_version)
 
@@ -111,7 +127,7 @@ def create_app(state: AppState, password: str = "") -> Flask:
         given = str(replies.body().get("password", ""))
         if not password or hmac.compare_digest(given.encode(), password.encode()):
             session.permanent = True
-            session["auth"] = True
+            session["auth"] = ticket
             return jsonify({"ok": True})
         time.sleep(0.5)                    # подбор перебором — медленнее
         return jsonify({"error": {"title": "Неверный пароль", "text": ""}}), 403
@@ -258,7 +274,7 @@ def main(argv=None) -> int:
     if server_mode:
         # В Docker программа — процесс 1: без своего обработчика SIGTERM ядро его
         # игнорирует, и docker stop (и автообновление) ждёт таймаута, а потом убивает.
-        signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
+        signal.signal(signal.SIGTERM, lambda *_: _stop(state))
     serve(state, host, port, password,
           open_browser=not server_mode and not args.no_browser,
           idle_exit=0 if server_mode else IDLE_EXIT_S)

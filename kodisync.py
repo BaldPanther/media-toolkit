@@ -18,7 +18,9 @@ Kodi выполняет «просканировать папку» (`VideoLibra
   картинками и .edl остаётся. С галкой «убирать и папку» (`kodi.Settings.remove_folders`)
   такая папка — была с видео, видео не осталось — убирается целиком: в корзину
   накопителя (`.trash` у ZimaOS/CasaOS), иначе в Корзину системы или насовсем. Папки, где
-  лежит раздача qBittorrent, не трогаются: её видео может быть ещё не создано.
+  лежит раздача qBittorrent, не трогаются: её видео может быть ещё не создано. Перед уборкой
+  папка просматривается на диске заново (`has_video`): лежит видео в любой подпапке (фильмы
+  коллекции) или что-то не прочиталось — остаётся.
 """
 from __future__ import annotations
 
@@ -48,20 +50,27 @@ def _skip_dir(name: str) -> bool:
     return name.startswith((".", "@", "#", "$"))
 
 
-def snapshot(tv_roots, movies_roots, extras_name: str = "Extras") -> dict[str, dict[str, int]]:
+def snapshot(tv_roots, movies_roots, extras_name: str = "Extras",
+             unread: list | None = None) -> dict[str, dict[str, int]]:
     """Видео медиатеки по тайтлам: {папка тайтла: {путь видео в ней: размер}}.
 
     Тайтл сериала — папка прямо в корне сериалов; фильма — папка с видео (папки
     дополнительных материалов — Extras и т. п. — относятся к фильму над ними). Видео
     прямо в корне — не тайтл. Корня нет (накопитель не подключён) — его тайтлов нет в
-    ответе, и `check` их не трогает."""
+    ответе, и `check` их не трогает. В `unread` — что прочитать не удалось: «видео пропали»
+    об этих местах сказать нельзя."""
+    unread = [] if unread is None else unread
+
+    def failed(e: OSError) -> None:
+        unread.append(Path(e.filename or root))
+
     extras = EXTRAS | {extras_name.casefold()}
     out: dict[str, dict[str, int]] = {}
     for roots, tv in ((tv_roots, True), (movies_roots, False)):
         for root in map(Path, roots):
             if not root.is_dir():
                 continue
-            for folder, dirs, files in os.walk(root):
+            for folder, dirs, files in os.walk(root, onerror=failed):
                 dirs[:] = [d for d in dirs if not _skip_dir(d)]
                 here = Path(folder)
                 for name in files:
@@ -74,6 +83,7 @@ def snapshot(tv_roots, movies_roots, extras_name: str = "Extras") -> dict[str, d
                     try:
                         size = video.stat().st_size
                     except OSError:
+                        unread.append(video)
                         continue
                     out.setdefault(str(title), {})[video.relative_to(title).as_posix()] = size
     return out
@@ -96,6 +106,20 @@ def main_videos(videos: dict[str, int], extras_name: str = "Extras") -> list[str
     extras = EXTRAS | {extras_name.casefold()}
     return [rel for rel in videos
             if not any(p.casefold() in extras for p in rel.split("/")[:-1])]
+
+
+def has_video(folder: Path, extras_name: str = "Extras") -> bool:
+    """Есть ли в папке на диске, на любой глубине, видео кроме дополнительных материалов.
+    Не прочиталась хоть одна подпапка — «да»: про такую папку не сказать, что она пуста."""
+    extras = EXTRAS | {extras_name.casefold()}
+    unread: list[OSError] = []
+    for _, dirs, files in os.walk(folder, onerror=unread.append):
+        dirs[:] = [d for d in dirs if d.casefold() not in extras]
+        # Скрытое (`.stage-…` прерванной раскладки) — тоже видео: терять его нельзя.
+        if any(Path(n).suffix.lower() in library.VIDEO_EXTS
+               and not library.is_system_junk(Path(n)) for n in files):
+            return True
+    return bool(unread)
 
 
 def remove_folder(folder: Path) -> str:
@@ -232,7 +256,8 @@ class KodiSync:
             return
         path = paths.settings_path(_SNAPSHOT_NAME)
         stored = paths.read_json(path)
-        new = snapshot(tv_roots, movies_roots, extras_name)
+        unread: list[Path] = []
+        new = snapshot(tv_roots, movies_roots, extras_name, unread)
         if not isinstance(stored, dict) or not isinstance(stored.get("titles"), dict):
             self._write(path, {"titles": new, "suspect": []})
             return
@@ -242,14 +267,16 @@ class KodiSync:
         live = [Path(r) for r in list(tv_roots) + list(movies_roots) if Path(r).is_dir()]
 
         def reachable(title: str) -> bool:
-            return any(Path(title).is_relative_to(r) for r in live)
+            t = Path(title)
+            return (any(t.is_relative_to(r) for r in live)
+                    and not any(t.is_relative_to(u) or u.is_relative_to(t) for u in unread))
 
         old_files = {f"{t}/{rel}": size for t, v in old.items() for rel, size in v.items()}
         new_files = {f"{t}/{rel}": size for t, v in new.items() for rel, size in v.items()}
         # Пропали видео — в Kodi остались записи на них.
         for title, videos in old.items():
             if not reachable(title):
-                new.setdefault(title, videos)      # накопитель не подключён — как было
+                new[title] = {**videos, **new.get(title, {})}   # не прочитать — как было
                 continue
             if any(f"{title}/{rel}" not in new_files for rel in videos):
                 self.request(title, CLEAN)
@@ -264,7 +291,8 @@ class KodiSync:
             else:
                 self._fresh[f] = size
         self._fresh = {f: v for f, v in self._fresh.items() if f in new_files}
-        suspect = (self._remove_empty(old, new, suspect, extras_name, owned)
+        suspect = (self._remove_empty(old, new, {t for t in suspect if reachable(t)},
+                                      extras_name, owned)
                    if s.remove_folders else set())
         data = {"titles": new, "suspect": sorted(suspect)}
         if data != stored:
@@ -273,9 +301,12 @@ class KodiSync:
     def _remove_empty(self, old, new, suspect: set, extras_name: str, owned) -> set:
         """Тайтлы, у которых были видео, а теперь нет (кроме доп. материалов), — папку
         целиком: со второй сверки подряд (первая только отмечает, `suspect`) и если там
-        нет раздачи. → отмеченные для следующей сверки."""
+        нет раздачи. Снимок знает тайтлы, а не папки: у папки коллекции, где фильм лежал
+        прямо в ней, а переехал в подпапку, своих видео нет — поэтому последнее слово за
+        диском (`has_video`). → отмеченные для следующей сверки."""
         def empty(title: str) -> bool:
-            return Path(title).is_dir() and not main_videos(new.get(title, {}), extras_name)
+            return (Path(title).is_dir() and not main_videos(new.get(title, {}), extras_name)
+                    and not has_video(Path(title), extras_name))
 
         confirmed = {t for t in suspect if empty(t)}
         later = confirmed | {t for t, v in old.items() if main_videos(v, extras_name) and empty(t)}

@@ -168,3 +168,22 @@ def test_write_json_file_is_private(tmp_path):
     path = tmp_path / "subs_settings.json"
     paths.write_json(path, {"password": "P"})
     assert stat.S_IMODE(path.stat().st_mode) == 0o600
+
+
+def test_parallel_writes_leave_a_whole_file(tmp_path):
+    import threading
+    target, errors = tmp_path / "state.json", []
+
+    def write(n):
+        try:
+            for _ in range(20):
+                paths.write_json(target, {"n": [n] * 500})
+        except OSError as e:
+            errors.append(e)
+
+    threads = [threading.Thread(target=write, args=(n,)) for n in range(6)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+    assert errors == [] and len(set(paths.read_json(target)["n"])) == 1

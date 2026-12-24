@@ -505,7 +505,8 @@ def search_download():
     if free and need > free and t.autopilot.replaced_by(pages_of(rel), rel.hash) is None:
         replies.confirm("space", "Места может не хватить",
                         f"Раздача - {autopilot.gb(need)}, свободно на диске - "
-                        f"{autopilot.gb(free)}. Всё равно скачать?", yes="Скачать")
+                        f"{autopilot.gb(free)}. Всё равно скачать?", yes="Скачать",
+                        about=[rel.hash])
     said = _add(t, rel.magnet, rel.hash, kind, t.title.tmdb_id, rel.title, wanted, pages_of(rel),
                 rel.seasons, search.alternatives(rel), (rel.shift, rel.shift_upto))
     label = library.title_with_year(t.title.title, t.title.year)

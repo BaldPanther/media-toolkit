@@ -18,6 +18,7 @@ import json
 import os
 import shutil
 import sys
+import threading
 import time
 from pathlib import Path
 
@@ -101,6 +102,10 @@ def read_json(path: Path):
         return None
 
 
+# Пишут и страница, и фоновые потоки (автоматика, слежение, Kodi) — а временный файл один.
+_writing = threading.Lock()
+
+
 def write_json(path: Path, data) -> None:
     """Атомарная запись: во временный файл рядом, затем подмена им старого.
 
@@ -111,8 +116,10 @@ def write_json(path: Path, data) -> None:
     пароль OpenSubtitles, а права по умолчанию (0644) открыли бы их всем
     пользователям системы.
     """
+    text = json.dumps(data, ensure_ascii=False, indent=2)
     tmp = path.with_name(path.name + ".tmp")
-    tmp.unlink(missing_ok=True)  # остаток оборванной записи мог родиться с другими правами
-    tmp.touch(mode=0o600)
-    tmp.write_text(json.dumps(data, ensure_ascii=False, indent=2), "utf-8")
-    os.replace(tmp, path)
+    with _writing:
+        tmp.unlink(missing_ok=True)  # остаток оборванной записи мог родиться с другими правами
+        tmp.touch(mode=0o600)
+        tmp.write_text(text, "utf-8")
+        os.replace(tmp, path)

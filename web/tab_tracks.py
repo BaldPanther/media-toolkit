@@ -12,12 +12,12 @@ from pathlib import Path
 
 from flask import Blueprint, current_app, jsonify
 
+import busy
 import core
 import metaconf
 import mux
-import qbit
 import strip
-from web import replies
+from web import replies, seeding
 from web.replies import Info, UserError
 
 bp = Blueprint("tracks", __name__)
@@ -159,27 +159,13 @@ class TracksTab:
     def torrent_owners(self, paths) -> tuple[dict[str, str], str]:
         """Какие файлы ещё в раздачах qBittorrent: путь → название раздачи.
 
-        Вторым — почему не удалось спросить qBittorrent ("" — ответил или не
-        настроен). Это сеть, но быстрая: список раздач и файлы тех, что в папке.
+        Вторым — почему не удалось спросить qBittorrent (`seeding.owners`).
         """
-        meta = metaconf.load_settings()
-        try:
-            found = qbit.torrents_in(self.st.path, qbit.load_settings(),
-                                     meta.tv_roots + meta.movies_roots)
-        except qbit.QbitError as e:
-            return {}, str(e)
-        if found is None:
-            return {}, ""
-        owners = {}
-        for p in paths:
-            torrent = found.owner(p)
-            if torrent is not None:
-                owners[str(p)] = torrent.name
-        return owners, ""
+        return seeding.owners(self.st.path, paths)
 
     def scope(self, data: dict) -> list:
         """Файлы, к которым применять: все или выделенные в таблице («Применять к»)."""
-        if not self.st.files:
+        if not self.st.files or self.st.stale():
             raise Info("Нет данных", "Сначала просканируйте папку.")
         if data.get("scope") == "sel":
             wanted = {str(p) for p in data.get("selected") or []}
@@ -401,7 +387,9 @@ def apply():
     if warns:
         text += f"\nС предупреждениями (будут пропущены или частично): {warns}."
     text += "\n\nИзменения обратимы - само видео не трогается."
-    replies.confirm("apply", "Применить дорожки?", text, yes="Применить")
+    text += seeding.header_note(st.path, [p.file.path for p in todo])
+    replies.confirm("apply", "Применить дорожки?", text, yes="Применить",
+                    about=[core.build_command(propedit, p) for p in todo])
 
     folder, recursive = st.path, st.recursive
     st.log.add(f"ПРИМЕНЕНИЕ: {len(todo)} файл(ов)")
@@ -413,7 +401,10 @@ def apply():
             if job.cancelled():
                 st.log.add("Применение отменено.")
                 break
-            res = core.apply_plan(propedit, p)
+            with busy.hold(p.file.path.parent, cancel=job.cancelled) as mine:
+                if not mine:
+                    continue            # отменили, пока папку держала автоматика
+                res = core.apply_plan(propedit, p)
             ok += 1 if res.ok else 0
             name = res.plan.file.path.name
             st.log.add(f"  ✓ {name}" if res.ok else f"  ✗ {name}: {res.output}")
@@ -465,6 +456,11 @@ def _skipped_text(skipped, whole: bool) -> str:
     return "\n\n".join(parts)
 
 
+def _base(folder: str) -> Path:
+    """Папка операции: выбранная или, у одиночного файла, та, где он лежит."""
+    return Path(folder) if Path(folder).is_dir() else Path(folder).parent
+
+
 @bp.post("/api/tracks/strip")
 def strip_apply():
     """«Удалить озвучки»: сначала выбранное в «Что поставить по умолчанию» (как
@@ -513,7 +509,7 @@ def strip_apply():
                         f"Сначала уберите из qBittorrent раздачу {torrents}.\n\n"
                         "После удаления озвучки файл перестанет совпадать с раздачей, и при "
                         "перепроверке qBittorrent начнёт докачивать его заново поверх.")
-    seeding = [f for f in touched if str(f.path) in owners]
+    in_torrent = [f for f in touched if str(f.path) in owners]
     touched = [f for f in touched if str(f.path) not in owners]
     todo = [p for p in todo if str(p.file.path) not in owners]
     n_default = sum(1 for f in touched if str(f.path) in defaults)
@@ -521,7 +517,7 @@ def strip_apply():
         replies.confirm("qbit", "qBittorrent не ответил",
                         f"{qbit_error}\n\nНе проверить, нет ли этих файлов в раздаче. Если есть, "
                         "qBittorrent при перепроверке будет докачивать их заново поверх.",
-                        yes="Удалять всё равно", danger=True)
+                        yes="Удалять всё равно", danger=True, about=[f.path for f in touched])
 
     sizes = [p.saved for p in todo]
     known = sum(s for s in sizes if s is not None)
@@ -533,20 +529,27 @@ def strip_apply():
         text += f"\nПо умолчанию - {t.default_text()} (файлов: {n_default})."
     if skipped:
         text += "\n\n" + _skipped_text(skipped, whole=False)
-    if seeding:
-        text += (f"\n\nЕщё в раздаче qBittorrent (будут пропущены): {len(seeding)} - "
+    if in_torrent:
+        text += (f"\n\nЕщё в раздаче qBittorrent (будут пропущены): {len(in_torrent)} - "
                  f"сначала уберите раздачу {torrents}.")
     text += ("\n\nВидео и остальные дорожки не перекодируются, но каждый файл "
              "переписывается целиком. Удалённые озвучки не вернуть - только скачав заново.")
-    replies.confirm("strip", "Удалить озвучки?", text, yes="Удалить", danger=True)
+    replies.confirm("strip", "Удалить озвучки?", text, yes="Удалить", danger=True,
+                    about=[f"{p.file.path}|{[x.uid or x.id for x in p.drop]}" for p in todo]
+                    + [f"{path}|{core.build_command(propedit, p)}" for path, p in defaults.items()])
 
     folder, recursive = st.path, st.recursive
     st.log.add(f"УДАЛЕНИЕ ОЗВУЧЕК {_quoted(t.strip_names())}: {len(todo)} файл(ов)"
                + (f", по умолчанию - {t.default_text()}: {n_default}" if n_default else ""))
-    for f in seeding:
+    for f in in_torrent:
         st.log.add(f"  - {f.path.name}: ещё в раздаче «{owners[str(f.path)]}» - пропущен")
 
     def work(job):
+        with busy.hold(_base(folder), cancel=job.cancelled) as mine:
+            # Не наша — отменили, пока папку держала автоматика: менять ничего не будем.
+            return run(job, touched if mine else [])
+
+    def run(job, touched):
         # Перепаковка — секунды и минуты на файл, смена по умолчанию — доли секунды.
         weights = []
         for f in touched:
@@ -641,10 +644,11 @@ def mux_apply():
     def paths_of(plan):
         return [plan.file.path, *plan.sources]
 
-    owners, qbit_error = t.torrent_owners([p for plan in plans for p in paths_of(plan)])
+    owners, qbit_error = t.torrent_owners(
+        [p for plan in plans for p in (*paths_of(plan), *plan.fonts)])
     torrents = _quoted(sorted(set(owners.values())))
-    seeding = [plan for plan in plans if any(str(p) in owners for p in paths_of(plan))]
-    todo = [plan for plan in plans if all(plan is not s for s in seeding)]
+    in_torrent = [plan for plan in plans if any(str(p) in owners for p in paths_of(plan))]
+    todo = [plan for plan in plans if all(plan is not s for s in in_torrent)]
     if not todo:
         raise UserError("Файлы ещё в qBittorrent",
                         f"Сначала уберите из qBittorrent раздачу {torrents}.\n\n"
@@ -654,7 +658,8 @@ def mux_apply():
         replies.confirm("qbit", "qBittorrent не ответил",
                         f"{qbit_error}\n\nНе проверить, нет ли этих файлов в раздаче. Если есть, "
                         "qBittorrent при перепроверке будет докачивать их заново.",
-                        yes="Вшивать всё равно", danger=True)
+                        yes="Вшивать всё равно", danger=True,
+                        about=[p.file.path for p in todo])
 
     c = mux.counts(todo)
     parts = [f"{name}: {c[key]}" for key, name in
@@ -668,20 +673,25 @@ def mux_apply():
         text += (f"\n\nДлина озвучки не совпадает с видео в файлах: {len(warned)} "
                  f"({warned[0].file.path.name}: {warned[0].warning}) - после склейки "
                  "проверьте, не отстаёт ли звук.")
-    if seeding:
-        text += (f"\n\nЕщё в раздаче qBittorrent (будут пропущены): {len(seeding)} - "
+    if in_torrent:
+        text += (f"\n\nЕщё в раздаче qBittorrent (будут пропущены): {len(in_torrent)} - "
                  f"сначала уберите раздачу {torrents}.")
     text += ("\n\nВидео не перекодируется, но каждый файл переписывается целиком. "
              "Отдельные файлы после склейки уйдут в корзину.")
-    replies.confirm("mux", "Вшить дорожки?", text, yes="Вшить")
+    replies.confirm("mux", "Вшить дорожки?", text, yes="Вшить",
+                    about=[p for plan in todo for p in paths_of(plan)])
 
     folder, recursive = st.path, st.recursive
-    base = Path(folder) if Path(folder).is_dir() else Path(folder).parent
+    base = _base(folder)
     st.log.add(f"ВШИТЬ ОТДЕЛЬНЫЕ ДОРОЖКИ: {len(todo)} файл(ов), {', '.join(parts)}")
-    for plan in seeding:
+    for plan in in_torrent:
         st.log.add(f"  - {plan.file.path.name}: ещё в раздаче qBittorrent - пропущен")
 
     def work(job):
+        with busy.hold(base, cancel=job.cancelled) as mine:
+            return run(job, todo if mine else [])      # не наша — отменили, пока ждали
+
+    def run(job, todo):
         weights = []
         for plan in todo:
             try:
@@ -723,7 +733,8 @@ def mux_apply():
         # сериала (субтитры спецвыпусков в Specials, что ещё не вшиты, `mux.fonts_still_needed`).
         done_ids = {id(p) for p in done_plans}
         left = [p for p in t.mux.values() if id(p) not in done_ids]
-        keep = {f for p in left for f in p.fonts}
+        # Шрифты, что ещё раздаются, — тоже остаются.
+        keep = {f for p in left for f in p.fonts} | {Path(p) for p in owners}
         fonts = {f for p in done_plans for f in p.fonts} - keep
         gone = [s for p in done_plans for s in p.sources]
         fonts -= mux.fonts_still_needed(fonts, gone)
@@ -784,7 +795,8 @@ def download_subs():
     replies.confirm("go", "Скачивание субтитров",
                     f"Найти и скачать русские субтитры для {len(targets)} серий"
                     f"{t.scope_phrase(data)}?\n"
-                    "Файлы лягут рядом как .ru.srt - видео не трогается.", yes="Скачать")
+                    "Файлы лягут рядом как .ru.srt - видео не трогается.", yes="Скачать",
+                    about=targets)
 
     t.subs_status = ""
     st.log.add(f"СУБТИТРЫ: ищу русские для {len(targets)} серий…")
