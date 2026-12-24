@@ -1,8 +1,10 @@
 import os
 import socket
+from pathlib import Path
 
 import pytest
 
+import core
 import metaconf
 import paths
 import subs
@@ -108,7 +110,14 @@ def test_settings_jacred_key(client, cfg):
 def test_settings_qbit_section_and_check(client, cfg, monkeypatch):
     import qbit
     qbit.save_settings(qbit.Settings(url="http://old", password="secret"))
-    client.post("/api/settings", json={"qbit": {"url": " http://nas:8181 ", "username": "cat"}})
+    # Адрес другой — сохранённый пароль туда не уходит, пока не впишут заново.
+    body = {"url": " http://nas:8181 ", "username": "cat"}
+    assert client.post("/api/settings", json={"qbit": body}).get_json()["error"]["title"] == \
+        "Впишите пароль ещё раз"
+    assert qbit.load_settings().url == "http://old"
+    res = client.post("/api/qbit/check", json={"qbit": {**body, "password": "••••••••"}})
+    assert res.get_json()["error"]["title"] == "Впишите пароль ещё раз"
+    client.post("/api/settings", json={"qbit": {**body, "password": "secret"}})
     s = qbit.load_settings()
     assert (s.url, s.username, s.password) == ("http://nas:8181", "cat", "secret")
     assert client.get("/api/settings").get_json()["qbit"]["url"] == "http://nas:8181"
@@ -120,7 +129,7 @@ def test_settings_qbit_section_and_check(client, cfg, monkeypatch):
         return "qBittorrent v5.3.0"
 
     monkeypatch.setattr(qbit, "check", fake_check)
-    res = client.post("/api/qbit/check", json={"qbit": {"url": "http://form"},
+    res = client.post("/api/qbit/check", json={"qbit": {"url": "http://form", "password": ""},
                                                "roots": ["/tv", ""]}).get_json()
     assert res == {"ok": True, "text": "qBittorrent v5.3.0"}
     assert seen == {"url": "http://form", "roots": ["/tv"]}     # из формы, не сохранённое
@@ -409,3 +418,41 @@ def test_secrets_never_leave_the_server_and_survive_saving(client, cfg):
     client.post("/api/settings", json={"qbit": {**form["qbit"], "password": "new"},
                                        "kodi": {**form["kodi"], "password": ""}})
     assert (qbit.load_settings().password, kodi.load_settings().password) == ("new", "")
+
+
+def test_typed_after_dots_is_a_new_secret():
+    from web import api
+    assert api._secret("••••••••", "old") == "old"
+    assert api._secret("••••••••new", "old") == "new" and api._secret("•••", "old") == ""
+
+
+def test_keys_do_not_get_into_errors():
+    import net
+    e = net.NetError("HTTP 401 для https://api.themoviedb.org/3/tv/1?api_key=SECRET&language=ru", code=401)
+    assert "SECRET" not in str(e) and "language=ru" in str(e) and e.code == 401
+    assert "SECRET" not in str(net.NetError("https://www.omdbapi.com/?i=tt1&apikey=SECRET"))
+
+
+def test_scan_of_two_folders_at_once(state, tmp_path, monkeypatch):
+    """Вторая страница сканирует другую папку: операция одна, и файлы — той, что сканировали."""
+    import threading
+    from web import api
+    a, b = tmp_path / "A", tmp_path / "B"
+    a.mkdir()
+    b.mkdir()
+    go = threading.Event()
+    monkeypatch.setattr(core, "find_tools", lambda: ("mkvmerge", "mkvpropedit"))
+    monkeypatch.setattr(core, "scan_folder", lambda folder, *args, **kw: go.wait(5) and [
+        core.MkvFile(Path(folder) / "x.mkv", [], duration=1.0)])
+    c = server.create_app(state).test_client()
+    assert c.post("/api/scan", json={"path": str(a)}).get_json()["job"]
+    assert c.post("/api/scan", json={"path": str(b)}).status_code == 409
+    assert state.path == str(a)
+    go.set()
+    assert state.jobs.wait() and not state.stale() and state.files[0].path.parent == a
+    # Папку сменили уже после — файлы прежней чужие, и страница их не показывает.
+    state.set_path(str(b))
+    tabs = c.get("/api/state").get_json()["tabs"]
+    assert state.stale() and tabs["tracks"]["rows"] == [] and not tabs["edl"]["have_eps"]
+    state.set_path(str(a))
+    assert c.get("/api/state").get_json()["tabs"]["edl"]["have_eps"]

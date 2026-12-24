@@ -302,16 +302,18 @@ class TracksTab:
         return out
 
     def to_dict(self) -> dict:
-        rows, n_change, n_warn = self._rows() if self.st.files else ([], 0, 0)
+        # Файлы прежней папки сервер не тронет (`scope`) — не показываем и их озвучек.
+        fresh = bool(self.st.files) and not self.st.stale()
+        rows, n_change, n_warn = self._rows() if fresh else ([], 0, 0)
         if self.sub_key == core.SUB_DISABLE:
             sub_choice = SUB_OFF
         else:
             sub_choice = _option_id(self.sub_key) if self.sub_key else ""
         return {
             "audio_options": [{"id": _option_id(o.key), "label": self._opt_text(o)}
-                              for o in self.audio_options],
+                              for o in (self.audio_options if fresh else [])],
             "sub_options": [{"id": _option_id(o.key), "label": self._opt_text(o)}
-                            for o in self.sub_options],
+                            for o in (self.sub_options if fresh else [])],
             "audio_choice": _option_id(self.audio_key) if self.audio_key else "",
             "sub_choice": sub_choice,
             "rows": rows,
@@ -319,12 +321,12 @@ class TracksTab:
             "n_warn": n_warn,
             "subs_only_missing": self.subs_only_missing,
             "subs_status": self.subs_status,
-            "strip_options": self._strip_options() if self.st.files else [],
+            "strip_options": self._strip_options() if fresh else [],
             "strip_choice": [_option_id(o.key) for o in self.audio_options
-                             if o.key in self.strip_keys],
-            "mux": mux.counts(self.mux.values() if self.st.files else []),
+                             if fresh and o.key in self.strip_keys],
+            "mux": mux.counts(self.mux.values() if fresh else []),
             # Видео — H.264, который приставки не тянут (`core.avc_hi10`): предупредить.
-            "hi10": sum(1 for f in self.st.files if f.hi10),
+            "hi10": sum(1 for f in self.st.files if f.hi10) if fresh else 0,
         }
 
     def choose(self, audio: str, sub: str) -> None:
@@ -417,7 +419,7 @@ def apply():
         return core.scan_folder(folder, recursive, skip=metaconf.load_settings().extras_folder)
 
     def done(job, files):
-        st.apply_scan(files, rescan=True)
+        st.apply_scan(files, rescan=True, path=folder)
 
     job = st.jobs.start("Применение дорожек", work, on_done=done, tabs=TABS)
     return jsonify({"job": job.to_dict()})
@@ -617,7 +619,7 @@ def strip_apply():
         return core.scan_folder(folder, recursive, skip=metaconf.load_settings().extras_folder)
 
     def done(job, files):
-        st.apply_scan(files, rescan=True)
+        st.apply_scan(files, rescan=True, path=folder)
 
     job = st.jobs.start("Удаление озвучек", work, on_done=done, tabs=TABS)
     return jsonify({"job": job.to_dict()})
@@ -754,7 +756,7 @@ def mux_apply():
         return core.scan_folder(folder, recursive, skip=metaconf.load_settings().extras_folder)
 
     def done(job, files):
-        st.apply_scan(files, rescan=True)
+        st.apply_scan(files, rescan=True, path=folder)
 
     job = st.jobs.start("Склейка дорожек", work, on_done=done, tabs=TABS)
     return jsonify({"job": job.to_dict()})

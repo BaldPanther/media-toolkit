@@ -583,6 +583,14 @@ class EdlTab:
         return out
 
     def to_dict(self) -> dict:
+        if self.eps and self.st.stale():
+            # Папку сменили, а новую ещё не просканировали: серии прежней не показываем, но
+            # и не забываем — вернутся к ней, найденное на месте. Зовут под `st.lock`.
+            eps, self.eps = self.eps, []
+            try:
+                return self.to_dict()
+            finally:
+                self.eps = eps
         rows = self.rows()
         missing = edl.missing_tools()
         counts = self.diff_counts(self.eps)

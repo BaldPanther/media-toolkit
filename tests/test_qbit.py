@@ -68,6 +68,9 @@ class FakeClient:
                         "has_metadata": True, "num_seeds": self.seeds.get(h, 0)})
         return out
 
+    def piece_size(self, h):
+        return 1
+
     def recheck(self, h):
         self.events.append(("recheck", h))
         self.states[h] = "checkingDL"

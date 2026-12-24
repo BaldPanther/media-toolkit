@@ -1007,7 +1007,7 @@ def apply():
     before = Path(st.path) if st.path else None
 
     def work(job):
-        with busy.hold(plan.root, cancel=job.cancelled) as mine:
+        with busy.hold(plan.root, before, cancel=job.cancelled) as mine:
             if not mine:                # отменили, пока папку держала автоматика
                 job.summary = t.status = "Отменено"
                 return None
@@ -1088,7 +1088,7 @@ def apply():
             # Новую папку только что просканировали сами — страница не должна
             # сканировать её второй раз.
             st.scanned_path = st.path
-            st.apply_scan(files)
+            st.apply_scan(files, path=st.path)
 
     job = st.jobs.start("Применение плана", work, on_done=done, tabs=TABS)
     return jsonify({"job": job.to_dict()})

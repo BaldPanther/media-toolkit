@@ -260,6 +260,11 @@ class Client:
     def recheck(self, torrent_hash: str) -> None:
         self._call("torrents/recheck", {"hashes": torrent_hash})
 
+    def piece_size(self, torrent_hash: str) -> int:
+        """Размер куска раздачи, байт; не сказал — 16 МБ, крупнее бывает редко."""
+        data = self._json("torrents/properties", {"hash": torrent_hash})
+        return int((data if isinstance(data, dict) else {}).get("piece_size") or 0) or 16 * 1024 ** 2
+
     def reannounce(self, torrent_hash: str) -> None:
         """Спросить трекеры об участниках сейчас, не дожидаясь их срока."""
         self._call("torrents/reannounce", {"hashes": torrent_hash})

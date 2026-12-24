@@ -4,6 +4,7 @@ from __future__ import annotations
 import os
 import string
 import sys
+import urllib.parse
 from pathlib import Path
 
 from flask import Blueprint, current_app, jsonify, request
@@ -130,8 +131,9 @@ def full_state():
 def set_path():
     data = replies.body()
     st = state()
-    st.jobs.ensure_idle()
-    st.set_path(str(data.get("path", "")), data.get("recursive"))
+    with st.choosing:
+        st.jobs.ensure_idle()
+        st.set_path(str(data.get("path", "")), data.get("recursive"))
     return full_state()
 
 
@@ -147,7 +149,20 @@ def _shown(secret: str) -> str:
 
 def _secret(value, old: str) -> str:
     value = str(value or "")
-    return old if SAVED[0] in value else value
+    return old if value == SAVED else value.replace(SAVED[0], "")
+
+
+def _same_server(data: dict, old, name: str) -> None:
+    """Сохранённый пароль — только прежнему серверу: иначе, сменив адрес, его можно было бы
+    отправить куда угодно, не зная."""
+    def host(url) -> str:
+        url = str(url or "").strip()
+        return (urllib.parse.urlsplit(url if "://" in url else "http://" + url).hostname or "").lower()
+
+    if (old.password and data.get("password", SAVED) == SAVED and "url" in data and old.url.strip()
+            and host(data["url"]) not in ("", host(old.url))):
+        raise UserError("Впишите пароль ещё раз", f"Адрес {name} теперь другой. Сохранённый пароль "
+                                                  "отправляется только прежнему серверу.")
 
 
 def _settings_dict() -> dict:
@@ -212,6 +227,7 @@ def _qbit_from(data: dict, old: qbit.Settings) -> qbit.Settings:
     """Настройки qBittorrent из формы; чего в ней нет — как было."""
     def text(key: str) -> str:
         return _text(data, old, key)
+    _same_server(data, old, "qBittorrent")
     return qbit.Settings(url=text("url"), username=text("username"),
                          password=text("password"), remote_root=text("remote_root"),
                          local_root=text("local_root"),
@@ -221,6 +237,7 @@ def _qbit_from(data: dict, old: qbit.Settings) -> qbit.Settings:
 
 
 def _kodi_from(data: dict, old: kodi.Settings) -> kodi.Settings:
+    _same_server(data, old, "Kodi")
     return kodi.Settings(url=_text(data, old, "url"), username=_text(data, old, "username"),
                          password=_text(data, old, "password"),
                          remove_folders=bool(data.get("remove_folders", old.remove_folders)))
@@ -302,6 +319,10 @@ def save_settings():
     # Раскладка идёт по плану, а новые настройки его пересобирают — сначала пусть закончит.
     if st.jobs.busy() and "library" in getattr(st.jobs.current, "tabs", ()):
         st.jobs.ensure_idle()
+    qbit_in, kodi_in = data.get("qbit"), data.get("kodi")
+    # Проверка форм — до первой записи: отказ не должен оставить половину настроек новой.
+    qbit_new = _qbit_from(qbit_in, qbit.load_settings()) if isinstance(qbit_in, dict) else None
+    kodi_new = _kodi_from(kodi_in, kodi.load_settings()) if isinstance(kodi_in, dict) else None
     meta_in = data.get("meta")
     if isinstance(meta_in, dict):
         s = metaconf.load_settings()
@@ -331,9 +352,8 @@ def save_settings():
             apikey=_secret(subs_in.get("apikey", old.apikey), old.apikey).strip(),
             use_fallback=bool(subs_in.get("use_fallback", old.use_fallback)),
         ))
-    qbit_in = data.get("qbit")
-    if isinstance(qbit_in, dict):
-        qbit.save_settings(_qbit_from(qbit_in, qbit.load_settings()))
+    if qbit_new is not None:
+        qbit.save_settings(qbit_new)
     tg_in = data.get("telegram")
     if isinstance(tg_in, dict) and "token" in tg_in:
         old = telegram.load_settings()
@@ -341,9 +361,8 @@ def save_settings():
         # Другой бот — другой чат: привязку начинаем заново.
         telegram.save_settings(telegram.Settings(
             token=token, chat_id=old.chat_id if token == old.token.strip() else 0))
-    kodi_in = data.get("kodi")
-    if isinstance(kodi_in, dict):
-        kodi.save_settings(_kodi_from(kodi_in, kodi.load_settings()))
+    if kodi_new is not None:
+        kodi.save_settings(kodi_new)
     search_in = data.get("search")
     if isinstance(search_in, dict) and isinstance(search_in.get("voices"), list):
         prefs = search.load_prefs()
@@ -558,7 +577,7 @@ def start_scan(st, folder: str, recursive: bool, rescan: bool = False, title="С
         st.log.add(msg)
         job.summary = msg
         st.scanned_path = folder
-        st.apply_scan(files, rescan)
+        st.apply_scan(files, rescan, path=folder)
 
     # Скан читают «Дорожки» и «EDL» — на них и виден его итог.
     return st.jobs.start(title, work, on_done=done, tabs=("tracks", "edl"))
@@ -575,6 +594,14 @@ def scan():
     if not folder or not Path(folder).exists():
         raise UserError("Нет такой папки", "Укажите существующую папку или файл.")
     recursive = bool(data.get("recursive", st.recursive))
+    with st.choosing:
+        # Две страницы могут запустить сканирование разом: папку меняет только та, чья
+        # операция начнётся, — вторая получит отказ до этого.
+        st.jobs.ensure_idle()
+        return _scan(st, folder, recursive)
+
+
+def _scan(st, folder: str, recursive: bool):
     st.set_path(folder, recursive)
     remember_path(folder)
     # Нажатие «Сканировать» — тоже подтверждение выбора папки: вкладка

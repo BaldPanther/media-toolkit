@@ -76,9 +76,10 @@ KEEP_GONE = 86400
 STUCK = 300
 # Сколько ссылок на одну раздачу пускать наперегонки (главная и двойники, см. add).
 RACE = 4
-# Обновление раздачи: прежнее видео узнано, если перепроверка нашла в нём хотя бы столько
-# (крайние куски могут не сойтись: заголовок правят дорожки по умолчанию и главы).
-UPDATE_SAME = 0.5
+# Обновление раздачи: прежнее видео узнано, если перепроверка не нашла в нём не больше
+# стольких кусков — два у начала и два у конца: заголовок и хвост файла правят дорожки по
+# умолчанию и главы.
+UPDATE_EDGES = 4
 # Папку тайтла держит операция страницы — снова пробовать через столько секунд.
 BUSY_RETRY = 30
 # Закачка стоит (ни сидов, ни движения) дольше — предупредить; проверок не было дольше
@@ -123,6 +124,8 @@ class Item:
     update_step: str = ""          # шаг обновления: "" → «rename» → «check»
     update_since: float = 0.0      # когда запущена перепроверка
     update_kept: list = field(default_factory=list)   # обновление: уже скачанные видео — перепроверка обязана их узнать
+    partial: list = field(default_factory=list)  # закачка встала: недокачанные файлы на диске (`_idle_check`)
+    update_names: list = field(default_factory=list)  # обновление: какими должны стать имена всех файлов
     fresh: list = field(default_factory=list)    # обновление: новые файлы раздачи, ещё под своими именами (`_part_shift`)
     redo: bool = False             # «Заново»: снять прежние «не загружать» перед раскладкой
     shift: int = 0                 # часть сезона со своей нумерацией (из поиска): к сериям
@@ -252,6 +255,13 @@ def gb(n: int) -> str:
     return f"{n / 1024 ** 3:.1f} ГБ"
 
 
+def _disk_size(path: Path) -> int:
+    try:
+        return path.stat().st_size if path.is_file() else -1
+    except OSError:
+        return -1
+
+
 def update_map(new: qbit.Torrent, old: qbit.Torrent) -> list[tuple[str, str]]:
     """Файлы новой версии обновляемой раздачи → пути тех же файлов у старой.
 
@@ -311,6 +321,10 @@ class Autopilot:
             try:
                 item = Item(**{k: v for k, v in raw.items() if k in Item.__dataclass_fields__})
                 item.pages = [search.stable_page(p, item.name) for p in item.pages]
+                if item.replaces and "update_kept" not in raw:
+                    # Обновление начала прежняя версия программы: что сверять, она не
+                    # записывала — сверка сначала.
+                    item.update_step = ""
                 self.items[h] = item
             except TypeError:
                 continue
@@ -351,8 +365,9 @@ class Autopilot:
                     self.log(f"⚠ Автоматика: {e}")
                 self.last_error = str(e)
             except Exception as e:  # noqa: BLE001 — фоновый поток не должен умирать
+                if str(e) != self.last_error:
+                    self.log(f"⚠ Автоматика: {e}")
                 self.last_error = str(e)
-                self.log(f"⚠ Автоматика: {e}")
             try:
                 self.library_tick()
             except Exception as e:  # noqa: BLE001
@@ -495,7 +510,8 @@ class Autopilot:
             gone = self._race(by_hash, client, qs)
             with self._lock:
                 racing = {h for i in self.items.values() for h in i.rivals}
-        failure = None
+        failure = other = None
+        cut = False                     # до остальных раздач проверка не дошла
         for item_info in infos:
             kind = qs.kind_of(str(item_info.get("category", "")))
             if kind is None:
@@ -522,14 +538,20 @@ class Autopilot:
             # Сбой на одной раздаче — не повод бросить остальные. Второй подряд от
             # qBittorrent — он просто не отвечает, ждать таймаут на каждой незачем.
             try:
+                torrent = None
                 if item.status != SKIP:
-                    self._check(item, item_info, client, pmap, by_hash, now, answers, meta, roots)
+                    torrent = self._check(item, item_info, client, pmap, by_hash, now, answers,
+                                          meta, roots)
                 self._settle(item, client)
-                self._idle_check(item, item_info, client, now, gap)
+                self._idle_check(item, item_info, torrent, client, now, gap)
             except qbit.QbitError as e:
                 if failure is not None:
-                    raise
+                    cut = True
+                    break
                 failure = e
+            except (net.NetError, OSError, ValueError) as e:
+                # TMDb не ответил на названии этой раздачи — попробуем в следующий раз.
+                other = e
             else:
                 failure = None
         with self._lock:
@@ -537,16 +559,19 @@ class Autopilot:
             # папка занята) — применится в следующий раз.
             self._answers = [a for a in self._answers if a not in answers
                              or (a[0] in self.items and self.items[a[0]].status == ASK)]
-            for h in [h for h, i in self.items.items() if now - i.seen > KEEP_GONE]:
-                del self.items[h]
-        self.last_check = now
+            if not cut:
+                for h in [h for h, i in self.items.items() if now - i.seen > KEEP_GONE]:
+                    del self.items[h]
+        if not cut:
+            self.last_check = now
         self.save()
         self.on_change()
-        if failure is not None:
-            raise failure
+        if failure is not None or other is not None:
+            raise failure or other
 
     def _check(self, item: Item, info: dict, client, pmap, by_hash, now, answers, meta,
-               roots) -> None:
+               roots):
+        """Одна раздача за один проход. → она же с файлами (`qbit.Torrent`) или None."""
         torrent = qbit.torrent_of(info, client, pmap)
         if torrent is None:
             # Нет метаданных — ждём. Папка вне медиатеки — ждать нечего, а добавленная
@@ -558,7 +583,7 @@ class Autopilot:
             elif (item.hold and item.status == NEW and item.waiting_since
                   and now - item.waiting_since > STUCK):
                 self._stuck(item)
-            return
+            return None
         if item.stuck:
             item.stuck, item.error = False, ""      # дождались
         if not item.name or item.name.lower() == item.hash:
@@ -566,16 +591,23 @@ class Autopilot:
             item.name = torrent.name or item.name
         if not is_video_torrent(torrent):
             item.status = SKIP
-            return
+            return torrent
         if not item.seq_set:
             self._sequential(client, info)
             item.seq_set = True
-        if item.replaces and item.status == NEW:
-            self._update(item, info, torrent, client, pmap, by_hash, now)
-        if item.replaces:
-            return
         if self._busy.get(item.hash, 0) > now:
-            return
+            return torrent
+        if item.replaces:
+            if item.status == NEW:
+                old = by_hash.get(item.replaces) or {}
+                with busy.hold(torrent.content_path, pmap.to_local(str(old.get("content_path") or "")),
+                               wait=0) as mine:
+                    if not mine:
+                        self._busy[item.hash] = now + BUSY_RETRY
+                    elif self._update(item, info, torrent, client, pmap, by_hash, now):
+                        return torrent      # имена файлов сменились — дальше по новым
+            if item.replaces or item.status != NEW or self._busy.get(item.hash, 0) > now:
+                return torrent
         for h_answer, index in answers:
             if h_answer == item.hash and item.status == ASK:
                 self._apply_answer(item, index, torrent, client, meta, roots)
@@ -589,29 +621,45 @@ class Autopilot:
             item.done_notified = True
             self.log(f"Автоматика: скачано - {item.title}")
             self._kodi(item.root, roots)
+        return torrent
 
-    def _idle_check(self, item: Item, info: dict, client, now: float, gap: bool) -> None:
+    def _idle_check(self, item: Item, info: dict, torrent, client, now: float, gap: bool) -> None:
         """Закачка началась и встала: сидов нет, и `IDLE` секунд ничего не прибавилось.
         Сказать один раз — на вкладке и в Telegram; ничего не удаляется, сид может и
-        вернуться. Пауза, очередь и проверка файлов — не простой, отсчёт сначала."""
+        вернуться. Пауза, очередь и проверка файлов — не простой, отсчёт сначала; но уже
+        сказанное снимает только скачанное: сид, что мелькнул и ничего не дал, — не повод
+        писать о той же раздаче ещё раз."""
         waiting = (item.status == DONE and item.progress < 1 and not item.hold
                    and str(info.get("state", "")) in ("stalledDL", "forcedDL", "downloading")
                    and not int(info.get("num_seeds") or 0))
+        if item.idle:
+            if item.progress > item.moved:
+                item.idle, item.partial = False, []
+                self.log(f"Автоматика: «{item.name}» - закачка снова идёт")
+            elif torrent is not None:
+                item.partial = self._partial(item, torrent)
         if not waiting or gap or not item.moved_at or item.progress > item.moved:
             item.moved, item.moved_at = item.progress, now
-            if item.idle:
-                item.idle = False
-                self.log(f"Автоматика: «{item.name}» - закачка снова идёт")
             return
         if item.idle or now - item.moved_at < IDLE:
             return
         item.idle = True
+        item.partial = self._partial(item, torrent) if torrent is not None else []
         self.log(f"⚠ Автоматика: {IDLE_TEXT.format(name=item.name)}")
         try:
             client.reannounce(item.hash)        # вдруг у трекеров участники есть
         except qbit.QbitError:
             pass
         self.on_idle(item)
+
+    @staticmethod
+    def _partial(item: Item, torrent) -> list[str]:
+        """Недокачанные видео раздачи, что уже лежат на диске: взамен их возьмут из другой
+        раздачи, а лежащая серия считается имеющейся. Серии прежней версии раздачи
+        (`update_kept`) — не недокачанные, даже если крайний кусок у них не сошёлся."""
+        kept = set(item.update_kept)
+        return [str(p) for f in torrent.files if f.priority and f.progress < 1 and f.rel not in kept
+                for p in [torrent.local(f.rel)] if library.is_video(p) and p.is_file()]
 
     def _stuck(self, item: Item) -> None:
         """Раздача из программы STUCK секунд без списка файлов — ни по одной ссылке, если
@@ -682,7 +730,7 @@ class Autopilot:
                 "нажмите «Заново» - или запустите её в qBittorrent как есть.")
         self.notify(f"⏸ Раздача на паузе: {item.name}\n\n{why}.{then}")
 
-    def _update(self, item: Item, info: dict, torrent, client, pmap, by_hash, now) -> None:
+    def _update(self, item: Item, info: dict, torrent, client, pmap, by_hash, now) -> bool:
         """Обновление раздачи — по шагам, раз в проверку: qBittorrent делает всё не
         сразу. Список файлов есть → переименовать их в уже скачанные → перепроверить →
         старую версию убрать (файлы остаются). Дальше — обычная раскладка: старые серии уже
@@ -690,8 +738,14 @@ class Autopilot:
 
         Перепроверка обязана узнать прежние видео. Не узнала (под тем же размером оказалась
         другая серия, файл переделан, раздача в ошибке) — новая версия начала бы писать
-        поверх них, поэтому остаётся на паузе, а старая — в qBittorrent, как была."""
+        поверх них, поэтому остаётся на паузе, а старая — в qBittorrent, как была. То же —
+        если на месте нового файла уже лежит другой (серию перезалили под тем же именем):
+        переименовать новый в сторону нельзя — qBittorrent сдвинул бы лежащий, а «не
+        загружать» не спасает его края: куски на стыке с соседней серией пишутся и туда.
+
+        → переименованы ли файлы: тогда дальше — в следующую проверку, по новым именам."""
         old_info = by_hash.get(item.replaces)
+        item.hold = True                    # добавлена на паузе; запустит раскладка (`_settle`)
         if item.update_step == "":
             old = qbit.torrent_of(old_info, client, pmap) if old_info else None
             # Папка тайтла, где лежит старая версия, — «Show (2026)».
@@ -699,50 +753,83 @@ class Autopilot:
             top = next(iter(tops)) if len(tops) == 1 and all("/" in f.rel for f in old.files) else ""
             same_place = bool(top) and old.save_path == torrent.save_path
             pairs = update_map(torrent, old) if same_place else []
+            if old is None:
+                # Старую уже убрали из qBittorrent, а её файлы остались: то же место и тот же
+                # размер — тот же файл, сверка это подтвердит.
+                pairs = [(f.rel, f.rel) for f in torrent.files if _disk_size(torrent.local(f.rel)) == f.size > 0]
             if not pairs:
                 self.log(f"Автоматика: «{item.name}» - со старой версией общих файлов нет, "
                          f"качаю целиком")
-                item.replaces, item.hold = "", True     # запустит раскладка (`_settle`)
-                return
+                if not self._blocked(item, torrent, [(f.rel, f.rel) for f in torrent.files], ()):
+                    item.replaces = ""
+                return False
             # Новые серии — тоже в папку тайтла: у раздачи одна общая папка, и
             # раскладка дальше смотрит только её.
             matched = {new_rel for new_rel, _ in pairs}
             # («Заново» после неудачной сверки — файлы уже там.)
-            fresh = [(f.rel, f.rel if f.rel.startswith(f"{top}/") else f"{top}/{f.rel}")
+            fresh = [(f.rel, f.rel if not top or f.rel.startswith(f"{top}/") else f"{top}/{f.rel}")
                      for f in torrent.files if f.rel not in matched]
             moves = pairs + fresh
-            done = {f.rel for f in old.files if f.progress >= 1}
+            if self._blocked(item, torrent, moves, pairs):
+                return False
+            done = ({f.rel for f in old.files if f.progress >= 1} if old is not None
+                    else {rel for rel, _ in pairs})
             item.update_kept = [target for _, target in pairs
                                 if target in done and library.is_video(Path(target))]
             item.fresh = [target for _, target in fresh]
+            item.update_names = [target for _, target in moves]
             for new_rel, target in moves:
                 if new_rel != target:
                     client.rename_file(item.hash, new_rel, target)
             self.log(f"Автоматика: «{item.name}» - уже скачано файлов: {len(pairs)}, сверяю")
             item.update_step = "rename"
+            return True
         elif item.update_step == "rename":
             client.recheck(item.hash)
             item.update_step, item.update_since = "check", now
         elif item.update_step == "check":
             state = str(info.get("state", ""))
             if state.startswith("checking") or state in ("queuedForChecking", "moving"):
-                return
+                return False
             broken = state in ("error", "missingFiles")
             if not broken and item.progress <= 0 and now - item.update_since < 120:
-                return                      # перепроверка ещё не началась
-            got = {f.rel: f.progress for f in torrent.files}
-            lost = [rel for rel in item.update_kept if got.get(rel, 0) < UPDATE_SAME]
+                return False                # перепроверка ещё не началась
+            got = {f.rel: f for f in torrent.files}
+            slack = UPDATE_EDGES * client.piece_size(item.hash) if item.update_kept else 0
+            lost = [rel for rel in item.update_kept
+                    if rel not in got or got[rel].progress <= 0
+                    or (1 - got[rel].progress) * got[rel].size > slack]
+            # Место нового файла занял чужой, пока шла сверка (или переименование не прошло).
+            lost += [f.rel for f in torrent.files if f.rel in item.fresh or f.rel not in item.update_names
+                     if torrent.local(f.rel).is_file()]
             if broken or lost:
                 what = ("qBittorrent сообщает об ошибке" if broken else
                         f"не совпало с уже скачанным: {', '.join(Path(r).name for r in lost[:3])}")
                 self._fail(item, f"новая версия на паузе - {what}. Старая раздача и файлы на "
-                                 f"месте. Уберите новую из qBittorrent без удаления файлов")
-                return
+                                 f"месте. Уберите новую из qBittorrent, файлы оставьте")
+                return False
             if old_info is not None:
                 client.remove_keep_files(item.replaces)
             self.log(f"Автоматика: «{item.name}» - обновлено: уже было {item.progress:.0%}, "
                      f"старая версия убрана из qBittorrent (файлы на месте), докачиваю новое")
-            item.replaces, item.update_step, item.update_kept, item.hold = "", "", [], True
+            item.replaces, item.update_step, item.update_names = "", "", []
+        return False
+
+    def _blocked(self, item: Item, torrent, moves, pairs) -> bool:
+        """Место файла новой версии — нынешнее или то, куда он поедет, — занято чужим файлом
+        на диске: тогда ничего не переименовывать и не качать. `pairs` — файлы, что и есть
+        уже скачанные: им там и лежать."""
+        own = {target for _, target in pairs}
+        taken = {rel for rel, target in moves if rel != target and torrent.local(rel).is_file()}
+        taken |= {target for _, target in moves
+                  if target not in own and torrent.local(target).is_file()}
+        if not taken:
+            return False
+        names = ", ".join(sorted(Path(t).name for t in taken)[:3])
+        self._fail(item, f"новая версия на паузе - на месте её файлов уже лежат другие: {names}. "
+                         f"Старая раздача работает. Нужна новая - уберите из qBittorrent старую "
+                         f"(файлы оставьте), удалите эти файлы и нажмите «Заново»")
+        return True
 
     def _codec_check(self, item: Item, torrent, client) -> None:
         """Видео раздачи — H.264, который приставки не тянут (`core.avc_hi10`): раздачу
@@ -808,6 +895,8 @@ class Autopilot:
             item.status, item.error = SKIP, "не раскладывать - выбрано вручную"
             return
         tmdb_id, _ = item.candidates[index]
+        # Запомнить сразу: не вышло разложить (сеть, папка) — «Заново» не спросит ещё раз.
+        item.tmdb_id = int(tmdb_id)
         self._arrange(item, int(tmdb_id), torrent, client, meta, roots)
 
     def _arrange(self, item: Item, tmdb_id: int, torrent, client, meta, roots,
@@ -877,7 +966,7 @@ class Autopilot:
             if any(r.status == library.S_COLLECTION for r in plan.rows):
                 self._fail(item, "в раздаче несколько фильмов - разложите вручную")
                 return
-            with busy.hold(plan.root, wait=0) as mine:
+            with busy.hold(plan.root, folder, wait=0) as mine:
                 if not mine:
                     # Страница перепаковывает или раскладывает этот тайтл — после неё.
                     self._busy[item.hash] = time.time() + BUSY_RETRY

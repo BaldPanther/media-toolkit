@@ -21,29 +21,31 @@ def _path(folder) -> Path:
     return Path(os.path.normcase(os.path.normpath(str(folder))))
 
 
-def _taken(folder: Path) -> bool:
-    return any(folder == h or h in folder.parents or folder in h.parents for h in _held)
+def _taken(folders: list[Path]) -> bool:
+    return any(f == h or h in f.parents or f in h.parents for f in folders for h in _held)
 
 
 @contextmanager
-def hold(folder, wait: float | None = None, cancel=None):
-    """Занять папку на время работы. → True — занята нами; False — её держит другой и за
-    `wait` секунд (None — сколько понадобится, пока не отменят) не отпустил."""
-    folder = _path(folder)
+def hold(*folders, wait: float | None = None, cancel=None):
+    """Занять папки на время работы — все сразу: откуда файлы едут и куда. → True — заняты
+    нами; False — какую-то держит другой и за `wait` секунд (None — сколько понадобится,
+    пока не отменят) не отпустил. None среди папок — пропускается."""
+    mine_folders = [_path(f) for f in folders if f is not None]
     with _changed:
         left = wait
-        while _taken(folder):
+        while _taken(mine_folders):
             if (left is not None and left <= 0) or (cancel is not None and cancel()):
                 break
             _changed.wait(0.2 if left is None else min(0.2, left))
             left = None if left is None else left - 0.2
-        mine = not _taken(folder)
+        mine = not _taken(mine_folders)
         if mine:
-            _held.append(folder)
+            _held.extend(mine_folders)
     try:
         yield mine
     finally:
         if mine:
             with _changed:
-                _held.remove(folder)
+                for f in mine_folders:
+                    _held.remove(f)
                 _changed.notify_all()

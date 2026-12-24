@@ -47,6 +47,7 @@ class AppState:
         self.mode = mode
         self.log = Log()
         self.lock = threading.RLock()
+        self.choosing = threading.Lock()      # папку меняет один запрос за раз (`api.scan`)
         self.version = 0
         self.jobs = JobManager(self.log, on_change=self.touch)
 
@@ -110,9 +111,10 @@ class AppState:
         p = Path(self.path)
         return p if p.exists() else None
 
-    def apply_scan(self, files, rescan: bool = False) -> None:
+    def apply_scan(self, files, rescan: bool = False, path: str | None = None) -> None:
         """Новый результат сканирования — вкладкам. rescan: после «Применить»,
-        выбор в вкладках сохраняется.
+        выбор в вкладках сохраняется. `path` — какую папку сканировали: пока шёл скан,
+        выбрать могли уже другую (`stale`).
 
         Что вкладке нужно досчитать с диска (`prepare_scan`: отдельные дорожки рядом с
         видео), считается до блокировки — страница тем временем продолжает обновляться."""
@@ -121,7 +123,7 @@ class AppState:
             if hook is not None:
                 hook(files)
         with self.lock:
-            self.files, self.files_path = files, self.path
+            self.files, self.files_path = files, self.path if path is None else path
             for tab in self.tabs.values():
                 hook = getattr(tab, "on_scan", None)
                 if hook is not None:

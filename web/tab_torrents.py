@@ -102,7 +102,7 @@ class TorrentsTab:
         if self.title is None or self.title.kind != library.TV or not self.title.seasons:
             return []
         for s in self.title.seasons:
-            if s.episodes and self.have.get(s.number, 0) < s.episodes:
+            if s.episodes and not search.has_season(self.have, s.number, s.episodes):
                 return [s.number]
         return [self.title.seasons[-1].number]
 
@@ -154,7 +154,8 @@ class TorrentsTab:
         numbers = rel.seasons or ([] if search.specials_only(rel) else self.seasons)
         seasons = [self.title.season(n) for n in numbers]
         return bool(numbers) and all(s is not None and s.episodes
-                                     and self.have.get(s.number, 0) >= s.episodes for s in seasons)
+                                     and search.has_season(self.have, s.number, s.episodes)
+                                     for s in seasons)
 
     def release_dict(self, rel: search.Release, in_qbit: set[str], pinned: set[str]) -> dict:
         d = rel.to_dict()
@@ -165,12 +166,14 @@ class TorrentsTab:
         # Ссылок на те же файлы (главная и живые двойники) — их пустят наперегонки.
         d["links"] = 1 + len(search.alternatives(rel))
         d["adds"] = search.adds_text(rel, self.title, self.have, self.seasons) if self.title else ""
-        # Сидов нет, но ссылка не мёртвая — можно подождать («Ждать сидов»).
+        # Сидов нет, но трекер раздачу знает — можно подождать («Ждать сидов»).
         d["waiting"] = rel.hash in self.watcher.waits
-        d["can_wait"] = (not rel.seeds and not rel.dead and not rel.stale and not d["in_qbit"]
+        d["can_wait"] = (not rel.seeds and not rel.lost and not rel.stale and not d["in_qbit"]
                          and not d["waiting"])
         # Неполная раздача сериала — за ней можно следить («Следить»).
+        # Узнать её новую версию можно только по странице на трекере: нет её — нет и кнопки.
         d["partial"] = (self.title is not None and self.title.kind == library.TV
+                        and bool(search.pages_of(rel))
                         and bool(rel.episodes) and not search.complete(rel, self.title, self.seasons))
         d["pinned"] = bool({search.page_key(p) for p in search.pages_of(rel)} & pinned)
         # Сборник, в котором сезонов больше выбранных: «Скачать» возьмёт только выбранные
@@ -256,7 +259,7 @@ class TorrentsTab:
             "versions": [[v, per_version.get(v, 0)] for v, _ in search.VERSIONS
                          if per_version.get(v) or self.version == v],
             "version": self.version,
-            "releases": [self.release_dict(r, in_qbit, pinned) for r in shown[:SHOWN]],
+            "releases": [self.release_dict(r, in_qbit, pinned) for r in shown],
             "free": autopilot.free_space(title.kind) if title else 0,
             "total": len(self.releases),
             "fit": len(shown),
@@ -299,7 +302,10 @@ class TorrentsTab:
                 "title": i.title, "root": i.root, "error": i.error, "note": i.note,
                 "candidates": [label for _, label in i.candidates],
                 "progress": i.progress, "idle": i.idle,
-                "idle_text": autopilot.IDLE_TEXT.format(name=i.name) if i.idle else "",
+                "idle_text": (autopilot.IDLE_TEXT.format(name=i.name) + (
+                    ". Перед «Скачать» уберите её из qBittorrent (файлы оставьте) и удалите из папки "
+                    "недокачанное: " + ", ".join(Path(p).name for p in i.partial) if i.partial else "")
+                    if i.idle else ""),
                 "known": bool(i.tmdb_id),
             } for i in ap.recent()],
             "waits": [{
@@ -327,11 +333,6 @@ class TorrentsTab:
                           for o in w.offer],
             } for w in sorted(self.watcher.items.values(), key=lambda w: w.title)],
         }
-
-
-# Карточек раздач на странице: сортирует и фильтрует она, так что обрезать выдачу нельзя, а
-# предел — на случай тайтла-слова с тысячами чужих раздач.
-SHOWN = 600
 
 
 def folder_tmdb(folder: Path) -> tuple[str, int] | None:
@@ -798,6 +799,9 @@ def watch_pin():
     rel = next((r for r in t.releases if r.hash == str(replies.body().get("hash", ""))), None)
     if rel is None or t.title is None:
         raise UserError("Нет такой раздачи", "Выполните поиск заново.")
+    if not search.pages_of(rel):
+        raise UserError("Не узнать новую версию", "У этой раздачи нет страницы на трекере - "
+                                                  "следите за тайтлом целиком.")
     have_seasons = max((n for n, c in t.have.items() if c), default=0)
     w = t.watcher.pin_release(t.title.kind, t.title.tmdb_id,
                               library.title_with_year(t.title.title, t.title.year),

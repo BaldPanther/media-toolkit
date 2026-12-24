@@ -459,26 +459,54 @@ def test_rutracker_members_count_as_a_sign_of_seeds():
     assert watchlist.seeds_now(search.Release("a", "", "", rutracker_peers=1)) == 1
 
 
-def test_other_release_instead_of_the_stalled_one(env, monkeypatch):
+def test_other_release_instead_of_the_stalled_one(env, monkeypatch, tmp_path):
     import threading
     state, w, bot, ap = env
+    part = tmp_path / "Show - S02E05.mkv"
+    part.write_bytes(b"")
     old = watchlist.autopilot.Item("a" * 40, "Show S01", library.TV, tmdb_id=5, seasons=[2],
-                                   title="Show (2024)")
+                                   title="Show (2024)", partial=[str(part)])
     ap.items, ap._lock = {old.hash: old}, threading.RLock()
-    state["releases"] = [_rel("a", [1, 10, 10]), _rel("b", [1, 10, 10]), _rel("c", [1, 10, 10], seeds=0)]
+    state["releases"] = [_rel("a", [1, 10, 10]), _rel("b", [1, 10, 10], seasons=(1, 2)),
+                         _rel("c", [1, 10, 10], seeds=0)]
     w.idle_found(old)
     assert bot.sent[-1][1] == [[("Найти другую", "fo:" + "a" * 20)]]
     w._find_other(old)
     text, buttons = bot.sent[-1]
-    assert "вместе с файлами" in text and [b[0][1] for b in buttons] == [f"ot:{'a' * 20}:{'b' * 12}"]
+    assert "файлы оставьте" in text and "Show - S02E05.mkv" in text and [b[0][1] for b in buttons] == [f"ot:{'a' * 20}:{'b' * 12}"]
     present = {"a" * 40}
     monkeypatch.setattr(w, "_in_qbit", lambda: present)
     assert "Сначала уберите" in bot.handlers["ot"](buttons[0][0][1][3:]) and ap.added == []
     present.clear()
     qbit.save_settings(qbit.Settings(url="http://q"))
     monkeypatch.setattr(watchlist.autopilot, "free_space", lambda kind: 0)
+    # Недокачанная серия ещё лежит — считалась бы имеющейся.
+    assert "Show - S02E05.mkv" in bot.handlers["ot"](buttons[0][0][1][3:]) and ap.added == []
+    part.unlink()
     assert bot.handlers["ot"](buttons[0][0][1][3:]) == "Скачиваю."
-    assert ap.added[0][0].endswith("b" * 40)
+    # Из сборника — только тот сезон, что качался.
+    assert ap.expected[0] == ("b" * 40, library.TV, 5, [2])
     state["releases"] = []
     w._find_other(old)
     assert "других живых раздач" in bot.sent[-1][0]
+
+
+def test_wait_removed_during_check_is_not_reported(env, monkeypatch):
+    _, w, bot, _ = env
+    w.wait_for(_wait(seen_at=1.0))
+
+    def scrape(hashes):
+        w.stop_waiting("a" * 40)
+        return {h: {"opentor.net": 5} for h in hashes}
+
+    monkeypatch.setattr(search.swarm, "scrape", scrape)
+    w.check_waits(now=10 ** 9)
+    assert bot.sent == [] and w.waits == {}
+
+
+def test_season_with_a_gap_is_not_complete():
+    assert not search.has_season(search.Have([(1, 0), (1, 1), (1, 3)]), 1, 3)
+    assert search.has_season(search.Have([(1, 0), (1, 1), (1, 2), (1, 3)]), 1, 3)
+    assert search.has_season(search.Have([(1, 0), (1, 1), (1, 2)]), 1, 3)          # счёт с нуля
+    assert search.has_season({1: 3}, 1, 3) and not search.has_season({}, 1, 3)
+    assert not search.has_season(search.Have(), 1, 0)

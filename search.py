@@ -487,6 +487,7 @@ class Release:
     pack: bool = False                  # «S01» без серий — весь сезон (английская запись)
     stale: bool = False                 # magnet от прежней версии раздачи (см. group)
     dead: bool = False                  # трекер хеша не знает, сидов нет (см. check_alive)
+    lost: bool = False                  # хеша не знает ни один её трекер: ждать сидов незачем
     alive: bool = False                 # жива наверняка: сиды сейчас или rutracker её знает
     seeds_live: bool = False            # сиды — у трекеров прямо сейчас, а не из памяти источника
     rutracker_peers: int | None = None  # участников у rutracker сейчас (30 — «30+»); None — не знаем
@@ -504,6 +505,7 @@ class Release:
         return d
 
 
+_HASH = re.compile(r"[0-9a-f]{40}")
 _BTIH = re.compile(r"urn:btih:([0-9a-fA-F]{40}|[A-Za-z2-7]{32})")
 # «1-5 из 12», «1 серия из 8», «[12 из 12]»; «[12+6 из 12+6]» у rutracker — 12 серий и 6
 # спецвыпусков: в счёт идут серии.
@@ -995,6 +997,8 @@ def _jacred(source: dict, title: Title, log=None, on_found=None) -> list[Release
     base = str(source["url"]).rstrip("/")
     found: dict[tuple, Release] = {}
     queries = _jacred_queries(title)
+    if not queries:
+        return []                       # одни иероглифы: jac.red ими не ищет
     names, romaji = _jacred_names(title)
     asked = {q["search"] for q in queries if "exact" not in q}
     extra = [q for q in [_loose_query(names, cyrillic=True)] if q and q["search"] not in asked]
@@ -1219,7 +1223,7 @@ def _torrentio(source: dict, title: Title, log=None, seasons=()) -> list[Release
         for it in _list(data.get("streams")) if isinstance(data, dict) else []:
             about = str(it.get("title") or "") if isinstance(it, dict) else ""
             text, h = about.split("\n")[0].strip(), str(it.get("infoHash") or "").lower() if about else ""
-            if len(h) != 40 or h in out or not _mentions(text, title):
+            if not _HASH.fullmatch(h) or h in out or not _mentions(text, title):
                 continue
             parsed, year = parse_title(text), _YEAR.search(text)
             seeds, site, size = (rx.search(about) for rx in (_TIO_SEEDS, _TIO_SITE, _TIO_SIZE))
@@ -1370,8 +1374,11 @@ def _absorb(g: Release, r: Release) -> None:
     """Описание раздачи из второй записи о ней — в первую."""
     # Трекер — один раз, даже если раздача лежит у него в двух темах.
     for tr in r.trackers:
-        if all(tr[0] != have[0] for have in g.trackers):
+        have = next((x for x in g.trackers if x[0] == tr[0]), None)
+        if have is None:
             g.trackers.append(tr)
+        elif not have[1]:
+            have[1] = tr[1]             # Torrentio страницы раздачи не знает
     g.updated = max(g.updated, r.updated)
     if r.size and (not g.size or g.approx and not r.approx):
         g.size, g.approx = r.size, r.approx
@@ -1553,6 +1560,10 @@ def check_alive(cards: list[Release], seasons=()) -> None:
         c.alive = bool(n) or bool(nn and nn > 0) or (rt is not None and rt.known and peers != 0)
         mine = {tr[0] for tr in c.trackers}
         c.dead = not c.alive and bool(mine) and all(gone.get(site, False) for site in mine)
+        # «Мёртвая» — и та, что трекер знает, просто раздающих сейчас нет: они ещё могут
+        # вернуться. А забытый хеш (тему перезалили) не вернётся.
+        unknown = {"rutracker": rt is not None and not rt.known, "nnmclub": nn is None}
+        c.lost = c.dead and all(unknown.get(site, False) for site in mine)
 
 
 ANILIBERTY_API = "https://aniliberty.top/api/v1/anime/releases/"
@@ -1766,7 +1777,8 @@ def find(title: Title, sources=None, log=None, seasons=(), failed=None) -> list[
                                     # о тех же хешах ещё раз
     if failed is not None:
         failed.extend(source_name(s) for s, part in zip(queried, parts) if part is None)
-    items = [r for part in parts if part for r in part]
+    # Хеш не из сорока hex-знаков (кривая запись источника) трекерам не послать и не скачать.
+    items = [r for part in parts if part for r in part if _HASH.fullmatch(r.hash)]
     aniliberty_current(items)
     for r in items:
         r.seeds_at = r.seeds_at or r.updated
@@ -2097,8 +2109,12 @@ def rank(releases: list[Release], title: Title, prefs: Prefs, seasons=(), have=N
         # пять серий третьего сезона лучше сборника на 48 ГБ с одной.
         count = r.episodes[1] - r.episodes[0] + 1 if r.episodes and not full else 0
         own = r.seasons or (list(seasons) if len(seasons) == 1 else [])
-        if count and own and (have or {}).get(max(own), 0):
-            count = len(set(range(r.episodes[0], r.episodes[1] + 1)) - have_numbers(have, max(own)))
+        # Сборник — по выбранным сезонам: «добавит сезон 1: E02» и «эти серии уже есть»
+        # об одной раздаче быть не должно.
+        about = [n for n in own if not seasons or n in seasons] or own
+        if count and any((have or {}).get(n, 0) for n in about):
+            new = new_episodes(r, title, have, seasons)
+            count = sum(len(new.get(n, ())) for n in about)
             if not count:
                 had.add(id(r))
         # OVA под выбранным сезоном — ниже всех раздач сезона, даже неполных.
@@ -2199,6 +2215,14 @@ def have_numbers(have, season: int) -> set[int]:
     if numbers is not None:
         return numbers.get(season, set())
     return set(range(1, (have or {}).get(season, 0) + 1))
+
+
+def has_season(have, season: int, count: int) -> bool:
+    """Все `count` серий сезона уже есть — по номерам: E00, E01 и E03 — это не три первые.
+    Сезон, что лежит со счётом с нуля (00-12 вместо 1-13), — тоже полный."""
+    numbers = have_numbers(have, season)
+    return count > 0 and (set(range(1, count + 1)) <= numbers or set(range(count)) <= numbers
+                          and max(numbers) == count - 1)
 
 
 def new_episodes(rel: Release, title: Title, have, seasons=()) -> dict[int, list[int]]:

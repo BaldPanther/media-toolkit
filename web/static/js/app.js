@@ -281,10 +281,14 @@ document.addEventListener("alpine:init", () => {
     kodiCheck() { return this.check("kodiResult", "/api/kodi/check", { kodi: this.data.kodi }); },
     close() { this.visible = false; },
 
-    // Сохранённые пароли и ключи сервер не присылает - вместо них точки. Щёлкнули в поле -
-    // точки выделяются целиком: набранное заменит их, а не допишется в конец.
+    // Сохранённые пароли и ключи сервер не присылает - вместо них точки. Любая правка поля
+    // точки убирает: дописали в конец - останется набранное, стёрли одну - поле пустое.
     isSaved(value) { return String(value || "").includes("•"); },
-    pickSaved(event) { if (this.isSaved(event.target.value)) event.target.select(); },
+    typed(event) {
+      const el = event.target;
+      if (this.isSaved(el.value)) el.value = el.value.replaceAll("•", "");
+      return el.value;
+    },
 
     artLabel(code) {
       const labels = this.data.choices.art_languages;

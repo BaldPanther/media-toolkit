@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import http.client
 import json
+import re
 import shutil
 import tempfile
 import time
@@ -25,8 +26,16 @@ class NetError(Exception):
     """Сетевая ошибка, отказ сервера или битый ответ. `code` — HTTP-код отказа, если был."""
 
     def __init__(self, *args, code: int | None = None):
-        super().__init__(*args)
+        super().__init__(*(hide_keys(a) if isinstance(a, str) else a for a in args))
         self.code = code
+
+
+# Ключ в адресе запроса: текст ошибки уходит в журнал, а журнал — на страницу.
+_KEYS = re.compile(r"([?&](?:api_?key|client_key|key|token)=)[^&\s'\"]+", re.I)
+
+
+def hide_keys(text: str) -> str:
+    return _KEYS.sub(r"\1…", text)
 
 
 def _request(url: str, headers: dict | None) -> urllib.request.Request:

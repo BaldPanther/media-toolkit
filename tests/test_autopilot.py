@@ -1429,3 +1429,140 @@ def test_torrent_file_is_added_paused_and_arranged(env):
     assert fake.events[0] == ("file", b"torrent", "tv", True)
     ap.tick()
     assert ap.items[A].status == autopilot.DONE and ("start", A) in fake.events
+
+
+def test_reuploaded_episode_does_not_overwrite_the_old_one(env):
+    """Вторую серию перезалили: имя прежнее, размер другой. Ничего не переименовывается и не
+    качается, старая раздача работает."""
+    tv, fake, _ = env
+    root = "Show (2026)/Season 01"
+    names = {n: f"{root}/Show - S01E0{n} - Ep {n}.mkv" for n in (1, 2)}
+    fake.add("h1", {names[1]: 100, names[2]: 100})
+    for n in names.values():
+        (tv / n).parent.mkdir(parents=True, exist_ok=True)
+        (tv / n).write_bytes(b"old")
+    fake.file_progress = dict.fromkeys(names.values(), 1)
+    ap = autopilot.Autopilot()
+    ap.expect("h1", library.TV, 1, "Show")
+    ap.tick()
+    fake.add("h2", {names[1]: 100, names[2]: 170})
+    ap.expect("h2", library.TV, 1, "Show v2", replaces="h1", hold=True)
+    ap.tick()
+    item = ap.items["h2"]
+    assert item.status == autopilot.ERROR and "S01E02" in item.error and "S01E01" not in item.error
+    ap.tick()
+    assert fake.names["h2"] == [names[1], names[2]]
+    assert not {("start", "h2"), ("recheck", "h2"), ("remove", "h1")} & set(fake.events)
+    assert (tv / names[2]).read_bytes() == b"old"
+    # Старую убрали, лежащую серию удалили, «Заново» — новая качается.
+    fake.remove_keep_files("h1")
+    (tv / names[2]).unlink()
+    ap.retry("h2")
+    (tv / names[1]).write_bytes(b"x" * 100)             # она и есть: размер тот же
+    fake.file_progress = {names[1]: 1}
+    ap.tick()
+    ap.tick()
+    fake.states["h2"] = "stoppedDL"
+    ap.tick()
+    assert ap.items["h2"].status == autopilot.DONE, ap.items["h2"].error
+    assert ("start", "h2") in fake.events and fake.names["h2"] == [names[1], names[2]]
+    assert (tv / names[1]).read_bytes() == b"x" * 100
+
+
+def test_update_begun_by_previous_version_is_checked_from_the_start(env):
+    ap, fake = _updating(env)
+    ap.save()
+    path = paths.settings_path("autopilot_state.json")
+    data = paths.read_json(path)
+    for key in ("update_kept", "update_names", "fresh", "partial", "moved", "moved_at", "idle"):
+        data["items"]["h2"].pop(key)
+    paths.write_json(path, data)
+    ap = autopilot.Autopilot()
+    assert ap.items["h2"].update_step == "" and ap.items["h2"].replaces == "h1"
+    ap.tick()
+    ap.tick()
+    fake.states["h2"] = "stoppedDL"
+    fake.file_progress["Show (2026)/Season 01/Show - S01E02 - Ep 2.mkv"] = 0
+    ap.tick()
+    assert ap.items["h2"].status == autopilot.ERROR and ("remove", "h1") not in fake.events
+
+
+def test_update_waits_while_the_page_works_with_the_folder(env):
+    tv, fake, _ = env
+    _add(tv, fake, on_disk=(1, 2))
+    ap = autopilot.Autopilot()
+    ap.expect("h1", library.TV, 1, "Show")
+    ap.tick()
+    fake.add("h2", {f"Show.S01.1080p/Show.S01E0{n}.1080p.mkv": 100 for n in (1, 2, 3)})
+    ap.expect("h2", library.TV, 1, "Show v2", replaces="h1", hold=True)
+    fake.renamed.clear()
+    with busy.hold(tv / "Show (2026)"):
+        ap.tick()
+    assert fake.renamed == [] and ap.items["h2"].update_step == ""
+    ap._busy.clear()
+    ap.tick()
+    assert ap.items["h2"].update_step == "rename"
+
+
+def test_tmdb_failure_on_one_torrent_does_not_stop_others(env, monkeypatch):
+    import net
+    tv, fake, hits = env
+    _add(tv, fake, h="h1", root="Bad.S01")
+    _add(tv, fake, h="h2", root="Show.S02.1080p", on_disk=())
+
+    def search_(kind, q, s, year=None):
+        if q == "Bad":
+            raise net.NetError("TMDb не ответил")
+        return list(hits)
+
+    monkeypatch.setattr(metadata, "search", search_)
+    ap = autopilot.Autopilot()
+    with pytest.raises(net.NetError):                   # поток запишет в журнал
+        ap.tick()
+    assert ap.items["h1"].status == autopilot.NEW and ap.items["h2"].status != autopilot.NEW
+    assert ap.last_check > 0
+
+
+def test_chosen_title_is_remembered_when_arranging_fails(env, monkeypatch):
+    import net
+    tv, fake, hits = env
+    hits[:] = [metadata.SearchHit(library.TV, 1, "Show", 2015),
+               metadata.SearchHit(library.TV, 2, "Show", 2024)]
+    _add(tv, fake)
+    ap = autopilot.Autopilot()
+    ap.tick()
+    ap.answer("h1", 1)
+    with monkeypatch.context() as m:
+        m.setattr(metadata, "fetch", lambda *a, **kw: (_ for _ in ()).throw(net.NetError("сеть")))
+        ap.tick()
+    assert ap.items["h1"].status == autopilot.ERROR and ap.items["h1"].tmdb_id == 2
+    ap.retry("h1")
+    ap.tick()
+    assert ap.items["h1"].status == autopilot.DONE and ap.items["h1"].tmdb_id == 2
+
+
+def test_warning_about_stalled_download_stays_until_something_is_downloaded(env):
+    tv, fake, _ = env
+    _add(tv, fake)
+    fake.reannounce = lambda h: None
+    ap = autopilot.Autopilot()
+    told = []
+    ap.on_idle = lambda item: told.append(list(item.partial))
+    ap.tick()
+    item = ap.items["h1"]
+    fake.states["h1"] = "stalledDL"
+    item.moved_at -= autopilot.IDLE + 1
+    ap.tick()
+    assert item.idle and [Path(p).name for p in told[0]] == ["Show - S01E01 - Ep 1.mkv"]
+    # Пауза, мелькнувший сид, программу выключали — о той же раздаче второй раз не пишем.
+    for state, seeds, off in (("stoppedDL", 0, 0), ("stalledDL", 1, 0), ("stalledDL", 0, 10 ** 5)):
+        fake.states["h1"], fake.seeds["h1"] = state, seeds
+        item.seen -= off
+        ap.tick()
+        assert item.idle
+    item.moved_at -= autopilot.IDLE + 1
+    ap.tick()
+    assert len(told) == 1
+    fake.progress = 0.9
+    ap.tick()
+    assert not item.idle and item.partial == []

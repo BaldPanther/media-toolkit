@@ -460,7 +460,7 @@
               <td>
                 <button type="button" class="btn btn-sm" x-show="i.known && i.progress < 1 && (i.idle || i.status === 'error')"
                         @click="findOther(i.hash)" :disabled="busy"
-                        title="Найти в «Поиске» другие раздачи этого тайтла. Перед «Скачать» уберите эту из qBittorrent вместе с файлами">Найти другую</button>
+                        title="Найти в «Поиске» другие раздачи этого тайтла. Перед «Скачать» уберите эту из qBittorrent, а файлы оставьте">Найти другую</button>
                 <button type="button" class="btn btn-sm btn-ghost" title="Опознать и разложить заново"
                         x-show="['error', 'skip', 'done'].includes(i.status)" @click="retry(i.hash)">Заново</button>
               </td>

@@ -1524,15 +1524,70 @@ def _renames(root, *pairs):
 
 
 def test_cancel_in_the_middle_of_a_chain_leaves_no_hidden_files(tmp_path):
-    """E00→E01, E01→E02: первый ждёт под скрытым именем, а второй из-за отмены не уехал."""
+    """E00→E01→…→E05: где ни отмени, каждая серия — под своим прежним или новым именем."""
+    names = [f"E{n:02}.mkv" for n in range(6)]
+    for after in range(1, 6):
+        root = tmp_path / str(after)
+        for n in names[:5]:
+            touch(root / n, n.encode())
+        calls = []
+        out = library.apply_plan(_renames(root, *zip(names, names[1:])),
+                                 stop=lambda: calls.append(1) or len(calls) > after)
+        left = {p.name: p.read_bytes().decode() for p in root.iterdir()}
+        assert sorted(left.values()) == names[:5] and all(r.ok for r in out)
+        assert all(name in (was, names[names.index(was) + 1]) for name, was in left.items()), left
+
+
+def _ring(root, names=("A.mkv", "B.mkv", "C.mkv")):
+    for n in names:
+        touch(root / n, n.encode())
+    return _renames(root, *zip(names, (*names[1:], names[0])))
+
+
+def test_ring_of_names_is_not_interrupted_by_cancel(tmp_path):
+    calls = []
+    out = library.apply_plan(_ring(tmp_path), stop=lambda: calls.append(1) or len(calls) > 1)
+    assert [r.ok for r in out] == [True] * 3
+    assert {p.name: p.read_bytes().decode() for p in tmp_path.iterdir()} == {
+        "B.mkv": "A.mkv", "C.mkv": "B.mkv", "A.mkv": "C.mkv"}
+
+
+def test_ring_that_fails_returns_as_it_was(tmp_path, monkeypatch):
+    plan, real = _ring(tmp_path), library._move
+
+    def move(src, dst):
+        if src.name == "B.mkv" and dst.name == "C.mkv":
+            raise OSError("занят")
+        real(src, dst)
+
+    monkeypatch.setattr(library, "_move", move)
+    out = library.apply_plan(plan)
+    assert [r.ok for r in out] == [False] * 3 and "занят" in out[0].error
+    assert {p.name: p.read_bytes().decode() for p in tmp_path.iterdir()} == {
+        n: n for n in ("A.mkv", "B.mkv", "C.mkv")}
+
+
+def test_place_that_qbittorrent_did_not_free_is_not_taken(tmp_path):
     for n in ("E00.mkv", "E01.mkv"):
         touch(tmp_path / n, n.encode())
-    calls = []
+
+    class Files:
+        def owns(self, path):
+            return path is not None
+
+        def moves(self, a, b):
+            return [(a, b)]
+
+        def rename(self, a, b):
+            pass                                    # так и не переложил
+
+        def wait(self, stop=None):
+            return [tmp_path / "E02.mkv"]
+
     out = library.apply_plan(_renames(tmp_path, ("E00.mkv", "E01.mkv"), ("E01.mkv", "E02.mkv")),
-                             stop=lambda: calls.append(1) or len(calls) > 1)
+                             files=Files())
+    assert [r.ok for r in out] == [False, False]
     assert sorted(p.name for p in tmp_path.iterdir()) == ["E00.mkv", "E01.mkv"]
-    assert (tmp_path / "E00.mkv").read_bytes() == b"E00.mkv"
-    assert [r.ok for r in out] == [False]
 
 
 def test_long_chain_is_renamed_whole(tmp_path):

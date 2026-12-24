@@ -32,6 +32,7 @@ import threading
 import time
 import uuid
 from dataclasses import asdict, dataclass, field, replace
+from pathlib import Path
 
 import autopilot
 import library
@@ -329,7 +330,7 @@ class Watcher:
         for s in title.seasons:
             if w.mode == NEW_SEASONS and s.number <= w.since_season:
                 continue
-            if s.episodes and have.get(s.number, 0) < s.episodes:
+            if s.episodes and not search.has_season(have, s.number, s.episodes):
                 return s.number
         return 0
 
@@ -570,6 +571,9 @@ class Watcher:
         search.check_alive(rels)
         live = {r.hash: seeds_now(r) for r in rels}
         for x in due:
+            with self._lock:
+                if self.waits.get(x.hash) is not x:
+                    continue            # пока спрашивали, её убрали из списка или скачали
             x.last_check = now
             x.seeds = max(live.get(h, 0) for h in [x.hash] + [a["hash"] for a in x.alts])
             if not x.seeds:
@@ -637,11 +641,13 @@ class Watcher:
             self.bot.notify(f"<b>{name}</b>: других живых раздач с русской озвучкой сейчас нет.")
             return
         self.others[item.hash] = {"item": item, "offers": offers}
+        left = [Path(p).name for p in item.partial]
         rows = [[(("⭐ " if n == 0 else f"{n + 1}. ") + f"{r.why} · сидов {r.seeds}",
                   f"ot:{item.hash[:20]}:{r.hash[:12]}")] for n, r in enumerate(offers)]
         self.bot.notify(f"<b>{name}</b>: другие раздачи.\n\nСначала уберите из qBittorrent ту, что "
-                        f"встала, вместе с файлами: недокачанные серии иначе считаются уже "
-                        f"имеющимися.", rows)
+                        f"встала, а файлы оставьте." + (
+                            f" Недокачанное удалите из папки - иначе эти серии считаются уже "
+                            f"имеющимися:\n{telegram.esc(chr(10).join(left))}" if left else ""), rows)
 
     def find_other(self, item) -> list[search.Release]:
         """Лучшие живые раздачи того же тайтла и сезонов, кроме самой `item` и тех, что уже
@@ -665,8 +671,13 @@ class Watcher:
             return "Предложение устарело - нажмите «Найти другую» ещё раз."
         item = found["item"]
         if item.hash in self._in_qbit():
-            return "Сначала уберите вставшую раздачу из qBittorrent вместе с файлами."
-        wanted = item.wanted if set(r.seasons) - set(item.wanted) else []
+            return "Сначала уберите вставшую раздачу из qBittorrent, файлы оставьте."
+        left = [Path(p).name for p in item.partial if Path(p).is_file()]
+        if left:
+            return f"Сначала удалите недокачанное: {', '.join(left)}"
+        # Те же сезоны, что искали: в сборнике бывают и лишние.
+        seasons = item.wanted or item.seasons
+        wanted = list(seasons) if seasons and set(r.seasons) - set(seasons) else []
         return self._add(item.kind, item.tmdb_id, r.title, r.hash, r.magnet, r.size, wanted,
                          search.pages_of(r), r.seasons, search.alternatives(r),
                          (r.shift, r.shift_upto), item.title)[1]

@@ -194,11 +194,18 @@ document.addEventListener("alpine:init", () => {
           data = await (await fetch(`/api/edl/frames/${token}`)).json();
           missed = 0;
         } catch (e) {                                // разовый сбой — спросить ещё
-          if (++missed > 5) { this.fr.status = "кадры не пришли - нажмите «Показать кадры» ещё раз"; return; }
+          if (++missed > 5) {
+            Object.assign(this.fr, { status: "", note: "Кадры не пришли - нажмите «Показать кадры» ещё раз." });
+            return;
+          }
           await new Promise((r) => setTimeout(r, 500));
           continue;
         }
-        if (!this.fr || this.fr.token !== token || data.error) return;
+        if (!this.fr || this.fr.token !== token) return;
+        if (data.error) {
+          Object.assign(this.fr, { status: "", note: data.error.text || data.error.title });
+          return;
+        }
         this.fr.ready = data.ready;
         const got = Object.keys(data.ready).length;
         this.fr.status = data.done ? "" : `читаю кадры ${got}/${this.fr.times.length}…`;

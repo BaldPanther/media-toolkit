@@ -1930,3 +1930,62 @@ def test_wait_for_seeds_and_torrent_file_from_the_page(web, monkeypatch):
     assert c.post("/api/torrents/add-file", json={**body, "answers": {"where": "title"}}).get_json()["ok"]
     (args, kw), = given
     assert args[2:5] == ("tv", 1, "Show.S02.mkv") and kw["file"].startswith(b"d4:info")
+
+
+def test_seedless_but_known_release_can_be_waited_for(monkeypatch):
+    """Ноль сидов у трекера, который раздачу помнит, — не «забыта»: ждать есть чего."""
+    def rel(h, site):
+        return search.Release(h * 40, "x", "", trackers=[[site, "u"]])
+
+    cards = [rel("a", "rutor"), rel("b", "nnmclub"), rel("c", "rutracker"), rel("d", "rutracker"),
+             rel("e", "nnmclub")]
+    monkeypatch.setattr(search.swarm, "scrape", lambda hs: {h: {search.swarm.RUTOR: 0} for h in hs})
+    monkeypatch.setattr(search.swarm, "nnm", lambda hs: {"b" * 40: 0, "e" * 40: None})
+    monkeypatch.setattr(search.swarm, "rutracker", lambda hs: {
+        "c" * 40: search.swarm.Tracked(True, 0), "d" * 40: search.swarm.Tracked(False)})
+    search.check_alive(cards)
+    assert all(c.dead for c in cards)
+    assert [c.lost for c in cards] == [False, False, False, True, True]
+
+
+def test_page_comes_from_the_source_that_knows_it():
+    tio = search.Release("a" * 40, "Show", "magnet:?xt=urn:btih:" + "a" * 40, trackers=[["rutracker", ""]])
+    jac = search.Release("a" * 40, "Show", tio.magnet, trackers=[["rutracker", "https://rutracker.org/t=1"]])
+    card, = search.group([tio, jac])
+    assert card.trackers == [["rutracker", "https://rutracker.org/t=1"]]
+
+
+def test_record_with_broken_hash_is_dropped(monkeypatch):
+    t = search.Title(library.MOVIE, 1, "Dune", 2021, names=["Dune"], original="Dune", imdb="tt1")
+    monkeypatch.setattr(search.net, "get_json", lambda url, **kw: {"streams": [
+        _stream("Dune 2021", "z" * 40), _stream("Dune 2021", "a" * 40)]})
+    assert [r.hash for r in search.find(t, sources=[search.TORRENTIO])] == ["a" * 40]
+
+
+def test_title_only_in_hieroglyphs_is_not_an_error(monkeypatch):
+    t = search.Title(library.TV, 1, "薬屋", 2023, names=["薬屋"], original="薬屋")
+    down = []
+    assert search.find(t, sources=[{"type": "jacred", "url": "https://z"}], failed=down) == []
+    assert down == []
+
+
+def test_pack_is_judged_by_selected_seasons():
+    """В первом сезоне нет E02, второй есть весь: сборник добавит E02, а не «серии уже есть»."""
+    t = _title()
+    t.last_aired = (2, t.season(2).episodes)
+    n1, n2 = t.season(1).episodes, t.season(2).episodes
+    have = search.Have([(1, n) for n in range(1, n1 + 1) if n != 2] + [(2, n) for n in range(1, n2 + 1)])
+    pack = search.Release("a" * 40, "Show", "", episodes=[1, n2 - 1, n2], seasons=[1, 2], seeds=5)
+    search.rank([pack], t, search.Prefs(), [1], have)
+    assert "эти серии уже есть" not in pack.notes
+    assert search.adds_text(pack, t, have, [1]) == "добавит сезон 1: E02"
+
+
+def test_release_without_page_cannot_be_pinned(web):
+    st, c, _ = web
+    c.post("/api/torrents/search", json={"query": "Тёмная материя", "kind": "tv"})
+    assert st.jobs.wait()
+    tab = st.tabs["torrents"]
+    tab.releases[0].trackers = [["rutracker", ""]]
+    res = c.post("/api/torrents/watch/pin", json={"hash": tab.releases[0].hash}).get_json()
+    assert res["error"]["title"] == "Не узнать новую версию" and tab.watcher.items == {}

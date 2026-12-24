@@ -1353,9 +1353,9 @@ def apply_plan(plan: Plan, delete_junk: bool = False,
 
     Каждый файл едет со своего текущего места сразу на конечное — так строки не
     зависят друг от друга и прерывание на середине оставляет корректное состояние.
-    Циклы имён (E01→E02, E02→E01) разводятся временными именами: файл, чьё место занято
-    другим, ждёт под скрытым именем, а не вышло (отмена, ошибка) — возвращается к своему,
-    иначе он пропал бы из виду и у Kodi, и у программы.
+    Цепочки (E00→E01, E01→E02) идут с конца: сначала уезжает тот, кто занимает место, — и
+    остановиться можно после любого. Временное имя нужно только кругу (E01→E02, E02→E01),
+    его отмена не прерывает: файл под скрытым именем пропал бы из виду и у Kodi, и у нас.
 
     `files` — раздачи qBittorrent (`qbit.TorrentFiles`). Их файлы переименовывает
     сам qBittorrent, чтобы загрузка продолжилась, а удалить их нельзя — он скачал
@@ -1363,24 +1363,38 @@ def apply_plan(plan: Plan, delete_junk: bool = False,
     """
     results: list[ApplyResult] = []
     todo = [r for r in plan.rows if r.changes and (r.what != "junk" or r.selected)]
-    sources = {norm(r.src) for r in todo if r.src is not None}
-    staged: list[tuple[Path, Row]] = []
     trash = _trash_func() if delete_junk else None
+    pending = {norm(r.src): r for r in todo if r.src is not None}    # чьи файлы ещё не уехали
+    freed: dict[str, str] = {}      # место, что освобождает qBittorrent → куда уезжает файл
+    late: set[str] = set()          # что он так и не переложил
+    done = 0
 
-    def mover(path: Path):
-        if files is not None and files.owns(path):
-            return lambda src, dst: _torrent_move(files, src, dst)
-        return _move
+    def owned(path) -> bool:
+        return files is not None and files.owns(path)
 
-    total = len(todo)
-    for i, row in enumerate(todo, 1):
-        if stop and stop():
-            break
+    def move(src: Path, dst: Path) -> None:
+        if norm(dst) in freed:
+            # Место освобождает qBittorrent, а он переименовывает не сразу — дождаться.
+            late.update(norm(p) for p in files.wait())
+            if freed.pop(norm(dst)) in late:
+                raise RuntimeError("место ещё занято: qBittorrent не успел переложить прежний файл")
+        if owned(src):
+            _torrent_move(files, src, dst)
+            freed[norm(src)] = norm(dst)
+        else:
+            _move(src, dst)
+
+    def start(row: Row) -> None:
+        nonlocal done
+        done += 1
+        pending.pop(norm(row.src), None)
         if progress:
-            progress(i, total, row.src)
-        owned = files is not None and files.owns(row.src)
+            progress(done, len(todo), row.src)
+
+    def one(row: Row) -> None:
+        start(row)
         try:
-            if row.action == A_JUNK and delete_junk and not owned:
+            if row.action == A_JUNK and delete_junk and not owned(row.src):
                 if trash is None:
                     raise RuntimeError("нет пакета send2trash - удаление недоступно")
                 try:
@@ -1393,49 +1407,67 @@ def apply_plan(plan: Plan, delete_junk: bool = False,
                     _delete(row.src)
                     row.note = "на этом томе нет Корзины - удалено насовсем"
                     results.append(ApplyResult(row, True, disposal=DISPOSE_DELETE))
-                continue
-            if norm(row.dst) in sources and norm(row.dst) != norm(row.src):
-                # Цель занята файлом, который сам ещё поедет: паркуем во временное имя.
-                tmp = row.src.with_name(f".stage-{os.getpid()}-{row.src.name}")
-                if owned:
-                    files.rename(row.src, tmp)
-                else:
-                    row.src.rename(tmp)
-                staged.append((tmp, row))
-                continue
-            mover(row.src)(row.src, row.dst)
+                return
+            move(row.src, row.dst)
             results.append(ApplyResult(row, True))
         except (OSError, RuntimeError) as e:
             results.append(ApplyResult(row, False, str(e)))
 
-    if staged and files is not None:
-        # qBittorrent переименовывает не сразу: пока он не закончил, места ещё заняты.
-        files.wait()
-    # Место занял тот, кто сам ждёт очереди, — повторить, когда он уедет.
-    errors: dict[int, str] = {}
-    while staged:
-        waiting = []
-        for tmp, row in staged:
-            try:
-                mover(tmp)(tmp, row.dst)
-                results.append(ApplyResult(row, True))
-            except (OSError, RuntimeError) as e:
-                errors[id(row)] = str(e)
-                waiting.append((tmp, row))
-        if len(waiting) == len(staged):
-            break
-        staged = waiting
-    for tmp, row in staged:
-        error = errors[id(row)]
+    def ring(rows: list[Row]) -> None:
+        """Круг: каждый хочет на место следующего, последний — на место первого. Первый
+        ждёт под временным именем. Не вышло — всё возвращается, как было."""
+        first = rows[0]
+        tmp = first.src.with_name(f".stage-{os.getpid()}-{first.src.name}")
+        undo: list[tuple[Path, Path]] = []
+        for row in rows:
+            start(row)
         try:
-            mover(tmp)(tmp, row.src)
+            move(first.src, tmp)
+            undo.append((tmp, first.src))
+            for row in reversed(rows[1:]):
+                move(row.src, row.dst)
+                undo.append((row.dst, row.src))
+            move(tmp, first.dst)
         except (OSError, RuntimeError) as e:
-            error += f"; файл остался под именем «{tmp.name}»: {e}"
-        results.append(ApplyResult(row, False, error))
+            error = str(e)
+            for now, was in reversed(undo):
+                try:
+                    move(now, was)
+                except (OSError, RuntimeError) as e2:
+                    error += f"; файл остался под именем «{now.name}»: {e2}"
+            results.extend(ApplyResult(row, False, error) for row in rows)
+            return
+        results.extend(ApplyResult(row, True) for row in rows)
+
+    for row in todo:
+        # Кто стоит на нужном месте, едет раньше, перед ним — тот, кто стоит на его месте…
+        chain = [row] if pending.get(norm(row.src)) is row else []
+        loop = False
+        while chain and chain[-1].dst is not None:
+            other = pending.get(norm(chain[-1].dst))
+            if other is None or other is chain[-1]:
+                break
+            if other in chain:
+                loop = True
+                break
+            chain.append(other)
+        if loop:
+            if stop and stop():
+                break
+            ring(chain[chain.index(other):])
+            chain = chain[:chain.index(other)]
+        stopped = False
+        for r in reversed(chain):
+            stopped = bool(stop and stop())
+            if stopped:
+                break
+            one(r)
+        if stopped:
+            break
 
     if files is not None:
         # Переезд у qBittorrent асинхронный: пустые папки убирать только после него.
-        late = {norm(p) for p in files.wait(stop=stop)}
+        late |= {norm(p) for p in files.wait(stop=stop)}
         for r in results:
             if r.ok and r.row.dst is not None and norm(r.row.dst) in late:
                 r.ok, r.error = False, "qBittorrent не успел переложить файл - проверьте раздачу"
