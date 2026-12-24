@@ -2129,7 +2129,7 @@ def rank(releases: list[Release], title: Title, prefs: Prefs, seasons=(), have=N
         r.notes = []
         if r.stale:
             r.notes.append("старый magnet: скачается прежняя версия - качайте со страницы")
-        elif r.dead:
+        elif r.lost:
             r.notes.append("мёртвая ссылка: трекер её больше не знает, сидов нет - "
                            "качайте со страницы")
         if not russian(r):
@@ -2202,10 +2202,18 @@ class Have(dict):
     """Сезон → сколько его серий в медиатеке. `numbers` — какие именно: E01 и E03 — это две
     серии, но не первые две, и раздача «1-2» добавит E02."""
 
-    def __init__(self, episodes=()):
+    def __init__(self, episodes=(), counts=None):
+        """`episodes` — [(сезон, серия)], `counts` — сезон → сколько в нём серий: по нему
+        узнаётся сезон, что лежит со счётом с нуля (00-12 вместо 1-13), — его номера
+        сдвигаются. Иначе E00 — пролог, не серия сезона."""
         self.numbers: dict[int, set[int]] = {}
         for season, episode in episodes:
             self.numbers.setdefault(season, set()).add(episode)
+        for season, numbers in self.numbers.items():
+            if season and 0 in numbers:
+                count = (counts or {}).get(season, 0)
+                self.numbers[season] = (set(range(1, count + 1)) if numbers == set(range(count))
+                                        else numbers - {0})
         super().__init__({s: len(n) for s, n in self.numbers.items()})
 
 
@@ -2218,11 +2226,8 @@ def have_numbers(have, season: int) -> set[int]:
 
 
 def has_season(have, season: int, count: int) -> bool:
-    """Все `count` серий сезона уже есть — по номерам: E00, E01 и E03 — это не три первые.
-    Сезон, что лежит со счётом с нуля (00-12 вместо 1-13), — тоже полный."""
-    numbers = have_numbers(have, season)
-    return count > 0 and (set(range(1, count + 1)) <= numbers or set(range(count)) <= numbers
-                          and max(numbers) == count - 1)
+    """Все `count` серий сезона уже есть — по номерам: E01, E03 и E04 — это не три первые."""
+    return count > 0 and set(range(1, count + 1)) <= have_numbers(have, season)
 
 
 def new_episodes(rel: Release, title: Title, have, seasons=()) -> dict[int, list[int]]:
@@ -2271,7 +2276,8 @@ def in_library(title: Title, roots) -> tuple[str, dict[int, int]]:
     folder = library_dir(title.kind, title.tmdb_id, roots)
     if not folder or title.kind != library.TV:
         return folder, {}
-    return folder, Have(library_episodes(Path(folder), title.numbering))
+    return folder, Have(library_episodes(Path(folder), title.numbering),
+                        {s.number: s.episodes for s in title.seasons})
 
 
 def tmdb_range(title: Title, season: int, short: bool = False) -> str:
@@ -2561,21 +2567,22 @@ def _subdirs(folder: Path) -> list[Path]:
         return []
 
 
-def disk_episodes(folder) -> set[tuple[int, int]]:
-    """Серии тайтла на диске — (сезон, серия), как названы файлы."""
+def disk_episodes(folder, skip=()) -> set[tuple[int, int]]:
+    """Серии тайтла на диске — (сезон, серия), как названы файлы. `skip` — пути (`library.norm`),
+    которые не в счёт."""
     scan = library.scan_folder(folder)
     found = set()
     for v in scan.videos:
         season, numbers = scan.episodes_of(v)
-        if season is not None:
+        if season is not None and library.norm(v) not in skip:
             found.update((season, n) for n in numbers)
     return found
 
 
-def library_episodes(folder: Path, nb: numbering.Numbering) -> set[tuple[int, int]]:
+def library_episodes(folder: Path, nb: numbering.Numbering, skip=()) -> set[tuple[int, int]]:
     """Серии тайтла на диске — (сезон, серия) в нумерации трекеров. Сквозные номера
     медиатеки (S01E50) пересчитываются в сезоны трекеров (3, 2)."""
-    found = disk_episodes(folder)
+    found = disk_episodes(folder, skip)
     grouped_disk = numbering.library_grouped(nb, found)
     return {numbering.from_library(nb, s, n, grouped_disk) for s, n in found}
 

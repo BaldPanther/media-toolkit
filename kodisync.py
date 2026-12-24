@@ -25,12 +25,14 @@ Kodi выполняет «просканировать папку» (`VideoLibra
 from __future__ import annotations
 
 import os
+import re
 import shutil
 import sys
 import threading
 import time
 from pathlib import Path
 
+import busy
 import kodi
 import library
 import paths
@@ -110,14 +112,17 @@ def main_videos(videos: dict[str, int], extras_name: str = "Extras") -> list[str
 
 def has_video(folder: Path, extras_name: str = "Extras") -> bool:
     """Есть ли в папке на диске, на любой глубине, видео кроме дополнительных материалов.
-    Не прочиталась хоть одна подпапка — «да»: про такую папку не сказать, что она пуста."""
+    Не прочиталась хоть одна подпапка — «да»: про такую папку не сказать, что она пуста.
+    Прежняя версия фильма в Extras (она носит имя папки, `autopilot._retire_old_movie`) —
+    тоже видео: новая могла не докачаться, и тогда это единственная копия."""
     extras = EXTRAS | {extras_name.casefold()}
+    old = re.compile(re.escape(library.norm(folder.name)) + r"(?: \(\d+\))?", re.I)
     unread: list[OSError] = []
-    for _, dirs, files in os.walk(folder, onerror=unread.append):
-        dirs[:] = [d for d in dirs if d.casefold() not in extras]
+    for here, dirs, files in os.walk(folder, onerror=unread.append):
+        aside = any(d.casefold() in extras for d in Path(here).relative_to(folder).parts)
         # Скрытое (`.stage-…` прерванной раскладки) — тоже видео: терять его нельзя.
-        if any(Path(n).suffix.lower() in library.VIDEO_EXTS
-               and not library.is_system_junk(Path(n)) for n in files):
+        if any(Path(n).suffix.lower() in library.VIDEO_EXTS and not library.is_system_junk(Path(n))
+               and (not aside or old.fullmatch(library.norm(Path(n).stem))) for n in files):
             return True
     return bool(unread)
 
@@ -316,11 +321,15 @@ class KodiSync:
             folder = Path(title)
             if owned(folder):
                 continue
-            try:
-                where = remove_folder(folder)
-            except OSError as e:
-                self.log(f"⚠ Медиатека: «{folder.name}» без видео, но папка не убралась: {e}")
-                continue
+            with busy.hold(folder, wait=0) as mine:
+                # Пока отвечал qBittorrent, туда могли положить фильм — смотрим ещё раз.
+                if not mine or has_video(folder, extras_name):
+                    continue
+                try:
+                    where = remove_folder(folder)
+                except OSError as e:
+                    self.log(f"⚠ Медиатека: «{folder.name}» без видео, но папка не убралась: {e}")
+                    continue
             later.discard(title)
             new.pop(title, None)
             self.log(f"Медиатека: видео «{folder.name}» удалено - папка убрана {where}")

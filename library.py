@@ -1335,6 +1335,19 @@ class ApplyResult:
     disposal: str = ""       # DISPOSE_* — только у строк мусора
 
 
+class NotYet(RuntimeError):
+    """qBittorrent принял переименование, но ещё не выполнил: где файл, пока неизвестно."""
+
+
+def _new_videos(row: Row) -> list[str]:
+    """Настоящие видео в папке, которую план счёл мусором: папка без видео — а фильм туда
+    положили уже после того, как план построили."""
+    if row.src is None or not row.src.is_dir():
+        return []
+    return [p.name for p in row.src.rglob("*")
+            if is_video(p) and p.is_file() and not is_creditless(p, row.src.parent)]
+
+
 def _torrent_move(files, src: Path, dst: Path) -> None:
     """Файл раздачи — или папку с её файлами («NC» в Extras) по файлу: переносит их
     qBittorrent (`TorrentFiles.moves`), на диске папки может ещё не быть."""
@@ -1377,7 +1390,7 @@ def apply_plan(plan: Plan, delete_junk: bool = False,
             # Место освобождает qBittorrent, а он переименовывает не сразу — дождаться.
             late.update(norm(p) for p in files.wait())
             if freed.pop(norm(dst)) in late:
-                raise RuntimeError("место ещё занято: qBittorrent не успел переложить прежний файл")
+                raise NotYet("место ещё занято: qBittorrent не успел переложить прежний файл")
         if owned(src):
             _torrent_move(files, src, dst)
             freed[norm(src)] = norm(dst)
@@ -1394,6 +1407,8 @@ def apply_plan(plan: Plan, delete_junk: bool = False,
     def one(row: Row) -> None:
         start(row)
         try:
+            if row.action == A_JUNK and (found := _new_videos(row)):
+                raise RuntimeError(f"в папке появилось видео ({found[0]}) - пересчитайте план")
             if row.action == A_JUNK and delete_junk and not owned(row.src):
                 if trash is None:
                     raise RuntimeError("нет пакета send2trash - удаление недоступно")
@@ -1415,7 +1430,9 @@ def apply_plan(plan: Plan, delete_junk: bool = False,
 
     def ring(rows: list[Row]) -> None:
         """Круг: каждый хочет на место следующего, последний — на место первого. Первый
-        ждёт под временным именем. Не вышло — всё возвращается, как было."""
+        ждёт под временным именем. Не вышло — всё возвращается, как было. Кроме случая,
+        когда не ответил qBittorrent: он переименовывает поверх молча, и новые просьбы
+        вдогонку к невыполненным могли бы затереть файл — тогда только сказать, где искать."""
         first = rows[0]
         tmp = first.src.with_name(f".stage-{os.getpid()}-{first.src.name}")
         undo: list[tuple[Path, Path]] = []
@@ -1427,14 +1444,27 @@ def apply_plan(plan: Plan, delete_junk: bool = False,
             for row in reversed(rows[1:]):
                 move(row.src, row.dst)
                 undo.append((row.dst, row.src))
+            via_qbit = owned(tmp)
             move(tmp, first.dst)
+            if via_qbit:
+                late.update(norm(p) for p in files.wait())
+                if norm(first.dst) in late:
+                    raise NotYet("qBittorrent не успел переложить файл")
+        except NotYet as e:
+            results.extend(ApplyResult(row, False, f"{e}; проверьте раздачу - файл может остаться "
+                                                   f"под именем «{tmp.name}»") for row in rows)
+            return
         except (OSError, RuntimeError) as e:
             error = str(e)
-            for now, was in reversed(undo):
+            while undo:
+                now, was = undo.pop()
                 try:
                     move(now, was)
                 except (OSError, RuntimeError) as e2:
-                    error += f"; файл остался под именем «{now.name}»: {e2}"
+                    # Дальше ехать некуда: место, куда шёл следующий, не освободилось.
+                    names = ", ".join(f"«{p.name}»" for p, _ in [(now, was), *reversed(undo)])
+                    error += f"; остались под другими именами: {names} - {e2}"
+                    break
             results.extend(ApplyResult(row, False, error) for row in rows)
             return
         results.extend(ApplyResult(row, True) for row in rows)

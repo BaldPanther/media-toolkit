@@ -311,3 +311,50 @@ def test_root_taken_out_of_settings_does_not_empty_its_titles(lib):
     for n in (2, 3):
         sync.check([str(tv)], [], "Extras", lambda f: False, now=T0 + n * STEP)
     assert film.parent.is_dir()
+
+
+def test_previous_version_of_film_in_extras_keeps_the_folder(lib):
+    """Новая версия не докачалась и убрана: в Extras — единственная копия фильма."""
+    _, tv, movies = lib
+    film = put(movies / "Film (1999)" / "Film (1999).mkv")
+    old = put(movies / "Film (1999)" / "Extras" / "Film (1999) (2).mkv")
+    other = put(movies / "Other (2001)" / "Other (2001).mkv")
+    put(movies / "Other (2001)" / "Extras" / "Making of.mkv")
+    sync = kodisync.KodiSync()
+    run(sync, tv, movies, 0)
+    film.unlink()
+    other.unlink()
+    for n in range(1, 4):
+        run(sync, tv, movies, n)
+    assert old.exists() and not other.parent.exists()       # просто бонусы папку не держат
+
+
+def test_film_put_into_folder_while_qbittorrent_was_asked(lib):
+    _, tv, movies = lib
+    film = put(movies / "Film (1999)" / "Film (1999).mkv")
+    sync = kodisync.KodiSync()
+    run(sync, tv, movies, 0)
+    film.unlink()
+    run(sync, tv, movies, 1)
+
+    def owned(folder):
+        put(film, b"new")
+        return False
+
+    run(sync, tv, movies, 2, owned)
+    assert film.read_bytes() == b"new"
+
+
+def test_folder_the_page_works_with_is_not_removed(lib):
+    import busy
+    _, tv, movies = lib
+    film = put(movies / "Film (1999)" / "Film (1999).mkv")
+    sync = kodisync.KodiSync()
+    run(sync, tv, movies, 0)
+    film.unlink()
+    with busy.hold(film.parent):
+        for n in (1, 2, 3):
+            run(sync, tv, movies, n)
+        assert film.parent.is_dir()
+    run(sync, tv, movies, 4)
+    assert not film.parent.exists()

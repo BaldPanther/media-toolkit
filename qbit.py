@@ -265,6 +265,11 @@ class Client:
         data = self._json("torrents/properties", {"hash": torrent_hash})
         return int((data if isinstance(data, dict) else {}).get("piece_size") or 0) or 16 * 1024 ** 2
 
+    def pieces(self, torrent_hash: str) -> list[int]:
+        """Куски раздачи по порядку: 2 — есть и сверен, 1 — качается, 0 — нет."""
+        data = self._json("torrents/pieceStates", {"hash": torrent_hash})
+        return data if isinstance(data, list) else []
+
     def reannounce(self, torrent_hash: str) -> None:
         """Спросить трекеры об участниках сейчас, не дожидаясь их срока."""
         self._call("torrents/reannounce", {"hashes": torrent_hash})
@@ -403,6 +408,7 @@ class TorrentFile:
     progress: float
     index: int = 0    # номер файла в раздаче — для приоритетов
     priority: int = 1  # 0 — «не загружать»
+    pieces: tuple[int, int] | None = None   # первый и последний кусок раздачи в этом файле
 
 
 @dataclass
@@ -425,6 +431,11 @@ class Torrent:
         return PurePosixPath(*parts[len(base):]).as_posix()
 
 
+def _pieces(value) -> tuple[int, int] | None:
+    return ((int(value[0]), int(value[1])) if isinstance(value, list) and len(value) == 2
+            else None)
+
+
 def torrent_of(item: dict, client: Client, pmap: PathMap) -> Torrent | None:
     """Раздача из ответа `torrents/info` — в путях программы и со списком файлов.
 
@@ -436,7 +447,7 @@ def torrent_of(item: dict, client: Client, pmap: PathMap) -> Torrent | None:
         return None
     files = [TorrentFile(str(f.get("name", "")), int(f.get("size") or 0),
                          float(f.get("progress") or 0), int(f.get("index", n)),
-                         int(f.get("priority", 1)))
+                         int(f.get("priority", 1)), _pieces(f.get("piece_range")))
              for n, f in enumerate(client.files(str(item.get("hash", ""))))]
     if not files:
         return None

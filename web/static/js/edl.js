@@ -169,7 +169,7 @@ document.addEventListener("alpine:init", () => {
     },
     boundLabel(bound) { return (EDL_BOUNDS.find((b) => b[0] === bound) || [])[1]; },
     boundChanged() {
-      Object.assign(this.fr, { token: "", times: [], ready: {}, pick: null, center: null,
+      Object.assign(this.fr, { token: "", times: [], ready: {}, pick: null, center: null, status: "",
                                note: "Нажмите «Показать кадры»." });
     },
     async showFrames() {

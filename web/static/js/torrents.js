@@ -143,7 +143,7 @@ document.addEventListener("alpine:init", () => {
     },
     seasonState(se) {
       if (se.state === "announce") return "анонс" + (se.date ? " " + se.date : "");
-      if (se.have >= se.episodes) return "есть";
+      if (se.full) return "есть";
       if (se.state === "running") {
         return se.have ? `есть ${se.have}, вышло ${se.aired} из ${se.episodes}`
           : `идёт: ${se.aired} из ${se.episodes}`;

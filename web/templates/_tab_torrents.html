@@ -242,7 +242,7 @@
                 <button type="button" class="btn btn-sm" :class="{ 'btn-primary': (r.recommended || r.update) && !r.in_qbit }"
                         @click="download(r)" :disabled="!t.qbit || r.in_qbit || r.stale"
                         :title="r.stale ? 'У источника старый magnet этой раздачи - скачайте её со страницы трекера'
-                                : r.dead ? 'Трекер эту ссылку больше не знает, сидов нет - скорее всего, не скачается; надёжнее со страницы трекера'
+                                : r.lost ? 'Трекер эту ссылку больше не знает, сидов нет - скорее всего, не скачается; надёжнее со страницы трекера'
                                 : r.picked.length ? 'Только выбранные сезоны' : ''">
                   <svg class="icon" x-show="!r.in_qbit"><use href="#i-download"/></svg>
                   <svg class="icon" x-show="r.in_qbit"><use href="#i-check"/></svg>

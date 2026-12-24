@@ -71,6 +71,16 @@ class FakeClient:
     def piece_size(self, h):
         return 1
 
+    def pieces(self, h):
+        return getattr(self, "piece_states", {}).get(h, [])
+
+    def set_pieces(self, h, name, missing=(), count=20):
+        """Файл раздачи — из `count` кусков, `missing` из них не сошлись."""
+        self.ranges = {**getattr(self, "ranges", {}), name: [0, count - 1]}
+        self.piece_states = {**getattr(self, "piece_states", {}),
+                             h: [0 if i in missing else 2 for i in range(count)]}
+        self.file_progress = {**getattr(self, "file_progress", {}), name: 1 - len(missing) / count}
+
     def recheck(self, h):
         self.events.append(("recheck", h))
         self.states[h] = "checkingDL"
@@ -95,7 +105,7 @@ class FakeClient:
                 prio.update(dict.fromkeys(ids, p))
         return [{"name": n, "size": self.sizes[h].get(n, 1),
                  "progress": getattr(self, "file_progress", {}).get(n, 0.5), "index": i,
-                 "priority": prio.get(i, 1)}
+                 "priority": prio.get(i, 1), "piece_range": getattr(self, "ranges", {}).get(n)}
                 for i, n in enumerate(self.names[h])]
 
     def rename_file(self, h, old, new):

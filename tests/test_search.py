@@ -1595,7 +1595,7 @@ def test_selected_seasons_checked_first(monkeypatch):
 def test_dead_link_ranked_last_and_not_recommended():
     t = _title()
     dead = search.Release("1" * 40, "Тёмная материя [S01] 1080p", "m", seeds=845, quality=1080,
-                          seasons=[1], dead=True)
+                          seasons=[1], dead=True, lost=True)
     alive = search.Release("2" * 40, "Тёмная материя [S01] 1080p", "m", seeds=4, quality=1080,
                            seasons=[1])
     ranked = search.rank([dead, alive], t, search.Prefs(), [1])

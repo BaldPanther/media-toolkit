@@ -505,8 +505,54 @@ def test_wait_removed_during_check_is_not_reported(env, monkeypatch):
 
 
 def test_season_with_a_gap_is_not_complete():
-    assert not search.has_season(search.Have([(1, 0), (1, 1), (1, 3)]), 1, 3)
-    assert search.has_season(search.Have([(1, 0), (1, 1), (1, 2), (1, 3)]), 1, 3)
-    assert search.has_season(search.Have([(1, 0), (1, 1), (1, 2)]), 1, 3)          # счёт с нуля
+    def have(*numbers):
+        return search.Have([(1, n) for n in numbers], {1: 3})
+
+    assert not search.has_season(have(0, 1, 3), 1, 3) and have(0, 1, 3) == {1: 2}
+    assert search.has_season(have(0, 1, 2, 3), 1, 3)
+    # Счёт с нуля: 00-02 — это 1-3, и добавлять раздаче нечего.
+    assert search.has_season(have(0, 1, 2), 1, 3) and search.have_numbers(have(0, 1, 2), 1) == {1, 2, 3}
     assert search.has_season({1: 3}, 1, 3) and not search.has_season({}, 1, 3)
     assert not search.has_season(search.Have(), 1, 0)
+
+
+def test_pinned_release_without_seeds_is_still_watched(env):
+    """Своя раздача: сидов сейчас нет, но трекер её помнит — новые серии в ней не пропустить."""
+    state, w, bot, _ = env
+    state["have"] = {1: 9, 2: 5}
+    rel = _rel("c", [1, 6, 10], seeds=0)
+    rel.dead = True
+    state["releases"] = [rel]
+    item = w.pin_release(library.TV, 5, "x", "", 2, search.pages_of(rel), rel.title)
+    w.tick(now=10 ** 9)
+    assert [o["hash"][0] for o in item.offer] == ["c"]
+    rel.lost = True                                         # тему перезалили — хеш забыт
+    w.check_now()
+    w.tick(now=10 ** 9 + 1)
+    assert item.offer == []
+
+
+def test_downloaded_elsewhere_is_not_waited_for(env):
+    _, w, bot, ap = env
+    w.wait_for(_wait())
+    ap.hashes = {"a" * 40}
+    w.check_waits(now=10 ** 9)
+    assert w.waits == {} and bot.sent == []
+
+
+def test_replacement_must_add_missing_episodes(env, monkeypatch, tmp_path):
+    """E01-07 есть, встала E08: варианты без неё не докачали бы ничего."""
+    import threading
+    state, w, bot, ap = env
+    show = tmp_path / "tv" / "Show"
+    for n in range(1, 9):
+        p = show / "Season 02" / f"Show - S02E{n:02}.mkv"
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_bytes(b"")
+    old = watchlist.autopilot.Item("a" * 40, "Show S02", library.TV, tmdb_id=5, seasons=[2],
+                                   partial=[str(show / "Season 02" / "Show - S02E08.mkv")])
+    ap.items, ap._lock = {old.hash: old}, threading.RLock()
+    state["have"] = {2: 8}
+    monkeypatch.setattr(search, "in_library", lambda title, roots: (str(show), {2: 8}))
+    state["releases"] = [_rel("b", [1, 7, 10]), _rel("c", [1, 6, 10]), _rel("d", [8, 9, 10])]
+    assert [r.hash[0] for r in w.find_other(old)] == ["d"]

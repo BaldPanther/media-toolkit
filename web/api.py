@@ -155,12 +155,19 @@ def _secret(value, old: str) -> str:
 def _same_server(data: dict, old, name: str) -> None:
     """Сохранённый пароль — только прежнему серверу: иначе, сменив адрес, его можно было бы
     отправить куда угодно, не зная."""
-    def host(url) -> str:
+    def server(url) -> tuple:
         url = str(url or "").strip()
-        return (urllib.parse.urlsplit(url if "://" in url else "http://" + url).hostname or "").lower()
+        if not url:
+            return ()
+        u = urllib.parse.urlsplit(url if "://" in url else "http://" + url)
+        try:
+            port = u.port
+        except ValueError:
+            port = -1
+        return u.scheme.lower(), (u.hostname or "").lower(), port or {"https": 443}.get(u.scheme, 80)
 
-    if (old.password and data.get("password", SAVED) == SAVED and "url" in data and old.url.strip()
-            and host(data["url"]) not in ("", host(old.url))):
+    new = server(data["url"]) if "url" in data else server(old.url)
+    if old.password and new and data.get("password", SAVED) == SAVED and new != server(old.url):
         raise UserError("Впишите пароль ещё раз", f"Адрес {name} теперь другой. Сохранённый пароль "
                                                   "отправляется только прежнему серверу.")
 

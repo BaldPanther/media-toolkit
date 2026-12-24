@@ -249,6 +249,7 @@ class TorrentsTab:
                       if title else None),
             "seasons": [{"number": s.number, "episodes": s.episodes, "year": s.year,
                          "have": self.have.get(s.number, 0),
+                         "full": search.has_season(self.have, s.number, s.episodes),
                          "tmdb": search.tmdb_range(title, s.number),
                          "state": state, "aired": aired,
                          "date": search.announce_date(title, s.number),
@@ -556,6 +557,7 @@ def _add(t: TorrentsTab, magnet: str, h: str, kind: str, tmdb_id: int, name: str
         raise UserError("qBittorrent не взял раздачу",
                         f"{e}\n\nВозможно, она уже есть в qBittorrent.") from e
     t.in_qbit.add(h)
+    t.watcher.stop_waiting(h)           # скачали — ждать раздающих больше незачем
     if not qs.auto:
         raise Info("Добавлено в qBittorrent",
                    "Автоматика выключена - когда начнёт качаться, разложите раздачу на вкладке "

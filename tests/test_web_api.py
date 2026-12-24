@@ -456,3 +456,20 @@ def test_scan_of_two_folders_at_once(state, tmp_path, monkeypatch):
     assert state.stale() and tabs["tracks"]["rows"] == [] and not tabs["edl"]["have_eps"]
     state.set_path(str(a))
     assert c.get("/api/state").get_json()["tabs"]["edl"]["have_eps"]
+
+
+def test_saved_password_stays_with_its_server(client, cfg):
+    import kodi
+    import qbit
+    qbit.save_settings(qbit.Settings(url="http://nas:8181", password="S"))
+    kodi.save_settings(kodi.Settings(url="http://tv:8080", password="S"))
+
+    def refused(section, url):
+        res = client.post("/api/settings", json={section: {"url": url, "password": "••••••••"}})
+        return (res.get_json().get("error") or {}).get("title") == "Впишите пароль ещё раз"
+
+    assert refused("qbit", "http://nas:9999") and refused("qbit", "https://nas:8181")
+    assert refused("kodi", "http://tv") and not refused("qbit", "nas:8181")
+    # Адрес стёрли — пароль ещё в файле, но на новый адрес не уходит и так.
+    assert not refused("qbit", "") and qbit.load_settings().url == ""
+    assert refused("qbit", "http://evil")

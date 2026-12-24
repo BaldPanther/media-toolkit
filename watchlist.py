@@ -465,7 +465,7 @@ class Watcher:
         # мёртвую ссылку (search.check_alive) — тоже: не скачалось бы ничего.
         found = search.find(title, log=self.log, seasons=seasons)
         fit = [r for r in found
-               if search.fits(r, title, seasons) and not r.stale and not r.dead
+               if search.fits(r, title, seasons) and not r.stale and not r.lost
                and (title.kind != library.TV or r.seasons or len(title.seasons) == 1)
                and (not full or search.complete(r, title, seasons))
                and (mine is None or (r.episodes and set(
@@ -560,6 +560,9 @@ class Watcher:
         """Раздачи без сидов: не появился ли раздающий. Спрашиваются сами трекеры, без
         поиска. Сид увиден — через `WAIT_SURE` ещё раз, и если он на месте — сообщение."""
         now = now or time.time()
+        # Скачали мимо этого списка (руками, другой кнопкой) — ждать больше незачем.
+        for h in set(self.waits) & (self.autopilot.present() if self.autopilot is not None else set()):
+            self.stop_waiting(h)
         with self._lock:
             due = [x for x in self.waits.values()
                    if now - x.last_check >= (WAIT_SURE if x.seen_at and not x.told else WAIT_EVERY)]
@@ -657,11 +660,25 @@ class Watcher:
         seasons = item.wanted or item.seasons
         present = self.autopilot.present() | {item.hash}
         prefs = search.load_prefs()
+        roots = meta.tv_roots if item.kind == library.TV else meta.movies_roots
+        have = self._have_without(title, roots, item)
         fit = [r for r in search.find(title, log=self.log, seasons=seasons)
                if search.fits(r, title, seasons) and search.russian(r) and r.seeds >= 1
                and not r.dead and not r.stale and not r.hi10 and search.picture_ok(r, prefs)
-               and not search.hashes(r) & present]
-        return search.rank(fit, title, prefs, seasons)[:OFFER]
+               and not search.hashes(r) & present
+               # Все её серии уже есть — ничего не докачала бы.
+               and not (r.episodes and have and not search.new_episodes(r, title, have, seasons))]
+        return search.rank(fit, title, prefs, seasons, have)[:OFFER]
+
+    @staticmethod
+    def _have_without(title, roots, item) -> dict:
+        """Что из сериала уже в медиатеке, кроме недокачанного вставшей раздачей."""
+        folder, have = search.in_library(title, roots)
+        if title.kind != library.TV or not folder:
+            return {}
+        partial = {library.norm(p) for p in item.partial}
+        found = search.library_episodes(Path(folder), title.numbering, skip=partial)
+        return search.Have(found, {s.number: s.episodes for s in title.seasons}) if partial else have
 
     def _on_other_button(self, args: str) -> str:
         old, _, prefix = args.partition(":")

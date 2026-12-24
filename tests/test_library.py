@@ -1649,3 +1649,67 @@ def test_movie_with_old_version_in_extras_is_not_a_collection(tmp_path):
     assert not any(r.status == library.S_COLLECTION for r in plan.rows)
     assert [r.src.parent for r in plan.rows if r.what == "video"] == [root]
     assert not plan.changed()
+
+
+class _LateFiles:
+    """Раздача qBittorrent: переименования — по `wait`, а названное в `stuck` он не успевает."""
+
+    def __init__(self, root, stuck=()):
+        self.root, self.stuck, self.asked, self.queue = root, set(stuck), [], []
+
+    def owns(self, path):
+        return path is not None
+
+    def moves(self, a, b):
+        return [(a, b)]
+
+    def rename(self, a, b):
+        self.asked.append((a.name, b.name))
+        self.queue.append((a, b))
+
+    def wait(self, stop=None):
+        late = [b for a, b in self.queue if (a.name, b.name) in self.stuck]
+        for a, b in self.queue:
+            if b not in late:
+                a.rename(b)
+        self.queue = []
+        return late
+
+
+def test_ring_through_qbittorrent(tmp_path):
+    out = library.apply_plan(_ring(tmp_path, ("A.mkv", "B.mkv")), files=_LateFiles(tmp_path))
+    assert [r.ok for r in out] == [True, True]
+    assert {p.name: p.read_bytes().decode() for p in tmp_path.iterdir()} == {"A.mkv": "B.mkv", "B.mkv": "A.mkv"}
+
+
+def test_ring_that_qbittorrent_did_not_finish_is_not_a_success(tmp_path):
+    """Последний перенос не выполнен: обе строки — ошибка, и сказано, где искать файл."""
+    stage = f".stage-{library.os.getpid()}-A.mkv"
+    files = _LateFiles(tmp_path, stuck=[(stage, "B.mkv")])
+    out = library.apply_plan(_ring(tmp_path, ("A.mkv", "B.mkv")), files=files)
+    assert [r.ok for r in out] == [False, False] and stage in out[0].error
+
+
+def test_no_new_renames_while_qbittorrent_has_not_done_the_old_ones(tmp_path):
+    """Он переименовывает поверх молча: «A → B» не выполнено — «временное → B» затёрло бы."""
+    files = _LateFiles(tmp_path, stuck=[("B.mkv", "A.mkv")])
+    out = library.apply_plan(_ring(tmp_path, ("A.mkv", "B.mkv")), files=files)
+    stage = f".stage-{library.os.getpid()}-A.mkv"
+    assert files.asked == [("A.mkv", stage), ("B.mkv", "A.mkv")]
+    assert [r.ok for r in out] == [False, False]
+
+
+def test_junk_folder_that_got_a_film_is_not_deleted(tmp_path, monkeypatch):
+    """План построен, папку «Промо» он счёл мусором — а потом туда положили фильм."""
+    root = tmp_path / "movies" / "Deadpool & Wolverine (2024)"
+    touch(root / "Deadpool & Wolverine (2024).mkv", b"x" * 50)
+    touch(root / "Promo" / "cover.txt")
+    plan = library.build_movie_plan(root, movie_info(),
+                                    make_settings(movies_roots=[str(tmp_path / "movies")]))
+    assert any(r.src == root / "Promo" for r in plan.rows)
+    touch(root / "Promo" / "Another Film (2020).mkv", b"film")
+    monkeypatch.setattr(library, "_trash_func", lambda: lambda path: library._delete(Path(path)))
+    for delete in (True, False):
+        out = library.apply_plan(plan, delete_junk=delete)
+        assert any(not r.ok and "Another Film" in r.error for r in out)
+        assert (root / "Promo" / "Another Film (2020).mkv").exists()

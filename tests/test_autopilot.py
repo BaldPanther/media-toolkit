@@ -43,6 +43,7 @@ def env(tmp_path, monkeypatch):
     monkeypatch.setattr(artwork, "download", lambda tasks, stop=None, progress=None: [])
     # Видео раздач — обычное: проверка первой серии (`_codec_check`) ничего не останавливает.
     monkeypatch.setattr(core, "video_hi10", lambda path: False)
+    monkeypatch.setattr(autopilot, "CHECK_FIRST", 0)     # перепроверка — сразу, без паузы
     monkeypatch.setattr(numbering, "for_title", lambda tmdb_id, key: numbering.Numbering())
     monkeypatch.setattr(packs, "tmdb_movies", lambda info, key, language: lambda title, year: None)
     monkeypatch.setattr(packs, "tvmaze_specials", lambda tmdb_id, key: lambda: [])
@@ -991,7 +992,7 @@ def _updating(env):
     ap.expect("h2", library.TV, 1, "Show.S01.1080p v2", pages=[page], replaces="h1", hold=True)
     ap.tick()
     ap.tick()
-    assert ap.items["h2"].update_step == "check" and len(ap.items["h2"].update_kept) == 2
+    assert ap.items["h2"].update_step == "check"
     return ap, fake
 
 
@@ -1474,7 +1475,7 @@ def test_update_begun_by_previous_version_is_checked_from_the_start(env):
     ap.save()
     path = paths.settings_path("autopilot_state.json")
     data = paths.read_json(path)
-    for key in ("update_kept", "update_names", "fresh", "partial", "moved", "moved_at", "idle"):
+    for key in ("checked_at", "unsafe", "update_names", "fresh", "partial", "moved", "moved_at", "idle"):
         data["items"]["h2"].pop(key)
     paths.write_json(path, data)
     ap = autopilot.Autopilot()
@@ -1566,3 +1567,129 @@ def test_warning_about_stalled_download_stays_until_something_is_downloaded(env)
     fake.progress = 0.9
     ap.tick()
     assert not item.idle and item.partial == []
+
+
+def _foreign(env, missing=range(20), size=100):
+    """Раздача, чья серия по имени совпала с лежащим видео; `missing` — куски, что не сошлись."""
+    tv, fake, _ = env
+    name = "Show (2026)/Season 01/Show - S01E01 - Ep 1.mkv"
+    fake.add(A, {name: size})
+    (tv / name).parent.mkdir(parents=True)
+    (tv / name).write_bytes(b"m" * size)
+    fake.set_pieces(A, name, range(20))
+    ap = autopilot.Autopilot()
+    ap.expect(A, library.TV, 1, "Show", hold=True)
+    ap.tick()
+    assert ("recheck", A) in fake.events and ("start", A) not in fake.events
+    fake.states[A] = "stoppedDL"
+    fake.set_pieces(A, name, missing)
+    ap.items[A].checked_at -= autopilot.CHECK_WAIT + 1
+    return ap, fake, tv / name
+
+
+def test_torrent_does_not_start_over_another_video(env):
+    """Раздача добавлена не как обновление, а имя серии совпало с лежащей."""
+    ap, fake, video = _foreign(env)
+    ap.tick()
+    item = ap.items[A]
+    assert item.status == autopilot.ERROR and "S01E01" in item.error and item.unsafe
+    assert fake.renamed == [] and ("start", A) not in fake.events and video.exists()
+
+
+@pytest.mark.parametrize("missing, same", [
+    ((), True), ((0, 1, 18, 19), True), ((0, 10), False), (range(5, 20), False)])
+def test_torrent_starts_when_the_video_is_its_own(env, missing, same):
+    ap, fake, video = _foreign(env, missing=missing)
+    ap.tick()
+    assert (("start", A) in fake.events) is same
+    assert (ap.items[A].status == autopilot.DONE) is same
+
+
+def test_edges_of_a_short_video_are_not_all_of_it():
+    def file(count, missing):
+        return (qbit.TorrentFile("x.mkv", 80, 0.2, pieces=(0, count - 1)),
+                [0 if i in missing else 2 for i in range(count)])
+
+    assert not autopilot._whole(*file(5, (0, 1, 3, 4)))
+    assert autopilot._whole(*file(5, (0, 4))) and not autopilot._whole(*file(20, (9,)))
+    assert autopilot._whole(qbit.TorrentFile("x.mkv", 80, 0.99), [])
+    assert not autopilot._whole(qbit.TorrentFile("x.mkv", 80, 0.9), [])
+
+
+def test_update_checks_episodes_the_old_torrent_had_at_99_percent(env):
+    """Заголовок старой серии правили — у прежней раздачи 99%. Новая не совпала с ней вовсе."""
+    ap, fake = _updating(env)
+    fake.file_progress = {f"Show (2026)/Season 01/Show - S01E0{n} - Ep {n}.mkv": 0.99 for n in (1, 2)}
+    fake.states["h2"] = "stoppedDL"
+    fake.file_progress["Show (2026)/Season 01/Show - S01E01 - Ep 1.mkv"] = 0
+    ap.tick()
+    assert ap.items["h2"].status == autopilot.ERROR and "S01E01" in ap.items["h2"].error
+    assert ("remove", "h1") not in fake.events and ("start", "h2") not in fake.events
+
+
+def test_two_torrents_never_write_the_same_episode(env):
+    """Старая ещё качает E02 (файла на диске нет), и у неё есть пропущенный мини-спецвыпуск."""
+    tv, fake, _ = env
+    fake.add("h1", {"Show.S01/Show.S01E01.mkv": 100, "Show.S01/Show.S01E02.mkv": 100,
+                    "Show.S01/Mini.mkv": 5})
+    p = tv / "Show.S01" / "Show.S01E01.mkv"
+    p.parent.mkdir()
+    p.write_bytes(b"x")
+    ap = autopilot.Autopilot()
+    ap.expect("h1", library.TV, 1, "Show")
+    fake.set_file_priority("h1", [2], 0)
+    ap.tick()
+    names = [n for n in fake.names["h1"] if "E02" in n]
+    # Обновление: пропущенный файл остался в прежней папке и узнать общие не мешает.
+    fake.add("h2", {f"Show.S01/Show.S01E0{n}.mkv": 100 for n in (1, 2)})
+    ap.expect("h2", library.TV, 1, "Show v2", replaces="h1", hold=True)
+    ap.tick()
+    assert ap.items["h2"].update_step == "rename" and names[0] in fake.names["h2"]
+    # Просто вторая раздача тех же серий: E02 качает первая — вторая её не загружает.
+    fake.remove_keep_files("h2")
+    fake.add("h3", {"Show.v3/Show.S01E02.v3.mkv": 170})
+    ap.expect("h3", library.TV, 1, "Show v3", hold=True)
+    ap.tick()
+    assert ("h3", [0], 0) in fake.priorities
+    assert names[0] not in fake.names["h3"]
+
+
+def test_unsupported_video_stays_stopped(env, monkeypatch):
+    """Hi10P узнали сразу при раскладке: остановленную раздачу раскладка не запускает."""
+    tv, fake, _ = env
+    name = "Show (2026)/Season 01/Show - S01E01 - Ep 1.mkv"
+    fake.add("h1", {name: 100})
+    (tv / name).parent.mkdir(parents=True)
+    (tv / name).write_bytes(b"x")
+    monkeypatch.setattr(core, "video_hi10", lambda path: True)
+    ap = autopilot.Autopilot()
+    ap.expect("h1", library.TV, 1, "Show", hold=True)
+    ap.tick()
+    ap.tick()
+    assert ap.items["h1"].hi10 and ("stop", "h1") in fake.events
+    assert ("start", "h1") not in fake.events
+
+
+def test_whole_episode_with_rewritten_header_is_not_called_unfinished(env):
+    tv, fake, _ = env
+    _add(tv, fake, on_disk=(1, 2))
+    ap = autopilot.Autopilot()
+    ap.tick()
+    one, two = fake.names["h1"]
+    fake.ranges = {one: [0, 19], two: [20, 39]}
+    pieces = [0 if i in (0, 30) else 2 for i in range(40)]      # у первой — край, у второй — середина
+    fake.pieces = lambda h: pieces
+    fake.file_progress = {one: 0.95, two: 0.95}
+    info = fake.torrents()[0]
+    torrent = qbit.torrent_of(info, fake, qbit.resolve_map(fake, qbit.load_settings(), [str(tv)]))
+    assert [Path(p).name for p in autopilot.Autopilot._partial(torrent, fake)] == [Path(two).name]
+
+
+def test_first_seconds_after_recheck_are_not_trusted(monkeypatch):
+    """qBittorrent 5.3.1 пару секунд отдаёт прежнее состояние и прогресс, а куски уже обнулил."""
+    monkeypatch.setattr(autopilot, "CHECK_FIRST", 10)
+    stopped = {"state": "stoppedUP"}
+    assert autopilot._checking(stopped, 1.0, 100, 105)
+    assert not autopilot._checking(stopped, 1.0, 100, 111)
+    assert autopilot._checking({"state": "checkingDL"}, 0.5, 100, 200)
+    assert autopilot._checking(stopped, 0, 100, 200) and not autopilot._checking(stopped, 0, 100, 221)
