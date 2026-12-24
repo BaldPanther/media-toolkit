@@ -635,6 +635,8 @@ select.input option { background: var(--surface-2); color: var(--text); }
 .filters > .row > .small.muted:first-child { width: 84px; font-size: 13.5px; }
 /* Поле поиска — не шире, чем нужно названию: «Найти» остаётся рядом с ним. */
 .search-q { max-width: 640px; }
+/* На телефоне «Найти» и «Файл .torrent…» - под полем, а не за счёт его ширины. */
+@media (max-width: 560px) { .search-row { flex-wrap: wrap; } .search-row .search-q { flex-basis: 100%; } }
 /* «Слежение», условия: подпись слева, список сразу за ней. Список не уже самого длинного
    варианта («любая русская (дубляж — первым)») — текст не обрезается, а колонки стоят
    ровно во всех строках таблицы. */

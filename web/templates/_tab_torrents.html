@@ -18,7 +18,7 @@
       <h2>Найти и скачать</h2><span class="sub">ищет по всем названиям тайтла из TMDb на трекерах</span>
     </div>
     <!-- Поле не на всю ширину: «Найти» — сразу за ним, а не у правого края. -->
-    <div class="row nowrap">
+    <div class="row nowrap search-row">
       <input class="input grow search-q" type="text" x-model="q" @keydown.enter.prevent="find()"
              placeholder="Фильм или сериал - например, Тёмная материя - или magnet-ссылка"
              spellcheck="false" :disabled="busy">
