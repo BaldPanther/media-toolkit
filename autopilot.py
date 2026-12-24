@@ -81,10 +81,16 @@ RACE = 4
 UPDATE_SAME = 0.5
 # Папку тайтла держит операция страницы — снова пробовать через столько секунд.
 BUSY_RETRY = 30
+# Закачка стоит (ни сидов, ни движения) дольше — предупредить; проверок не было дольше
+# `IDLE_GAP` (программу выключали) — отсчёт сначала.
+IDLE = 3 * 3600
+IDLE_GAP = 600
 
 NEW, ASK, DONE, ERROR, SKIP = "new", "ask", "done", "error", "skip"
 STATUS_LABELS = {NEW: "в очереди", ASK: "ждёт выбора", DONE: "разложено",
                  ERROR: "ошибка", SKIP: "не видео - пропущено"}
+IDLE_TEXT = (f"«{{name}}» {IDLE // 3600} ч стоит без движения: раздающих нет. Подождите или "
+             f"возьмите другую раздачу")
 S_OWNED = "уже в медиатеке"    # строка плана: серия уже есть — файл раздачи не загружать
 
 
@@ -124,6 +130,9 @@ class Item:
     note: str = ""                 # разложено, но стоит проверить (`library.zero_based`)
     later: bool = False            # спецвыпуски раздачи («SP - 01») ждут загрузки (`_later`)
     codec_checked: bool = False    # видео первой серии проверено (`_codec_check`)
+    moved: float = 0.0             # до какой доли скачано, когда закачка последний раз двигалась
+    moved_at: float = 0.0          # и когда это было (`_idle_check`)
+    idle: bool = False             # о том, что закачка встала, уже предупредили
     hi10: bool = False             # видео — H.264, который приставки не тянут (`core.avc_hi10`)
 
 
@@ -275,6 +284,8 @@ class Autopilot:
         # Telegram — только чтобы предупредить: добавленная программой раздача
         # не разложилась и стоит на паузе. Остальное автоматика туда не пишет.
         self.notify = notify or (lambda text: False)
+        # Закачка встала: кто пишет об этом с кнопкой «Найти другую» (`watchlist.idle_found`).
+        self.on_idle = lambda item: self.notify(f"⏳ {IDLE_TEXT.format(name=item.name)}")
         self.items: dict[str, Item] = {}
         self.last_check = 0.0
         self.last_error = ""
@@ -399,7 +410,7 @@ class Autopilot:
                          and i.status != SKIP and i.seen >= self.last_check - 1), None)
 
     def add(self, magnet: str, torrent_hash: str, kind: str, tmdb_id: int, name: str,
-            wanted=(), pages=(), seasons=(), alts=(), shift=(0, 0)) -> str:
+            wanted=(), pages=(), seasons=(), alts=(), shift=(0, 0), file: bytes = b"") -> str:
         """Раздачу — в qBittorrent с категорией сериалов или фильмов, дальше её ведёт
         автоматика. Новая версия уже скачиваемой раздачи — обновление. → что сказать.
 
@@ -409,7 +420,8 @@ class Autopilot:
 
         В magnet дописываются трекеры (`swarm.with_trackers`): у ссылок kinozal и
         nnm-club их нет вовсе. `alts` — двойники ([{hash, magnet}]): те же файлы под
-        другим хешем. Они добавляются разом с главной — наперегонки (`_race`)."""
+        другим хешем. Они добавляются разом с главной — наперегонки (`_race`). `file` —
+        содержимое .torrent вместо ссылки."""
         qs = qbit.load_settings()
         if not qs.configured():
             raise qbit.QbitError("qBittorrent не подключён")
@@ -417,7 +429,10 @@ class Autopilot:
         old = self.replaced_by(pages, torrent_hash) if qs.auto else None
         client = qbit.connect(qs)
         with self._adding:
-            client.add(swarm.with_trackers(magnet), category=category, stop_on_metadata=qs.auto)
+            if file:
+                client.add_file(file, category=category, stopped=qs.auto)
+            else:
+                client.add(swarm.with_trackers(magnet), category=category, stop_on_metadata=qs.auto)
             # С этого места раздача в qBittorrent есть — что бы ни случилось дальше, автоматика
             # должна о ней знать, иначе та так и стояла бы на паузе.
             rivals = self._add_rivals(client, torrent_hash, alts, category) if qs.auto else []
@@ -500,6 +515,7 @@ class Autopilot:
                                 shift_upto=item.shift_upto)
                 item = item or Item(h, str(item_info.get("name", "")), kind)
                 self.items[h] = item
+            gap = now - item.seen > IDLE_GAP
             item.seen = now
             item.added_on = added or item.added_on
             item.progress = float(item_info.get("progress") or 0)
@@ -509,6 +525,7 @@ class Autopilot:
                 if item.status != SKIP:
                     self._check(item, item_info, client, pmap, by_hash, now, answers, meta, roots)
                 self._settle(item, client)
+                self._idle_check(item, item_info, client, now, gap)
             except qbit.QbitError as e:
                 if failure is not None:
                     raise
@@ -572,6 +589,29 @@ class Autopilot:
             item.done_notified = True
             self.log(f"Автоматика: скачано - {item.title}")
             self._kodi(item.root, roots)
+
+    def _idle_check(self, item: Item, info: dict, client, now: float, gap: bool) -> None:
+        """Закачка началась и встала: сидов нет, и `IDLE` секунд ничего не прибавилось.
+        Сказать один раз — на вкладке и в Telegram; ничего не удаляется, сид может и
+        вернуться. Пауза, очередь и проверка файлов — не простой, отсчёт сначала."""
+        waiting = (item.status == DONE and item.progress < 1 and not item.hold
+                   and str(info.get("state", "")) in ("stalledDL", "forcedDL", "downloading")
+                   and not int(info.get("num_seeds") or 0))
+        if not waiting or gap or not item.moved_at or item.progress > item.moved:
+            item.moved, item.moved_at = item.progress, now
+            if item.idle:
+                item.idle = False
+                self.log(f"Автоматика: «{item.name}» - закачка снова идёт")
+            return
+        if item.idle or now - item.moved_at < IDLE:
+            return
+        item.idle = True
+        self.log(f"⚠ Автоматика: {IDLE_TEXT.format(name=item.name)}")
+        try:
+            client.reannounce(item.hash)        # вдруг у трекеров участники есть
+        except qbit.QbitError:
+            pass
+        self.on_idle(item)
 
     def _stuck(self, item: Item) -> None:
         """Раздача из программы STUCK секунд без списка файлов — ни по одной ссылке, если

@@ -26,6 +26,7 @@ qBittorrent ищет людей только через DHT — список ф�
 """
 from __future__ import annotations
 
+import hashlib
 import random
 import re
 import socket
@@ -277,6 +278,28 @@ def _bdecode(data: bytes, i: int = 0):
     colon = data.index(b":", i)
     end = colon + 1 + int(data[i:colon])
     return data[colon + 1:end], end
+
+
+def torrent_info(data: bytes) -> tuple[str, str]:
+    """Файл .torrent → (хеш раздачи, название). Хеш — от байтов словаря `info` как они
+    лежат в файле: собранный заново мог бы отличаться. У раздач второй версии (BEP 52)
+    qBittorrent считает своим именем SHA-256, обрезанный до той же длины. Не .torrent —
+    ValueError."""
+    try:
+        if data[:1] != b"d":
+            raise ValueError
+        i = 1
+        while data[i:i + 1] != b"e":
+            key, i = _bdecode(data, i)
+            start = i
+            value, i = _bdecode(data, i)
+            if key == b"info":
+                make = hashlib.sha256 if value.get(b"meta version") == 2 else hashlib.sha1
+                return (make(data[start:i]).hexdigest()[:40],
+                        value.get(b"name", b"").decode("utf-8", "replace"))
+    except (ValueError, IndexError, AttributeError, TypeError, RecursionError):
+        pass
+    raise ValueError("это не файл .torrent")
 
 
 def _nnm_reply(body: bytes, hashes: list[str]) -> dict[str, int | None]:

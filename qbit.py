@@ -19,6 +19,7 @@ import http.cookiejar
 import json
 import os
 import re
+import secrets
 import time
 import unicodedata
 import urllib.error
@@ -113,21 +114,24 @@ class Client:
         self._opener = urllib.request.build_opener(
             urllib.request.HTTPCookieProcessor(http.cookiejar.CookieJar()))
 
-    def _send(self, path: str, data: dict | None = None, params: dict | None = None) -> bytes:
+    def _send(self, path: str, data: dict | bytes | None = None, params: dict | None = None,
+              headers: dict | None = None) -> bytes:
         url = f"{self.base}/api/v2/{path}"
         if params:
             url += "?" + urllib.parse.urlencode(params)
-        body = urllib.parse.urlencode(data).encode() if data is not None else None
+        body = (data if data is None or isinstance(data, bytes)
+                else urllib.parse.urlencode(data).encode())
         # Referer — для защиты от CSRF: с ней qBittorrent сверяет Host.
         req = urllib.request.Request(url, data=body, headers={
-            "User-Agent": UA, "Referer": self.base})
+            "User-Agent": UA, "Referer": self.base, **(headers or {})})
         with self._opener.open(req, timeout=self.timeout) as r:
             return r.read()
 
-    def _call(self, path: str, data: dict | None = None, params: dict | None = None) -> bytes:
+    def _call(self, path: str, data: dict | bytes | None = None, params: dict | None = None,
+              headers: dict | None = None) -> bytes:
         for attempt in (0, 1):
             try:
-                return self._send(path, data, params)
+                return self._send(path, data, params, **({"headers": headers} if headers else {}))
             except urllib.error.HTTPError as e:
                 # 403 — не вошли или сессия истекла. Из белого списка подсетей
                 # qBittorrent пускает и без входа, поэтому входим только по требованию.
@@ -219,8 +223,30 @@ class Client:
             data["category"] = category
         if stop_on_metadata:
             data["stopCondition"] = "MetadataReceived"
+        self._added(self._call("torrents/add", data))
+
+    def add_file(self, content: bytes, name: str = "", category: str = "",
+                 stopped: bool = False) -> None:
+        """Добавить раздачу файлом .torrent. Список файлов в нём уже есть, ждать нечего:
+        `stopped` — сразу на паузу (в 5.x поле — `stopped`, раньше — `paused`)."""
+        fields = {"sequentialDownload": "true", "firstLastPiecePrio": "true",
+                  "stopped": str(stopped).lower(), "paused": str(stopped).lower()}
+        if category:
+            fields["category"] = category
+        mark = "----mt" + secrets.token_hex(16)
+        parts = [f'--{mark}\r\nContent-Disposition: form-data; name="{k}"\r\n\r\n{v}\r\n'.encode()
+                 for k, v in fields.items()]
+        # Имя файла qBittorrent не важно, а кавычка или перенос в нём сломали бы запрос.
+        parts += [f'--{mark}\r\nContent-Disposition: form-data; name="torrents"; '
+                  f'filename="release.torrent"\r\nContent-Type: application/x-bittorrent'
+                  f'\r\n\r\n'.encode(), content, f"\r\n--{mark}--\r\n".encode()]
+        self._added(self._call("torrents/add", b"".join(parts),
+                               headers={"Content-Type": f"multipart/form-data; boundary={mark}"}))
+
+    @staticmethod
+    def _added(answer: bytes) -> None:
         # До 5.x — «Ok.» / «Fails.», в 5.x — JSON со счётчиками.
-        text = self._call("torrents/add", data).decode("utf-8", "replace").strip()
+        text = answer.decode("utf-8", "replace").strip()
         if not text or text == "Ok.":
             return
         try:
@@ -233,6 +259,10 @@ class Client:
 
     def recheck(self, torrent_hash: str) -> None:
         self._call("torrents/recheck", {"hashes": torrent_hash})
+
+    def reannounce(self, torrent_hash: str) -> None:
+        """Спросить трекеры об участниках сейчас, не дожидаясь их срока."""
+        self._call("torrents/reannounce", {"hashes": torrent_hash})
 
     def start(self, torrent_hash: str) -> None:
         """Запустить раздачу: в 5.x — `start`, раньше — `resume`."""

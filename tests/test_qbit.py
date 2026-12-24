@@ -443,3 +443,16 @@ def test_settings_roundtrip(tmp_path, monkeypatch):
     qbit.save_settings(qbit.Settings(url="http://nas:8181", username="u", password=" p "))
     s = qbit.load_settings()
     assert s.configured() and s.password == " p "
+
+
+def test_add_file_sends_multipart(monkeypatch):
+    client, sent = qbit.Client("http://q"), {}
+    monkeypatch.setattr(client, "_send", lambda path, data=None, params=None, headers=None:
+                        sent.update(path=path, data=data, headers=headers) or b"Ok.")
+    client.add_file(b"d4:infoe\r\n\x00", category="tv", stopped=True)
+    mark = sent["headers"]["Content-Type"].split("boundary=")[1].encode()
+    parts = sent["data"].split(b"--" + mark)
+    assert sent["path"] == "torrents/add" and parts[-1] == b"--\r\n"
+    fields = {p.split(b'name="')[1].split(b'"')[0]: p.split(b"\r\n\r\n", 1)[1][:-2] for p in parts[1:-1]}
+    assert fields[b"torrents"] == b"d4:infoe\r\n\x00" and fields[b"category"] == b"tv"
+    assert fields[b"stopped"] == fields[b"paused"] == b"true"

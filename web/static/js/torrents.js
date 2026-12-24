@@ -78,6 +78,25 @@ document.addEventListener("alpine:init", () => {
         this.q = "";
       }
     },
+    // Файл .torrent: выбран кнопкой или перетащен на блок поиска.
+    async addFile(file) {
+      if (!file) return;
+      if (!/\.torrent$/i.test(file.name)) {
+        await this.$store.ui.info("Это не файл .torrent", "Нужен файл раздачи со страницы трекера.");
+        return;
+      }
+      const url = await new Promise((resolve) => {
+        const reader = new FileReader();
+        reader.onload = () => resolve(reader.result);
+        reader.onerror = () => resolve("");
+        reader.readAsDataURL(file);
+      });
+      const res = await api.post("/api/torrents/add-file", { content: String(url).split(",")[1] || "" });
+      if (res && res.ok) {
+        this.$store.ui.toast(res.text === "Скачиваю" || !res.text ? "Добавлено в qBittorrent - разложу сам" : res.text);
+        await this.$store.app.loadState();
+      }
+    },
     async find() {
       if (!this.q.trim()) return;
       if (this.isLink) return this.addLink();
@@ -216,6 +235,26 @@ document.addEventListener("alpine:init", () => {
       await this.$store.app.loadState();
     },
 
+    // ----------------------------------------------------- ждать сидов --
+    async waitSeeds(r) {
+      const res = await api.post("/api/torrents/wait/add", { hash: r.hash });
+      if (!res) return;
+      this.$store.ui.toast(res.bound ? "Напишу в Telegram, когда появится раздающий"
+        : "Жду - загляните в «Слежение»: Telegram не настроен");
+      await this.$store.app.loadState();
+    },
+    async waitRemove(hash) {
+      await api.post("/api/torrents/wait/remove", { hash });
+      await this.$store.app.loadState();
+    },
+    async waitDownload(hash) {
+      const res = await api.post("/api/torrents/wait/download", { hash });
+      if (res) {
+        this.$store.ui.toast(res.text === "Скачиваю." || !res.text ? "Добавлено в qBittorrent - разложу сам" : res.text);
+        await this.$store.app.loadState();
+      }
+    },
+
     // --------------------------------------------------------- слежение --
     async watch() {
       if (await api.post("/api/torrents/watch/add")) {
@@ -278,6 +317,14 @@ document.addEventListener("alpine:init", () => {
       if (await api.post("/api/torrents/answer", { hash, index })) {
         this.$store.ui.toast(index < 0 ? "Не раскладываю" : "Раскладываю…");
       }
+    },
+    async findOther(hash) {
+      const res = await api.post("/api/torrents/other", { hash });
+      if (!res) return;
+      this.showAll = false;
+      this.setView("search");
+      await this.$store.app.waitJob(res.job);
+      await this.$store.app.loadState();
     },
     async retry(hash) {
       if (await api.post("/api/torrents/retry", { hash })) this.$store.ui.toast("Разложу заново");

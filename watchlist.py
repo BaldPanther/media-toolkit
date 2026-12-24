@@ -21,6 +21,10 @@
 
 Об одном и том же событии бот пишет один раз (`notified`). Качает программа
 только по кнопке — сама ничего не добавляет.
+
+Отдельно — раздачи, у которых сейчас нет сидов (`Wait`): раз в час программа спрашивает о
+них трекеры и пишет, когда раздающий появился. И закачка, что встала (`idle_found`): бот
+предлагает найти другую раздачу того же тайтла.
 """
 from __future__ import annotations
 
@@ -32,6 +36,7 @@ from dataclasses import asdict, dataclass, field, replace
 import autopilot
 import library
 import metaconf
+import net
 import paths
 import qbit
 import search
@@ -41,6 +46,9 @@ _NAME = "watchlist.json"
 CHECK_EVERY = 24 * 3600        # как часто проверять каждый тайтл
 TICK = 3600                    # как часто поток смотрит, кого пора проверить
 OFFER = 3                      # сколько вариантов предлагать
+_WAITS_NAME = "seed_waits.json"
+WAIT_EVERY = 3600              # раздачи без сидов: как часто спрашивать трекеры
+WAIT_SURE = 900                # сид увиден — через столько посмотреть ещё раз: он мог и мелькнуть
 
 SEASON, EPISODE, NEW_SEASONS, MOVIE = "season", "episode", "new_seasons", "movie"
 MODE_LABELS = {SEASON: "весь сезон", EPISODE: "каждая серия", NEW_SEASONS: "новые сезоны",
@@ -76,6 +84,29 @@ class Watch:
     voices: list = field(default_factory=list)      # озвучки в раздачах тайтла — для выбора
 
 
+@dataclass
+class Wait:
+    """Раздача без сидов, которую ждут: всё, что нужно, чтобы скачать её без поиска."""
+    hash: str
+    name: str                           # название раздачи
+    title: str                          # «Тёмная материя (2024)»
+    kind: str
+    tmdb_id: int
+    magnet: str
+    trackers: list = field(default_factory=list)    # [[трекер, страница], …]
+    pages: list = field(default_factory=list)       # `search.pages_of`
+    seasons: list = field(default_factory=list)
+    wanted: list = field(default_factory=list)      # сезоны, нужные из сборника
+    alts: list = field(default_factory=list)        # живые двойники: [{hash, magnet}]
+    shift: list = field(default_factory=lambda: [0, 0])
+    size: int = 0
+    added: float = 0.0
+    last_check: float = 0.0
+    seen_at: float = 0.0                # когда впервые увидели сидов
+    seeds: int = 0                      # сколько их было при последней проверке
+    told: bool = False                  # в Telegram уже написали
+
+
 def _per_episode(rel: search.Release, title) -> int:
     """Размер раздачи на серию (у фильма — весь); серий не узнать — 0."""
     n = search.episode_count(rel, title)
@@ -91,6 +122,10 @@ class Watcher:
         self.on_change = on_change or (lambda: None)
         self.only_in_qbit = False       # последний _offer: все подходящие уже в qBittorrent
         self.items: dict[str, Watch] = {}
+        self.waits: dict[str, Wait] = {}
+        # Варианты вместо вставшей закачки, что предложил бот: хеш вставшей → её раздача и
+        # предложения. Только в памяти — после перезапуска их ищут заново.
+        self.others: dict[str, dict] = {}
         self._lock = threading.RLock()
         self._wake = threading.Event()
         self._thread: threading.Thread | None = None
@@ -99,6 +134,9 @@ class Watcher:
         self.load()
         if bot is not None:
             bot.on("wl", self._on_button)
+            bot.on("sw", self._on_wait_button)
+            bot.on("fo", self._on_find_other)
+            bot.on("ot", self._on_other_button)
 
     # ------------------------------------------------------------ список --
     def load(self) -> None:
@@ -111,6 +149,23 @@ class Watcher:
             # Раздача AniLiberty закреплялась по адресу с хешем — он менялся с каждой серией.
             w.pin = sorted({search.page_key(search.stable_page(p, w.pin_title)) for p in w.pin})
             self.items[w.id] = w
+
+        d = paths.read_json(paths.settings_path(_WAITS_NAME))
+        for raw in d.get("items", []) if isinstance(d, dict) else []:
+            try:
+                x = Wait(**{k: v for k, v in raw.items() if k in Wait.__dataclass_fields__})
+            except TypeError:
+                continue
+            self.waits[x.hash] = x
+
+    def save_waits(self) -> None:
+        with self._saving:
+            with self._lock:
+                data = {"items": [asdict(x) for x in self.waits.values()]}
+            try:
+                paths.write_json(paths.settings_path(_WAITS_NAME), data)
+            except OSError as e:
+                self.log(f"⚠ Слежение: не сохранился список раздач без сидов: {e}")
 
     def save(self) -> None:
         with self._saving:              # снимок и запись — вместе: старый не ляжет поверх нового
@@ -214,11 +269,14 @@ class Watcher:
 
     def _run(self) -> None:
         while True:
-            try:
-                self.tick()
-            except Exception as e:  # noqa: BLE001 — фоновый поток не должен умирать
-                self.log(f"⚠ Слежение: {e}")
-            self._wake.wait(TICK)
+            for work in (self.tick, self.check_waits):
+                try:
+                    work()
+                except Exception as e:  # noqa: BLE001 — фоновый поток не должен умирать
+                    self.log(f"⚠ Слежение: {e}")
+            with self._lock:
+                sure = any(x.seen_at and not x.told for x in self.waits.values())
+            self._wake.wait(WAIT_SURE if sure else TICK)
             self._wake.clear()
 
     def tick(self, now: float | None = None) -> None:
@@ -306,13 +364,14 @@ class Watcher:
         if not number:
             w.status, w.offer = "ещё не начался", []
             return
-        if have.get(number, 0) >= title.aired(number):
+        mine = search.have_numbers(have, number)
+        if not set(range(1, title.aired(number) + 1)) - mine:
             if w.pin:
                 self._pinned_update(w, title, number, min_size)
             else:
                 w.status, w.offer = f"сезон {number}: все вышедшие серии ({episode}) уже есть", []
             return
-        found = self._offer(w, title, [number], full=False, more_than=have.get(number, 0),
+        found = self._offer(w, title, [number], full=False, mine=mine,
                             min_size=min_size)
         where = "в вашей раздаче" if w.pin else "в раздаче"
         if not found:
@@ -322,11 +381,14 @@ class Watcher:
                         f"{self._wanted(w)}")
             return
         top = w.offer[0]
-        w.status = f"сезон {number}: {where} уже {top['episodes']} сер., у вас {have.get(number, 0)}"
+        # Пробел в середине (E01 и E03 есть, E02 нет): раздача не длиннее вашего сезона.
+        got = (f"уже {top['episodes']} сер." if top["episodes"] > have.get(number, 0)
+               else "есть серии, которых у вас нет")
+        w.status = f"сезон {number}: {where} {got}, у вас {have.get(number, 0)}"
         key, voice = self._voice_event(w)
         self._event(w, f"episode:{number}:{top['episodes']}{key}",
-                    f"🆕 <b>{telegram.esc(w.title)}</b>: сезон {number}, {where} уже "
-                    f"{top['episodes']} сер. (у вас {have.get(number, 0)}){voice}", self._buttons(w))
+                    f"🆕 <b>{telegram.esc(w.title)}</b>: сезон {number}, {where} {got} "
+                    f"(у вас {have.get(number, 0)}){voice}", self._buttons(w))
 
     def _pinned_update(self, w: Watch, title, number: int, min_size: int = 0) -> None:
         """Своя раздача, а серии сезона в медиатеке уже все: новая озвучка вышла не
@@ -385,14 +447,14 @@ class Watcher:
         text = " · ".join(parts)
         return text if bare or not text else f" ({text})"
 
-    def _offer(self, w: Watch, title, seasons, full: bool, more_than: int | None = None,
+    def _offer(self, w: Watch, title, seasons, full: bool, mine: set[int] | None = None,
                min_quality: int = 0, min_size: int = 0) -> bool:
         """Лучшие раздачи для сезонов → `w.offer`. → нашлось ли что-нибудь.
         Кнопка качества поиска сюда не относится: лучшее из 4K → 1080p → 720p.
         Только раздачи с русскими дорожками: иначе о сезоне сообщили бы по английской
         раздаче, а о русской (событие то же) — уже нет. Раздача без сезона в названии
         у сериала из нескольких сезонов — неизвестно какого, не предлагается.
-        `more_than` — в раздаче больше серий сезона, чем в медиатеке; `min_size` — не
+        `mine` — серии сезона из медиатеки: в раздаче есть и другие; `min_size` — не
         меньше этого на серию (у фильма — весь файл), в пересчёте на AVC.
 
         Условия тайтла: качество и озвучка. Своя раздача (`pin`) — только она, без
@@ -405,7 +467,8 @@ class Watcher:
                if search.fits(r, title, seasons) and not r.stale and not r.dead
                and (title.kind != library.TV or r.seasons or len(title.seasons) == 1)
                and (not full or search.complete(r, title, seasons))
-               and (more_than is None or (r.episodes and r.episodes[1] > more_than))]
+               and (mine is None or (r.episodes and set(
+                   range(r.episodes[0], r.episodes[1] + 1)) - mine))]
         w.voices = sorted({v for r in fit if search.russian(r) for v in r.voices})
         if w.pin:
             fit = [r for r in fit if {search.page_key(p) for p in search.pages_of(r)} & set(w.pin)]
@@ -468,24 +531,173 @@ class Watcher:
             offer = next((o for o in (w.offer if w else []) if o["hash"].startswith(hash_prefix)), None)
         if w is None or offer is None:
             return False, "Предложение устарело - проверьте заново."
-        if not qbit.load_settings().configured() or self.autopilot is None:
-            return False, "qBittorrent не подключён."
         wanted = ([w.offer_season] if w.offer_season and offer["seasons"]
                   and set(offer["seasons"]) - {w.offer_season} else [])
         pages = offer.get("pages") or [offer.get("page", "")]
-        free, size = autopilot.free_space(w.kind), int(offer.get("size") or 0)
-        if free and size > free and self.autopilot.replaced_by(pages, offer["hash"]) is None:
-            return False, (f"Не хватит места: раздача {autopilot.gb(size)}, свободно "
-                    f"{autopilot.gb(free)}. Освободите место и нажмите ещё раз.")
-        try:
-            said = self.autopilot.add(offer["magnet"], offer["hash"], w.kind, w.tmdb_id,
-                                      offer["title"], wanted, pages, offer["seasons"],
-                                      offer.get("alts") or (), tuple(offer.get("shift") or (0, 0)))
-        except qbit.QbitError as e:
-            return False, f"qBittorrent не взял раздачу: {e}"
-        self.log(f"Слежение: в qBittorrent добавлено - {w.title}: {offer['title']}")
-        return True, said + "."
+        return self._add(w.kind, w.tmdb_id, offer["title"], offer["hash"], offer["magnet"],
+                         int(offer.get("size") or 0), wanted, pages, offer["seasons"],
+                         offer.get("alts"), offer.get("shift"), w.title)
 
     def _on_button(self, args: str) -> str:
         watch_id, _, prefix = args.partition(":")
         return self.download(watch_id, prefix)[1]
+
+    # ------------------------------------------------------ ждать сидов --
+    def wait_for(self, x: Wait) -> None:
+        with self._lock:
+            x.added = time.time()
+            self.waits[x.hash] = x
+        self.save_waits()
+        self._wake.set()
+
+    def stop_waiting(self, h: str) -> None:
+        with self._lock:
+            self.waits.pop(h, None)
+        self.save_waits()
+
+    def check_waits(self, now: float | None = None) -> None:
+        """Раздачи без сидов: не появился ли раздающий. Спрашиваются сами трекеры, без
+        поиска. Сид увиден — через `WAIT_SURE` ещё раз, и если он на месте — сообщение."""
+        now = now or time.time()
+        with self._lock:
+            due = [x for x in self.waits.values()
+                   if now - x.last_check >= (WAIT_SURE if x.seen_at and not x.told else WAIT_EVERY)]
+        if not due:
+            return
+        rels = [search.Release(hash=h, title=x.name, magnet=magnet, trackers=[list(t) for t in x.trackers])
+                for x in due for h, magnet in [(x.hash, x.magnet)]
+                + [(a["hash"], a["magnet"]) for a in x.alts]]
+        search.check_alive(rels)
+        live = {r.hash: seeds_now(r) for r in rels}
+        for x in due:
+            x.last_check = now
+            x.seeds = max(live.get(h, 0) for h in [x.hash] + [a["hash"] for a in x.alts])
+            if not x.seeds:
+                x.seen_at = 0.0 if not x.told else x.seen_at
+                continue
+            if not x.seen_at:
+                x.seen_at = now
+                continue
+            if x.told or self.bot is None:
+                continue
+            page = next((p for _, p in x.trackers if p), "")
+            if self.bot.notify(f"🌱 <b>{telegram.esc(x.title)}</b>: у раздачи появились раздающие\n\n"
+                               f"{telegram.esc(x.name)}",
+                               [[("Скачать", f"sw:{x.hash[:20]}")]] + ([[("Страница раздачи", page)]]
+                                                                       if page else [])):
+                x.told = True
+                self.log(f"Слежение: {x.title} - появились сиды, сообщено в Telegram: {x.name}")
+        self.save_waits()
+        self.on_change()
+
+    def download_waited(self, prefix: str) -> tuple[bool, str]:
+        with self._lock:
+            x = next((x for x in self.waits.values() if x.hash.startswith(prefix)), None) if prefix else None
+        if x is None:
+            return False, "Этой раздачи в списке уже нет."
+        ok, said = self._add(x.kind, x.tmdb_id, x.name, x.hash, x.magnet, x.size, x.wanted, x.pages,
+                             x.seasons, x.alts, x.shift, x.title)
+        if ok:
+            self.stop_waiting(x.hash)
+        return ok, said
+
+    def _on_wait_button(self, args: str) -> str:
+        return self.download_waited(args)[1]
+
+    # --------------------------------------------------- закачка встала --
+    def idle_found(self, item) -> None:
+        """Закачка стоит без сидов (`autopilot.Item`) — сообщить с кнопкой «Найти другую»."""
+        if self.bot is not None:
+            self.bot.notify(f"⏳ {telegram.esc(autopilot.IDLE_TEXT.format(name=item.name))}.",
+                            [[("Найти другую", f"fo:{item.hash[:20]}")]] if item.tmdb_id else None)
+
+    def _on_find_other(self, args: str) -> str:
+        """Поиск идёт секунды, а ответ на кнопку Telegram ждёт недолго — варианты придут
+        отдельным сообщением."""
+        item = self._idle_item(args)
+        if item is None:
+            return "Этой раздачи уже нет в qBittorrent."
+        threading.Thread(target=self._find_other, args=(item,), name="find-other", daemon=True).start()
+        return "Ищу - пришлю варианты."
+
+    def _idle_item(self, prefix: str):
+        with self.autopilot._lock:
+            return next((i for i in self.autopilot.items.values()
+                         if prefix and i.hash.startswith(prefix)), None)
+
+    def _find_other(self, item) -> None:
+        try:
+            offers = self.find_other(item)
+        except (net.NetError, OSError, ValueError) as e:
+            self.log(f"⚠ Слежение: другая раздача вместо «{item.name}»: {e}")
+            self.bot.notify(f"Не получилось поискать: {telegram.esc(str(e))}")
+            return
+        name = telegram.esc(item.title or item.name)
+        if not offers:
+            self.bot.notify(f"<b>{name}</b>: других живых раздач с русской озвучкой сейчас нет.")
+            return
+        self.others[item.hash] = {"item": item, "offers": offers}
+        rows = [[(("⭐ " if n == 0 else f"{n + 1}. ") + f"{r.why} · сидов {r.seeds}",
+                  f"ot:{item.hash[:20]}:{r.hash[:12]}")] for n, r in enumerate(offers)]
+        self.bot.notify(f"<b>{name}</b>: другие раздачи.\n\nСначала уберите из qBittorrent ту, что "
+                        f"встала, вместе с файлами: недокачанные серии иначе считаются уже "
+                        f"имеющимися.", rows)
+
+    def find_other(self, item) -> list[search.Release]:
+        """Лучшие живые раздачи того же тайтла и сезонов, кроме самой `item` и тех, что уже
+        в qBittorrent."""
+        meta = metaconf.load_settings()
+        title = search.title_info(item.kind, item.tmdb_id, meta.tmdb_key)
+        seasons = item.wanted or item.seasons
+        present = self.autopilot.present() | {item.hash}
+        prefs = search.load_prefs()
+        fit = [r for r in search.find(title, log=self.log, seasons=seasons)
+               if search.fits(r, title, seasons) and search.russian(r) and r.seeds >= 1
+               and not r.dead and not r.stale and not r.hi10 and search.picture_ok(r, prefs)
+               and not search.hashes(r) & present]
+        return search.rank(fit, title, prefs, seasons)[:OFFER]
+
+    def _on_other_button(self, args: str) -> str:
+        old, _, prefix = args.partition(":")
+        found = next((v for h, v in self.others.items() if old and h.startswith(old)), None)
+        r = next((r for r in found["offers"] if r.hash.startswith(prefix)), None) if found else None
+        if r is None:
+            return "Предложение устарело - нажмите «Найти другую» ещё раз."
+        item = found["item"]
+        if item.hash in self._in_qbit():
+            return "Сначала уберите вставшую раздачу из qBittorrent вместе с файлами."
+        wanted = item.wanted if set(r.seasons) - set(item.wanted) else []
+        return self._add(item.kind, item.tmdb_id, r.title, r.hash, r.magnet, r.size, wanted,
+                         search.pages_of(r), r.seasons, search.alternatives(r),
+                         (r.shift, r.shift_upto), item.title)[1]
+
+    def _in_qbit(self) -> set[str]:
+        try:
+            return {str(i.get("hash", "")) for i in qbit.connect(qbit.load_settings()).torrents()}
+        except qbit.QbitError:
+            return self.autopilot.present()
+
+    def _add(self, kind, tmdb_id, name, h, magnet, size, wanted, pages, seasons, alts, shift,
+             label) -> tuple[bool, str]:
+        """Раздачу — в qBittorrent. → (добавлена ли, что сказать)."""
+        if not qbit.load_settings().configured() or self.autopilot is None:
+            return False, "qBittorrent не подключён."
+        free = autopilot.free_space(kind)
+        if free and size > free and self.autopilot.replaced_by(pages, h) is None:
+            return False, (f"Не хватит места: раздача {autopilot.gb(size)}, свободно "
+                           f"{autopilot.gb(free)}. Освободите место и нажмите ещё раз.")
+        try:
+            said = self.autopilot.add(magnet, h, kind, tmdb_id, name, wanted, pages, seasons,
+                                      alts or (), tuple(shift or (0, 0)))
+        except qbit.QbitError as e:
+            return False, f"qBittorrent не взял раздачу: {e}"
+        self.log(f"Слежение: в qBittorrent добавлено - {label}: {name}")
+        return True, said + "."
+
+
+def seeds_now(rel: search.Release) -> int:
+    """Раздающих сейчас — только то, что сказали сами трекеры. rutracker числа сидов не
+    говорит, лишь участников: у раздачи без сидов это тоже повод посмотреть."""
+    if rel.seeds_live and rel.seeds:
+        return rel.seeds
+    return rel.rutracker_peers or 0

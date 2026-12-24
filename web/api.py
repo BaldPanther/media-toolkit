@@ -136,6 +136,20 @@ def set_path():
 
 
 # ------------------------------------------------------------ настройки --
+# Пароли, ключи и токен страница не получает: без пароля на вход их прочитало бы любое
+# устройство в сети. Вместо сохранённого — точки; вернулись точки — значит, не меняли.
+SAVED = "•" * 8
+
+
+def _shown(secret: str) -> str:
+    return SAVED if secret else ""
+
+
+def _secret(value, old: str) -> str:
+    value = str(value or "")
+    return old if SAVED[0] in value else value
+
+
 def _settings_dict() -> dict:
     meta = metaconf.load_settings()
     sub = subs.load_settings()
@@ -144,23 +158,25 @@ def _settings_dict() -> dict:
     kd = kodi.load_settings()
     return {
         "meta": {
-            "tmdb_key": meta.tmdb_key, "fanart_key": meta.fanart_key,
-            "omdb_key": meta.omdb_key, "meta_language": meta.meta_language,
+            "tmdb_key": _shown(meta.tmdb_key), "fanart_key": _shown(meta.fanart_key),
+            "omdb_key": _shown(meta.omdb_key), "meta_language": meta.meta_language,
             "name_language": meta.name_language, "art_languages": meta.art_languages,
             "poster_size": meta.poster_size, "movies_roots": meta.movies_roots,
             "tv_roots": meta.tv_roots, "sets_folder": meta.sets_folder,
         },
-        "subs": {"username": sub.username, "password": sub.password,
-                 "apikey": sub.apikey, "use_fallback": sub.use_fallback},
-        "qbit": {"url": qb.url, "username": qb.username, "password": qb.password,
+        "subs": {"username": sub.username, "password": _shown(sub.password),
+                 "apikey": _shown(sub.apikey), "use_fallback": sub.use_fallback},
+        "qbit": {"url": qb.url, "username": qb.username,
+                 "password": _shown(qb.password),
                  "remote_root": qb.remote_root, "local_root": qb.local_root,
                  "auto": qb.auto, "tv_category": qb.tv_category,
                  "movies_category": qb.movies_category},
-        "telegram": {"token": tg.token, "bound": tg.configured() and bool(tg.chat_id)},
-        "kodi": {"url": kd.url, "username": kd.username, "password": kd.password,
+        "telegram": {"token": _shown(tg.token), "bound": tg.configured() and bool(tg.chat_id)},
+        "kodi": {"url": kd.url, "username": kd.username,
+                 "password": _shown(kd.password),
                  "remove_folders": kd.remove_folders},
         "search": {"voices": search.load_prefs().voices,
-                   "jacred_key": search.jacred_key(),
+                   "jacred_key": _shown(search.jacred_key()),
                    "sources": [{"url": s.get("url", ""), "on": not s.get("off"),
                                 "label": s.get("url", "") + (f" ({s['type']})" if s.get("type") != "jacred" else "")}
                                for s in search.all_sources(with_off=True)],
@@ -188,7 +204,7 @@ def _str_list(value) -> list[str]:
 
 def _text(data: dict, old, key: str) -> str:
     """Поле формы; чего в ней нет — как было. Пароли не обрезаются."""
-    value = str(data.get(key, getattr(old, key)) or "")
+    value = _secret(data.get(key, getattr(old, key)), getattr(old, key))
     return value if key == "password" else value.strip()
 
 
@@ -239,7 +255,8 @@ def qbit_check():
 @bp.post("/api/telegram/check")
 def telegram_check():
     """Имя бота по токену из формы и привязан ли чат."""
-    token = str((replies.body().get("telegram") or {}).get("token", "")).strip()
+    token = _secret((replies.body().get("telegram") or {}).get("token"),
+                    telegram.load_settings().token).strip()
     if not token:
         raise UserError("Нет токена", "Впишите токен бота от @BotFather.")
     try:
@@ -290,7 +307,7 @@ def save_settings():
         s = metaconf.load_settings()
         for key in ("tmdb_key", "fanart_key", "omdb_key"):
             if key in meta_in:
-                setattr(s, key, str(meta_in[key] or "").strip())
+                setattr(s, key, _secret(meta_in[key], getattr(s, key)).strip())
         if meta_in.get("meta_language") in metaconf.LANGUAGES:
             s.meta_language = meta_in["meta_language"]
         if meta_in.get("name_language") in metaconf.NAME_MODES:
@@ -310,8 +327,8 @@ def save_settings():
         old = subs.load_settings()
         subs.save_settings(subs.Settings(
             username=str(subs_in.get("username", old.username) or "").strip(),
-            password=str(subs_in.get("password", old.password) or ""),
-            apikey=str(subs_in.get("apikey", old.apikey) or "").strip(),
+            password=_secret(subs_in.get("password", old.password), old.password),
+            apikey=_secret(subs_in.get("apikey", old.apikey), old.apikey).strip(),
             use_fallback=bool(subs_in.get("use_fallback", old.use_fallback)),
         ))
     qbit_in = data.get("qbit")
@@ -320,7 +337,7 @@ def save_settings():
     tg_in = data.get("telegram")
     if isinstance(tg_in, dict) and "token" in tg_in:
         old = telegram.load_settings()
-        token = str(tg_in.get("token") or "").strip()
+        token = _secret(tg_in.get("token"), old.token).strip()
         # Другой бот — другой чат: привязку начинаем заново.
         telegram.save_settings(telegram.Settings(
             token=token, chat_id=old.chat_id if token == old.token.strip() else 0))
@@ -334,9 +351,10 @@ def save_settings():
         search.save_prefs(prefs)
     if isinstance(search_in, dict) and isinstance(search_in.get("sources_on"), dict):
         search.set_sources_on({str(k): bool(v) for k, v in search_in["sources_on"].items()})
-    if (isinstance(search_in, dict) and isinstance(search_in.get("jacred_key"), str)
-            and search_in["jacred_key"].strip() != search.jacred_key()):
-        search.set_jacred_key(search_in["jacred_key"])
+    if isinstance(search_in, dict) and isinstance(search_in.get("jacred_key"), str):
+        key = _secret(search_in["jacred_key"], search.jacred_key()).strip()
+        if key != search.jacred_key():
+            search.set_jacred_key(key)
     st.log.add("Настройки сохранены.")
     for tab in st.tabs.values():
         hook = getattr(tab, "on_settings_changed", None)

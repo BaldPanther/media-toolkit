@@ -65,7 +65,7 @@ def test_settings_roundtrip_keeps_unsent_fields(client, cfg):
     assert saved.art_languages == ["en", "orig", ""]
     assert saved.name_language == metaconf.NAME_AUTO  # неизвестный режим не принят
     got = client.get("/api/settings").get_json()
-    assert got["meta"]["tmdb_key"] == "new-key"
+    assert got["meta"]["tmdb_key"] == "••••••••"        # сам ключ страница не получает
     assert "name_modes" in got["choices"]
     assert got["meta"]["sets_folder"] == ""
     client.post("/api/settings", json={"meta": {"sets_folder": " /media/movie_set_artwork "}})
@@ -99,7 +99,9 @@ def test_settings_jacred_key(client, cfg):
     client.post("/api/settings", json={"search": {"voices": [], "jacred_key": " abc "}})
     assert search.jacred_key() == "abc"
     got = client.get("/api/settings").get_json()
-    assert got["search"]["jacred_key"] == "abc"
+    assert got["search"]["jacred_key"] == "••••••••"
+    client.post("/api/settings", json={"search": got["search"]})      # сохранили, не меняя
+    assert search.jacred_key() == "abc"
     assert all("abc" not in s["label"] for s in got["search"]["sources"])   # ключ в списке не светится
 
 
@@ -144,7 +146,7 @@ def test_settings_telegram_kodi_and_auto(client, cfg):
     assert q.auto and q.tv_category == "TV" and q.movies_category == "movies"
     assert kodi.load_settings().url == "http://tv:8080"
     got = client.get("/api/settings").get_json()
-    assert got["telegram"] == {"token": "old", "bound": True}
+    assert got["telegram"] == {"token": "••••••••", "bound": True}
     # Другой токен — другой бот: привязку чата начинаем заново.
     client.post("/api/settings", json={"telegram": {"token": "new"}})
     assert telegram.load_settings().chat_id == 0
@@ -383,3 +385,27 @@ def test_answer_is_for_the_question_that_was_asked(state):
     assert again["ask"]["about"] != asked["about"] and done == []
     state.path = "/lib/A"
     assert c.post("/api/test-about", json=said).get_json() == {"ok": True} and done == ["/lib/A"]
+
+
+def test_secrets_never_leave_the_server_and_survive_saving(client, cfg):
+    import kodi
+    import qbit
+    import telegram
+    metaconf.save_settings(metaconf.Settings(tmdb_key="S-tmdb", fanart_key="S-fan", omdb_key="S-omdb"))
+    subs.save_settings(subs.Settings("u", "S-os", "S-oskey", True))
+    qbit.save_settings(qbit.Settings(url="http://q", password="S-qbit"))
+    kodi.save_settings(kodi.Settings(url="http://k", password="S-kodi"))
+    telegram.save_settings(telegram.Settings(token="S-tg", chat_id=7))
+    res = client.get("/api/settings")
+    assert "S-" not in res.get_data(as_text=True)
+    form = res.get_json()
+    client.post("/api/settings", json={k: form[k] for k in ("meta", "subs", "qbit", "kodi", "telegram")})
+    s = metaconf.load_settings()
+    assert (s.tmdb_key, s.fanart_key, s.omdb_key) == ("S-tmdb", "S-fan", "S-omdb")
+    assert (subs.load_settings().password, subs.load_settings().apikey) == ("S-os", "S-oskey")
+    assert (qbit.load_settings().password, kodi.load_settings().password) == ("S-qbit", "S-kodi")
+    assert (telegram.load_settings().token, telegram.load_settings().chat_id) == ("S-tg", 7)
+    # Набрали новое или стёрли — так и сохраняется.
+    client.post("/api/settings", json={"qbit": {**form["qbit"], "password": "new"},
+                                       "kodi": {**form["kodi"], "password": ""}})
+    assert (qbit.load_settings().password, kodi.load_settings().password) == ("new", "")

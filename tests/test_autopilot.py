@@ -1371,3 +1371,61 @@ def test_codec_check_ok_video_and_downloaded_hi10(env, monkeypatch):
     other = ap.items["h2"]
     assert other.hi10 and "уже скачана" in other.note
     assert ("stop", "h2") not in fake.events and said == []
+
+
+def test_stalled_download_is_reported_once(env):
+    tv, fake, _ = env
+    _add(tv, fake)
+    ap = autopilot.Autopilot()
+    told = []
+    ap.on_idle = lambda item: told.append(item.name)
+    fake.reannounce = lambda h: fake.events.append(("reannounce", h))
+    ap.tick()
+    item = ap.items["h1"]
+    fake.states["h1"] = "stalledDL"
+
+    def later(seconds):
+        item.moved_at -= seconds
+        ap.tick()
+
+    later(60)
+    assert not item.idle
+    later(autopilot.IDLE)
+    assert item.idle and told == ["Show.S01.1080p"] and ("reannounce", "h1") in fake.events
+    later(autopilot.IDLE)
+    assert len(told) == 1
+    fake.progress = 0.4                                     # сид вернулся
+    ap.tick()
+    assert not item.idle
+    fake.states["h1"] = "stoppedDL"                         # на паузе — не простой
+    later(autopilot.IDLE)
+    assert not item.idle
+    fake.states["h1"], fake.seeds["h1"] = "stalledDL", 1    # раздающий есть, просто молчит
+    later(autopilot.IDLE)
+    assert not item.idle and len(told) == 1
+
+
+def test_time_when_program_was_off_is_not_a_stall(env):
+    tv, fake, _ = env
+    _add(tv, fake)
+    ap = autopilot.Autopilot()
+    told = []
+    ap.on_idle = told.append
+    fake.states["h1"] = "stalledDL"
+    ap.tick()
+    item = ap.items["h1"]
+    item.moved_at -= 10 * autopilot.IDLE
+    item.seen -= 10 * autopilot.IDLE
+    ap.tick()
+    assert not item.idle and told == []
+
+
+def test_torrent_file_is_added_paused_and_arranged(env):
+    tv, fake, _ = env
+    fake.add_file = lambda content, name="", category="", stopped=False: (
+        fake.events.append(("file", content, category, stopped)), fake.add(A, EPISODE))
+    ap = autopilot.Autopilot()
+    assert ap.add("", A, library.TV, 1, "Show", file=b"torrent") == "Скачиваю"
+    assert fake.events[0] == ("file", b"torrent", "tv", True)
+    ap.tick()
+    assert ap.items[A].status == autopilot.DONE and ("start", A) in fake.events

@@ -27,21 +27,21 @@
               <div class="field">
                 <label for="k-tmdb">Ключ TMDb <span class="danger-text">*</span></label>
                 <div class="input-group">
-                  <input id="k-tmdb" class="input mono" type="text" x-model="data.meta.tmdb_key" spellcheck="false" autocomplete="off">
+                  <input id="k-tmdb" class="input mono" type="text" x-model="data.meta.tmdb_key" @focus="pickSaved($event)" spellcheck="false" autocomplete="off">
                   <a class="btn" :href="data.key_urls.tmdb" target="_blank" rel="noopener">Получить ключ<svg class="icon"><use href="#i-external"/></svg></a>
                 </div>
               </div>
               <div class="field">
                 <label for="k-fanart">Ключ Fanart.tv</label>
                 <div class="input-group">
-                  <input id="k-fanart" class="input mono" type="text" x-model="data.meta.fanart_key" spellcheck="false" autocomplete="off">
+                  <input id="k-fanart" class="input mono" type="text" x-model="data.meta.fanart_key" @focus="pickSaved($event)" spellcheck="false" autocomplete="off">
                   <a class="btn" :href="data.key_urls.fanart" target="_blank" rel="noopener">Получить ключ<svg class="icon"><use href="#i-external"/></svg></a>
                 </div>
               </div>
               <div class="field">
                 <label for="k-omdb">Ключ OMDb</label>
                 <div class="input-group">
-                  <input id="k-omdb" class="input mono" type="text" x-model="data.meta.omdb_key" spellcheck="false" autocomplete="off">
+                  <input id="k-omdb" class="input mono" type="text" x-model="data.meta.omdb_key" @focus="pickSaved($event)" spellcheck="false" autocomplete="off">
                   <a class="btn" :href="data.key_urls.omdb" target="_blank" rel="noopener">Получить ключ<svg class="icon"><use href="#i-external"/></svg></a>
                 </div>
               </div>
@@ -59,8 +59,8 @@
               <div class="field">
                 <label for="os-pass">Пароль</label>
                 <div class="input-group">
-                  <input id="os-pass" class="input" :type="showPass ? 'text' : 'password'" x-model="data.subs.password" autocomplete="new-password">
-                  <button type="button" class="btn btn-icon" @click="showPass = !showPass" :title="showPass ? 'Скрыть' : 'Показать'">
+                  <input id="os-pass" class="input" :type="showPass ? 'text' : 'password'" x-model="data.subs.password" @focus="pickSaved($event)" autocomplete="new-password">
+                  <button type="button" class="btn btn-icon" @click="showPass = !showPass" :disabled="isSaved(data.subs.password)" :title="showPass ? 'Скрыть' : 'Показать'">
                     <svg class="icon"><use :href="showPass ? '#i-eye-off' : '#i-eye'"/></svg>
                   </button>
                 </div>
@@ -68,7 +68,7 @@
               <div class="field">
                 <label for="os-key">API-ключ</label>
                 <div class="input-group">
-                  <input id="os-key" class="input mono" type="text" x-model="data.subs.apikey" spellcheck="false" autocomplete="off">
+                  <input id="os-key" class="input mono" type="text" x-model="data.subs.apikey" @focus="pickSaved($event)" spellcheck="false" autocomplete="off">
                   <a class="btn" :href="data.key_urls.opensubtitles" target="_blank" rel="noopener">Получить ключ<svg class="icon"><use href="#i-external"/></svg></a>
                 </div>
               </div>
@@ -162,8 +162,8 @@
               <div class="field">
                 <label for="qb-pass">Пароль</label>
                 <div class="input-group">
-                  <input id="qb-pass" class="input" :type="showQbitPass ? 'text' : 'password'" x-model="data.qbit.password" autocomplete="new-password">
-                  <button type="button" class="btn btn-icon" @click="showQbitPass = !showQbitPass" :title="showQbitPass ? 'Скрыть' : 'Показать'">
+                  <input id="qb-pass" class="input" :type="showQbitPass ? 'text' : 'password'" x-model="data.qbit.password" @focus="pickSaved($event)" autocomplete="new-password">
+                  <button type="button" class="btn btn-icon" @click="showQbitPass = !showQbitPass" :disabled="isSaved(data.qbit.password)" :title="showQbitPass ? 'Скрыть' : 'Показать'">
                     <svg class="icon"><use :href="showQbitPass ? '#i-eye-off' : '#i-eye'"/></svg>
                   </button>
                 </div>
@@ -209,7 +209,7 @@
                 Потом напишите своему боту /start: он запомнит этот чат и будет слушать только его.</p>
               <div class="field">
                 <label for="tg-token">Токен бота</label>
-                <input id="tg-token" class="input mono" type="text" x-model="data.telegram.token"
+                <input id="tg-token" class="input mono" type="text" x-model="data.telegram.token" @focus="pickSaved($event)"
                        placeholder="1234567890:AA…" spellcheck="false" autocomplete="off">
               </div>
               <span class="small" :class="data.telegram.bound ? 'ok-text' : 'faint'"
@@ -243,8 +243,8 @@
               <div class="field">
                 <label for="kodi-pass">Пароль</label>
                 <div class="input-group">
-                  <input id="kodi-pass" class="input" :type="showKodiPass ? 'text' : 'password'" x-model="data.kodi.password" autocomplete="new-password">
-                  <button type="button" class="btn btn-icon" @click="showKodiPass = !showKodiPass" :title="showKodiPass ? 'Скрыть' : 'Показать'">
+                  <input id="kodi-pass" class="input" :type="showKodiPass ? 'text' : 'password'" x-model="data.kodi.password" @focus="pickSaved($event)" autocomplete="new-password">
+                  <button type="button" class="btn btn-icon" @click="showKodiPass = !showKodiPass" :disabled="isSaved(data.kodi.password)" :title="showKodiPass ? 'Скрыть' : 'Показать'">
                     <svg class="icon"><use :href="showKodiPass ? '#i-eye-off' : '#i-eye'"/></svg>
                   </button>
                 </div>
@@ -279,7 +279,7 @@
               <div class="field">
                 <label for="s-jacred">Ключ jacred.su</label>
                 <div class="input-group">
-                  <input id="s-jacred" class="input mono" type="text" x-model="data.search.jacred_key"
+                  <input id="s-jacred" class="input mono" type="text" x-model="data.search.jacred_key" @focus="pickSaved($event)"
                          spellcheck="false" autocomplete="off">
                   <a class="btn" :href="data.key_urls.jacred" target="_blank" rel="noopener">Получить ключ<svg class="icon"><use href="#i-external"/></svg></a>
                 </div>

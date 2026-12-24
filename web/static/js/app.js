@@ -281,6 +281,11 @@ document.addEventListener("alpine:init", () => {
     kodiCheck() { return this.check("kodiResult", "/api/kodi/check", { kodi: this.data.kodi }); },
     close() { this.visible = false; },
 
+    // Сохранённые пароли и ключи сервер не присылает - вместо них точки. Щёлкнули в поле -
+    // точки выделяются целиком: набранное заменит их, а не допишется в конец.
+    isSaved(value) { return String(value || "").includes("•"); },
+    pickSaved(event) { if (this.isSaved(event.target.value)) event.target.select(); },
+
     artLabel(code) {
       const labels = this.data.choices.art_languages;
       return code in labels ? labels[code] : code;

@@ -1877,3 +1877,56 @@ def test_aniliberty_page_is_the_same_for_a_new_version():
                            magnet="", trackers=[["aniliberty", page + "c" * 40]])
     keys = [{search.page_key(p) for p in search.pages_of(r)} for r in (old, new, other)]
     assert keys[0] == keys[1] != keys[2]
+
+
+def test_missing_episodes_are_named():
+    t = _title()
+    t.last_aired = (2, t.season(2).episodes)
+    have = search.Have([(1, n) for n in (1, 3, 4, 5, 6)])
+
+    def rel(episodes=(), seasons=(1,), **kw):
+        return search.Release("a" * 40, "Show", "", episodes=list(episodes), seasons=list(seasons), **kw)
+
+    assert have == {1: 5}
+    assert search.adds_text(rel([1, 9, 9]), t, have, [1]) == "добавит E02, E07-09"
+    assert search.adds_text(rel([1, 2, 9]), t, have, [1]) == "добавит E02"
+    assert search.adds_text(rel([3, 6, 9]), t, have, [1]) == ""
+    assert search.adds_text(rel([1, 5, 5], seasons=[2]), t, have, [2]) == ""      # сезона нет вовсе
+    assert search.adds_text(rel(seasons=[1, 2]), t, have, [1]) == "добавит сезон 1: E02, E07-09"
+    # Раздача с пропущенной серией выше той, где всё уже есть, хотя та и длиннее.
+    gap, old = rel([1, 2, 9]), rel([3, 6, 9])
+    ranked = search.rank([old, gap], t, search.Prefs(), [1], have)
+    assert ranked[0] is gap and "эти серии уже есть" in old.notes
+
+
+def test_wait_for_seeds_and_torrent_file_from_the_page(web, monkeypatch):
+    import base64
+    st, c, added = web
+    c.post("/api/torrents/search", json={"query": "Тёмная материя", "kind": "tv"})
+    assert st.jobs.wait()
+    c.post("/api/torrents/search/options", json={"quality": 1080, "hdr": True})
+    tab = st.tabs["torrents"]
+    rel = tab.releases[0]
+    rel.seeds = 0
+    shown = next(r for r in _search(c)["releases"] if r["hash"] == rel.hash)
+    assert shown["can_wait"] and not shown["waiting"]
+    assert c.post("/api/torrents/wait/add", json={"hash": rel.hash}).get_json()["ok"]
+    shown = next(r for r in _search(c)["releases"] if r["hash"] == rel.hash)
+    assert shown["waiting"] and not shown["can_wait"]
+    waits = c.get("/api/state").get_json()["tabs"]["torrents"]["waits"]
+    assert [(x["title"], x["seeds"]) for x in waits] == [("Тёмная материя (2024)", 0)]
+    c.post("/api/torrents/wait/remove", json={"hash": rel.hash})
+    assert tab.watcher.waits == {}
+
+    # Файл .torrent: к тайтлу, что открыт в поиске, или опознать.
+    bad = c.post("/api/torrents/add-file", json={"content": base64.b64encode(b"<html>").decode()})
+    assert bad.get_json()["error"]["title"] == "Это не файл .torrent"
+    given = []
+    monkeypatch.setattr(tab.autopilot, "add", lambda *a, **kw: given.append((a, kw)) or "Скачиваю")
+    body = {"content": base64.b64encode(b"d4:infod4:name12:Show.S02.mkvee").decode()}
+    ask = c.post("/api/torrents/add-file", json=body).get_json()["ask"]
+    assert ask["text"] == "Show.S02.mkv"
+    assert [b["value"] for b in ask["buttons"]] == [None, "title", "tv", "movie"]
+    assert c.post("/api/torrents/add-file", json={**body, "answers": {"where": "title"}}).get_json()["ok"]
+    (args, kw), = given
+    assert args[2:5] == ("tv", 1, "Show.S02.mkv") and kw["file"].startswith(b"d4:info")

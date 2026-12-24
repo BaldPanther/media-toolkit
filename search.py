@@ -2079,10 +2079,9 @@ def rank(releases: list[Release], title: Title, prefs: Prefs, seasons=(), have=N
     """Лучшие сверху: с русскими дорожками, все серии, качество повыше, картинка
     под галки, любимая озвучка, сиды. Фильтры (`picture_ok`, качество) — до вызова.
 
-    `have` — сколько серий каждого сезона уже в медиатеке (`in_library`): среди неполных
+    `have` — какие серии каждого сезона уже в медиатеке (`in_library`): среди неполных
     раздач выше та, где больше серий, которых там нет. У вас 24 из 37 — третья часть
-    сезона (серии 25-37) выше первой (1-12), хоть в ней и столько же серий. Что на диске
-    первые серии сезона подряд — допущение: медиатека знает только их число.
+    сезона (серии 25-37) выше первой (1-12), хоть в ней и столько же серий.
 
     `mine` — что из сериала уже в медиатеке (`library_version`): раздача в `HEAVY` раз
     тяжелее на серию — после раздач размером как ваша, до источника (Remux, BDRip)."""
@@ -2098,9 +2097,8 @@ def rank(releases: list[Release], title: Title, prefs: Prefs, seasons=(), have=N
         # пять серий третьего сезона лучше сборника на 48 ГБ с одной.
         count = r.episodes[1] - r.episodes[0] + 1 if r.episodes and not full else 0
         own = r.seasons or (list(seasons) if len(seasons) == 1 else [])
-        owned = (have or {}).get(max(own), 0) if count and own else 0
-        if owned:
-            count = max(0, r.episodes[1] - max(r.episodes[0] - 1, owned))
+        if count and own and (have or {}).get(max(own), 0):
+            count = len(set(range(r.episodes[0], r.episodes[1] + 1)) - have_numbers(have, max(own)))
             if not count:
                 had.add(id(r))
         # OVA под выбранным сезоном — ниже всех раздач сезона, даже неполных.
@@ -2184,19 +2182,72 @@ def _why(r: Release, prefs: Prefs) -> str:
     return " · ".join(parts)
 
 
+class Have(dict):
+    """Сезон → сколько его серий в медиатеке. `numbers` — какие именно: E01 и E03 — это две
+    серии, но не первые две, и раздача «1-2» добавит E02."""
+
+    def __init__(self, episodes=()):
+        self.numbers: dict[int, set[int]] = {}
+        for season, episode in episodes:
+            self.numbers.setdefault(season, set()).add(episode)
+        super().__init__({s: len(n) for s, n in self.numbers.items()})
+
+
+def have_numbers(have, season: int) -> set[int]:
+    """Номера серий сезона, что уже есть; известно только число — считаем, что первые."""
+    numbers = getattr(have, "numbers", None)
+    if numbers is not None:
+        return numbers.get(season, set())
+    return set(range(1, (have or {}).get(season, 0) + 1))
+
+
+def new_episodes(rel: Release, title: Title, have, seasons=()) -> dict[int, list[int]]:
+    """Сезон → серии раздачи, которых в медиатеке нет. Серии в названии посчитаны в
+    последнем сезоне раздачи; у сборника целых сезонов — все вышедшие."""
+    if title.kind != library.TV or specials_only(rel):
+        return {}
+    own = rel.seasons or (list(seasons) if len(seasons) == 1 else [])
+    out = {}
+    for n in own:
+        if rel.episodes and n == max(own):
+            there = range(max(rel.episodes[0], 1), rel.episodes[1] + 1)
+        elif rel.episodes or len(own) > 1 or rel.pack:
+            there = range(1, title.aired(n) + 1)
+        else:
+            continue
+        missing = sorted(set(there) - have_numbers(have, n))
+        if missing:
+            out[n] = missing
+    return out
+
+
+def adds_text(rel: Release, title: Title, have, seasons=()) -> str:
+    """«добавит E02, E07-09» — если сезон в медиатеке есть, но с пробелами; сезона нет
+    вовсе — и так ясно, что добавится всё. Из сборника — про выбранные сезоны."""
+    parts = []
+    for n, missing in sorted(new_episodes(rel, title, have, seasons).items()):
+        if have_numbers(have, n) and (not seasons or n in seasons):
+            runs: list[list[int]] = []
+            for e in missing:
+                if runs and e == runs[-1][1] + 1:
+                    runs[-1][1] = e
+                else:
+                    runs.append([e, e])
+            text = ", ".join(f"E{a:02d}" + (f"-{b:02d}" if b > a else "") for a, b in runs)
+            parts.append((f"сезон {n}: " if len(rel.seasons) > 1 else "") + text)
+    return "добавит " + "; ".join(parts) if parts else ""
+
+
 def in_library(title: Title, roots) -> tuple[str, dict[int, int]]:
     """Тайтл в медиатеке: папка и сколько серий каждого сезона уже на диске.
 
     Папка ищется по номеру TMDb в .nfo тайтла — имя папки могло быть любым.
-    У фильма словарь пустой: важен сам факт папки.
+    У фильма словарь пустой: важен сам факт папки. Какие именно серии — `Have.numbers`.
     """
     folder = library_dir(title.kind, title.tmdb_id, roots)
     if not folder or title.kind != library.TV:
         return folder, {}
-    have: dict[int, int] = {}
-    for season, episode in library_episodes(Path(folder), title.numbering):
-        have[season] = have.get(season, 0) + 1
-    return folder, have
+    return folder, Have(library_episodes(Path(folder), title.numbering))
 
 
 def tmdb_range(title: Title, season: int, short: bool = False) -> str:

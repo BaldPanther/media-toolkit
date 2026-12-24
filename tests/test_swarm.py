@@ -121,3 +121,55 @@ def test_nnm_batches_and_skips_failed(monkeypatch):
     monkeypatch.setattr(swarm, "NNM_BATCH", 2)
     got = real_nnm([H1, H2, "c" * 40])
     assert sorted(asked) == [1, 2] and got == {H1: 1, H2: 1}     # пачка «c» не ответила
+
+
+def test_torrent_file_hash_is_of_info_bytes_as_they_are():
+    import hashlib
+    info = b"d6:lengthi5e4:name8:Show.mkv12:piece lengthi16384e6:pieces20:" + b"x" * 20 + b"e"
+    data = b"d8:announce10:http://tr/4:info" + info + b"8:url-listlee"
+    assert swarm.torrent_info(data) == (hashlib.sha1(info).hexdigest(), "Show.mkv")
+    v2 = b"d12:meta versioni2e4:name4:Showe"
+    assert swarm.torrent_info(b"d4:info" + v2 + b"e") == (hashlib.sha256(v2).hexdigest()[:40], "Show")
+    for bad in (b"", b"<html>", b"d", b"d4:infoi5ee", b"d8:announce3:abce"):
+        with pytest.raises(ValueError):
+            swarm.torrent_info(bad)
+
+
+def test_scrape_sends_all_batches_at_once(monkeypatch):
+    """Ответы приходят вразнобой, а на одну пачку — отказ: остальные в силе."""
+    sent = []
+
+    class Socket:
+        def __init__(self, *a):
+            self.replies = []
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *a):
+            return False
+
+        def settimeout(self, t):
+            pass
+
+        def sendto(self, data, addr):
+            action, tid = struct.unpack(">II", data[8:16])
+            if action == 0:
+                self.replies.append(struct.pack(">IIQ", 0, tid, 1))
+                return
+            n = (len(data) - 16) // 20
+            sent.append(n)
+            self.replies.insert(0, struct.pack(">II", 3, tid) + b"busy" if len(sent) == 2 else
+                                struct.pack(">II", 2, tid) + struct.pack(">III", len(sent), 0, 0) * n)
+
+        def recvfrom(self, size):
+            if not self.replies:
+                raise TimeoutError
+            return self.replies.pop(0), None
+
+    monkeypatch.setattr(swarm.socket, "socket", Socket)
+    monkeypatch.setattr(swarm.socket, "getaddrinfo", lambda *a: [(0, 0, 0, "", ("1.1.1.1", 1))])
+    hashes = [f"{n:040x}" for n in range(150)]
+    got = swarm._udp_scrape("tr", 1, hashes)
+    assert sent == [70, 70, 10] and len(got) == 80
+    assert got[hashes[0]] == 1 and got[hashes[149]] == 3 and hashes[100] not in got

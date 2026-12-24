@@ -6,6 +6,7 @@
 """
 from __future__ import annotations
 
+import base64
 import collections
 import re
 import time
@@ -22,6 +23,7 @@ import metadata
 import nfo
 import qbit
 import search
+import swarm
 import telegram
 import watchlist
 from web import replies
@@ -41,6 +43,7 @@ class TorrentsTab:
                                              notify=lambda text: self.bot.notify(telegram.esc(text)))
         self.watcher = watchlist.Watcher(log=state.log.add, bot=self.bot,
                                          autopilot=self.autopilot, on_change=state.touch)
+        self.autopilot.on_idle = self.watcher.idle_found
         # Поиск: выбранный тайтл, его сезоны, найденные раздачи и фильтры.
         self.query = ""
         self.searched = ""             # по какому названию искали (query меняет и папка)
@@ -52,7 +55,7 @@ class TorrentsTab:
         self.library_dir = ""
         self.numbering_note = ""       # нумерация трекеров и TMDb разная — как связаны
         self.owned_version: search.Owned | None = None   # что лежит в медиатеке
-        self.have: dict[int, int] = {}
+        self.have: dict[int, int] = search.Have()
         self.seasons: list[int] = []
         self.releases: list[search.Release] = []
         self.any_year = False
@@ -161,6 +164,11 @@ class TorrentsTab:
         d["in_library"] = self.owned(rel)
         # Ссылок на те же файлы (главная и живые двойники) — их пустят наперегонки.
         d["links"] = 1 + len(search.alternatives(rel))
+        d["adds"] = search.adds_text(rel, self.title, self.have, self.seasons) if self.title else ""
+        # Сидов нет, но ссылка не мёртвая — можно подождать («Ждать сидов»).
+        d["waiting"] = rel.hash in self.watcher.waits
+        d["can_wait"] = (not rel.seeds and not rel.dead and not rel.stale and not d["in_qbit"]
+                         and not d["waiting"])
         # Неполная раздача сериала — за ней можно следить («Следить»).
         d["partial"] = (self.title is not None and self.title.kind == library.TV
                         and bool(rel.episodes) and not search.complete(rel, self.title, self.seasons))
@@ -290,8 +298,15 @@ class TorrentsTab:
                                                                              autopilot.ASK) else "")),
                 "title": i.title, "root": i.root, "error": i.error, "note": i.note,
                 "candidates": [label for _, label in i.candidates],
-                "progress": i.progress,
+                "progress": i.progress, "idle": i.idle,
+                "idle_text": autopilot.IDLE_TEXT.format(name=i.name) if i.idle else "",
+                "known": bool(i.tmdb_id),
             } for i in ap.recent()],
+            "waits": [{
+                "hash": x.hash, "name": x.name, "title": x.title, "seeds": x.seeds,
+                "last_check": x.last_check, "page": next((p for _, p in x.trackers if p), ""),
+                "trackers": ", ".join(t for t, _ in x.trackers),
+            } for x in sorted(self.watcher.waits.values(), key=lambda x: (not x.seeds, x.title))],
             "search": self.search_dict(),
             "watch": [{
                 "id": w.id, "kind": w.kind, "title": w.title, "poster": w.poster,
@@ -355,7 +370,7 @@ def setup(state) -> None:
     state.add_tab("torrents", TorrentsTab(state))
 
 
-def _select(t: TorrentsTab, hit: metadata.SearchHit, job) -> None:
+def _select(t: TorrentsTab, hit: metadata.SearchHit, job, seasons=()) -> None:
     """Тайтл выбран: названия и сезоны из TMDb, сверка с медиатекой, поиск раздач."""
     meta = metaconf.load_settings()
     t.hit = hit
@@ -366,7 +381,8 @@ def _select(t: TorrentsTab, hit: metadata.SearchHit, job) -> None:
     t.numbering_note = search.numbering_note(title, t.library_dir)
     t.owned_version = search.library_version(hit.kind, t.library_dir, meta.extras_folder)
     t.title, t.releases, t.voice, t.codec, t.version, t.any_year = title, [], "", "", "", False
-    t.seasons = t.default_seasons()
+    known = {s.number for s in title.seasons}
+    t.seasons = sorted(known & set(seasons)) or t.default_seasons()
     job.progress(0, 0, "поиск раздач…")
     t.with_english = search.load_prefs().english
     t.unanswered = []
@@ -491,6 +507,12 @@ def search_options():
     return jsonify({"ok": True})
 
 
+def _wanted(t: TorrentsTab, rel: search.Release) -> list[int]:
+    """Сезоны, нужные из сборника: в нём есть и невыбранные. Не сборник — пусто."""
+    return (list(t.seasons) if t.title.kind == library.TV and rel.seasons
+            and not set(rel.seasons) <= set(t.seasons) else [])
+
+
 @bp.post("/api/torrents/search/download")
 def search_download():
     """Раздачу — в qBittorrent с категорией сериалов/фильмов; дальше её ведёт автоматика."""
@@ -502,8 +524,7 @@ def search_download():
         raise UserError("Нет такой раздачи", "Выполните поиск заново.")
     kind = t.title.kind
     # «Всю раздачу» — сборник целиком; «Скачать» — только выбранные сезоны из него.
-    wanted = (t.seasons if kind == library.TV and rel.seasons and not body.get("all")
-              and not set(rel.seasons) <= set(t.seasons) else [])
+    wanted = [] if body.get("all") else _wanted(t, rel)
     # Сборник, из которого нужны не все сезоны, займёт примерно свою долю.
     need = rel.size * len(wanted) // len(rel.seasons) if wanted else rel.size
     free = autopilot.free_space(kind)
@@ -520,15 +541,16 @@ def search_download():
 
 
 def _add(t: TorrentsTab, magnet: str, h: str, kind: str, tmdb_id: int, name: str,
-         wanted=(), pages=(), seasons=(), alts=(), shift=(0, 0)) -> str:
-    """В qBittorrent через автоматику. → что сказать; автоматика выключена — Info."""
+         wanted=(), pages=(), seasons=(), alts=(), shift=(0, 0), **more) -> str:
+    """В qBittorrent через автоматику. → что сказать; автоматика выключена — Info.
+    `more` — `file`, содержимое .torrent вместо ссылки."""
     qs = qbit.load_settings()
     if not qs.configured():
         raise UserError("qBittorrent не подключён",
                         "Впишите его адрес в «Настройках» → «qBittorrent».")
     try:
         said = t.autopilot.add(magnet, h, kind, tmdb_id, name, wanted, pages, seasons, alts,
-                               shift=shift)
+                               shift=shift, **more)
     except qbit.QbitError as e:
         raise UserError("qBittorrent не взял раздачу",
                         f"{e}\n\nВозможно, она уже есть в qBittorrent.") from e
@@ -583,7 +605,104 @@ def add_link():
     return jsonify({"ok": True, "text": said})
 
 
+TORRENT_MAX = 10 * 1024 ** 2       # байт: файл .torrent больше не бывает
+
+
+@bp.post("/api/torrents/add-file")
+def add_file():
+    """Файл .torrent (в base64) — в qBittorrent. Куда положить, спрашивается: к тайтлу,
+    открытому в поиске, или опознать самим — как сериал или как фильм."""
+    t = tab()
+    data = replies.body()
+    try:
+        content = base64.b64decode(str(data.get("content") or ""), validate=True)
+        if len(content) > TORRENT_MAX:
+            raise ValueError
+        h, name = swarm.torrent_info(content)
+    except ValueError:
+        raise UserError("Это не файл .torrent", "Скачайте файл раздачи со страницы трекера и "
+                                                "выберите его ещё раз.")
+    title = t.title
+    label = library.title_with_year(title.title, title.year) if title is not None else ""
+    where = replies.choose(
+        "where", "Что это за раздача?", name,
+        [("Отмена", None, "secondary")]
+        + ([(f"«{label}»", "title", "primary")] if title is not None else [])
+        + [("Сериал - опознать", library.TV, "secondary"),
+           ("Фильм - опознать", library.MOVIE, "secondary")],
+        about=[h, title.tmdb_id if title is not None else 0])
+    if where == "title" and title is not None:
+        n = search.release_season(name, title) if title.kind == library.TV else None
+        said = _add(t, "", h, title.kind, title.tmdb_id, name, seasons=[n] if n else [], file=content)
+    elif where in (library.TV, library.MOVIE):
+        label, said = name, _add(t, "", h, where, 0, name, file=content)
+    else:
+        raise UserError("Неизвестный вариант", str(where))
+    t.st.log.add(f"Файл .torrent: в qBittorrent добавлено - {label}: {name}")
+    return jsonify({"ok": True, "text": said})
+
+
+@bp.post("/api/torrents/other")
+def find_other():
+    """«Найти другую» у вставшей закачки — обычный поиск её тайтла с теми же сезонами."""
+    t = tab()
+    t.st.jobs.ensure_idle()
+    item = t.autopilot.items[_hash()]
+    if not item.tmdb_id:
+        raise Info("Тайтл не опознан", "Найдите его в «Поиске» по названию.")
+    meta = metaconf.load_settings()
+    seasons = list(item.wanted or item.seasons)
+
+    def work(job):
+        job.progress(0, 0, "поиск в TMDb…")
+        hit = metadata.hit_by_id(item.kind, item.tmdb_id, meta)
+        if hit is None:
+            raise UserError("TMDb не ответил", "Попробуйте ещё раз.")
+        t.hits, t.query, t.searched = [hit], hit.title, hit.title
+        _select(t, hit, job, seasons)
+
+    job = t.st.jobs.start("Поиск раздач", work, tabs=TABS)
+    return jsonify({"job": job.to_dict()})
+
+
 # ------------------------------------------------------------ слежение --
+@bp.post("/api/torrents/wait/add")
+def wait_add():
+    """«Ждать сидов» у раздачи из поиска: сообщить, когда появится раздающий."""
+    t = tab()
+    rel = next((r for r in t.releases if r.hash == str(replies.body().get("hash", ""))), None)
+    if rel is None or t.title is None:
+        raise UserError("Нет такой раздачи", "Выполните поиск заново.")
+    label = library.title_with_year(t.title.title, t.title.year)
+    t.watcher.wait_for(watchlist.Wait(
+        hash=rel.hash, name=rel.title, title=label, kind=t.title.kind, tmdb_id=t.title.tmdb_id,
+        magnet=rel.magnet, trackers=[list(x) for x in rel.trackers], pages=search.pages_of(rel),
+        seasons=list(rel.seasons), wanted=_wanted(t, rel), alts=search.alternatives(rel),
+        shift=[rel.shift, rel.shift_upto], size=rel.size))
+    t.st.log.add(f"Слежение: жду сидов - {label}: {rel.title}")
+    t.st.touch()
+    return jsonify({"ok": True, "bound": telegram.load_settings().configured()
+                    and bool(telegram.load_settings().chat_id)})
+
+
+@bp.post("/api/torrents/wait/remove")
+def wait_remove():
+    t = tab()
+    t.watcher.stop_waiting(str(replies.body().get("hash", "")))
+    t.st.touch()
+    return jsonify({"ok": True})
+
+
+@bp.post("/api/torrents/wait/download")
+def wait_download():
+    t = tab()
+    ok, text = t.watcher.download_waited(str(replies.body().get("hash", "")))
+    if not ok:
+        raise UserError("Не получилось", text)
+    t.st.touch()
+    return jsonify({"ok": True, "text": text})
+
+
 def _watch_id() -> str:
     wid = str(replies.body().get("id", ""))
     if wid not in tab().watcher.items:

@@ -400,3 +400,85 @@ def test_old_aniliberty_pin_with_hash_is_repaired(tmp_path, monkeypatch):
                          trackers=[["aniliberty", page + "b" * 40]])
     pin = watchlist.Watcher().items[w.id].pin
     assert set(pin) == {search.page_key(p) for p in search.pages_of(new)}
+
+
+def test_episode_missing_in_the_middle_is_offered(env):
+    """В медиатеке E01 и E03-06: раздача «1-2» короче, но E02 в ней есть."""
+    state, w, bot, _ = env
+    state["have"] = {}
+    have = search.Have([(1, n) for n in range(1, 10)] + [(2, n) for n in (1, 3, 4, 5, 6)])
+    search.in_library = lambda title, roots: ("/tv/x", have)
+    state["releases"] = [_rel("e", [1, 2, 10]), _rel("f", [3, 6, 10])]
+    item = w.add(library.TV, 5, "x")
+    w.set_mode(item.id, watchlist.EPISODE)
+    w.tick(now=10 ** 9)
+    assert [o["hash"][0] for o in item.offer] == ["e"]
+    assert "есть серии, которых у вас нет" in item.status
+
+
+def _wait(h="a", **kw):
+    return watchlist.Wait(hash=h * 40, name="Show S01 1080p", title="Show (2024)", kind=library.TV,
+                          tmdb_id=5, magnet="magnet:?xt=urn:btih:" + h * 40,
+                          trackers=[["rutor", "http://rutor.info/torrent/1/x"]], seasons=[1], **kw)
+
+
+def test_seeds_are_reported_once_and_only_when_they_stay(env, monkeypatch):
+    _, w, bot, ap = env
+    seeds = {"n": 0}
+    monkeypatch.setattr(search.swarm, "scrape", lambda hs: {h: {"opentor.net": seeds["n"]} for h in hs})
+    w.wait_for(_wait())
+    t = 10 ** 9
+    w.check_waits(now=t)
+    seeds["n"] = 2
+    w.check_waits(now=t + 60)                              # рано: спрашиваем раз в час
+    assert bot.sent == [] and w.waits["a" * 40].seeds == 0
+    w.check_waits(now=t + 3600)                            # увидели — ещё не сообщаем
+    assert bot.sent == []
+    seeds["n"] = 0
+    w.check_waits(now=t + 3600 + watchlist.WAIT_SURE)      # мелькнул
+    seeds["n"] = 3
+    w.check_waits(now=t + 9000)
+    w.check_waits(now=t + 9000 + watchlist.WAIT_SURE)
+    assert len(bot.sent) == 1 and "появились раздающие" in bot.sent[0][0]
+    assert bot.sent[0][1][0] == [("Скачать", "sw:" + "a" * 20)]
+    w.check_waits(now=t + 20000)
+    assert len(bot.sent) == 1
+    # Список переживает перезапуск, а скачанная из него уходит.
+    again = watchlist.Watcher(bot=bot, autopilot=ap)
+    assert again.waits["a" * 40].told
+    qbit.save_settings(qbit.Settings(url="http://q"))
+    monkeypatch.setattr(watchlist.autopilot, "free_space", lambda kind: 0)
+    assert bot.handlers["sw"]("a" * 20) == "Скачиваю."
+    assert again.waits == {} and ap.added[0][0].endswith("a" * 40)
+    assert "уже нет" in bot.handlers["sw"]("a" * 20) and "уже нет" in bot.handlers["sw"]("")
+
+
+def test_rutracker_members_count_as_a_sign_of_seeds():
+    assert watchlist.seeds_now(search.Release("a", "", "", seeds=9)) == 0           # память источника
+    assert watchlist.seeds_now(search.Release("a", "", "", seeds=2, seeds_live=True)) == 2
+    assert watchlist.seeds_now(search.Release("a", "", "", rutracker_peers=1)) == 1
+
+
+def test_other_release_instead_of_the_stalled_one(env, monkeypatch):
+    import threading
+    state, w, bot, ap = env
+    old = watchlist.autopilot.Item("a" * 40, "Show S01", library.TV, tmdb_id=5, seasons=[2],
+                                   title="Show (2024)")
+    ap.items, ap._lock = {old.hash: old}, threading.RLock()
+    state["releases"] = [_rel("a", [1, 10, 10]), _rel("b", [1, 10, 10]), _rel("c", [1, 10, 10], seeds=0)]
+    w.idle_found(old)
+    assert bot.sent[-1][1] == [[("Найти другую", "fo:" + "a" * 20)]]
+    w._find_other(old)
+    text, buttons = bot.sent[-1]
+    assert "вместе с файлами" in text and [b[0][1] for b in buttons] == [f"ot:{'a' * 20}:{'b' * 12}"]
+    present = {"a" * 40}
+    monkeypatch.setattr(w, "_in_qbit", lambda: present)
+    assert "Сначала уберите" in bot.handlers["ot"](buttons[0][0][1][3:]) and ap.added == []
+    present.clear()
+    qbit.save_settings(qbit.Settings(url="http://q"))
+    monkeypatch.setattr(watchlist.autopilot, "free_space", lambda kind: 0)
+    assert bot.handlers["ot"](buttons[0][0][1][3:]) == "Скачиваю."
+    assert ap.added[0][0].endswith("b" * 40)
+    state["releases"] = []
+    w._find_other(old)
+    assert "других живых раздач" in bot.sent[-1][0]
