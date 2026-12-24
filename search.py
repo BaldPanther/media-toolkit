@@ -5,7 +5,8 @@
   «Без труда не вытащишь рыбку из пруда»).
 - Источники — список в `search_sources.json` (каталог настроек): `jacred`
   (jac.red или свой JacRed) и `torznab` (Jackett, Prowlarr). Не код: репозиторий
-  публичный, а добавить источник — дописать строку, без пересборки. Плюс Knaben
+  публичный, а добавить источник — дописать строку, без пересборки. Плюс Torrentio
+  (`_torrentio`: раздачи rutracker и rutor по номеру IMDb) — и без строки в файле; Knaben
   (The Pirate Bay, 1337x, Nyaa) — английские раздачи, под галкой в поиске.
 - Одна и та же раздача с разных трекеров склеивается по infohash: трекеры
   перечисляются, сиды берутся наибольшие (рой у неё общий), трекеры из всех
@@ -57,6 +58,10 @@ DEFAULT_SOURCES = [{"type": "jacred", "url": "https://jac.red"}]
 JACRED_API = "https://api.jacred.su"
 JACRED_API_HOSTS = ("jacred.su", "api.jacred.su")
 JACRED_KEY_URL = "https://jacred.su/account"
+# Torrentio (дополнение Stremio) знает раздачи rutracker и rutor по номеру IMDb, а не по
+# названию: находит то, что на трекере названо иначе, чем в TMDb. Встроенный источник: в
+# файле его строки может не быть, выключенный — записывается туда с "off".
+TORRENTIO = {"type": "torrentio", "url": "https://torrentio.strem.fun"}
 KNABEN = {"type": "knaben", "url": "https://api.knaben.org/v1"}
 QUALITIES = (2160, 1080, 720, 480)
 QUALITY_NAMES = {2160: "4K", 1080: "1080p", 720: "720p", 480: "SD"}
@@ -202,6 +207,8 @@ def set_sources_on(on: dict[str, bool]) -> None:
     if not (isinstance(d, list) and all(isinstance(s, dict) for s in d)):
         return
     changed = False
+    if on.get(TORRENTIO["url"]) is False and not any(s.get("type") == "torrentio" for s in d):
+        d.append(dict(TORRENTIO))
     for s in d:
         url = str(s.get("url") or "")
         if url in on and bool(s.get("off")) == bool(on[url]):
@@ -221,13 +228,20 @@ def load_sources(with_off: bool = False) -> list[dict]:
     path = paths.settings_path(_SOURCES_NAME)
     d = paths.read_json(path)
     if isinstance(d, list) and all(isinstance(s, dict) for s in d):
-        return [s for s in d if s.get("type") in ("jacred", "torznab") and s.get("url")
+        return [s for s in d if s.get("type") in ("jacred", "torznab", "torrentio") and s.get("url")
                 and (with_off or not s.get("off"))]
     try:
         paths.write_json(path, DEFAULT_SOURCES)
     except OSError:
         pass
     return list(DEFAULT_SOURCES)
+
+
+def all_sources(with_off: bool = False) -> list[dict]:
+    """Источники поиска: из файла и встроенный Torrentio, если его строки там нет."""
+    if any(s["type"] == "torrentio" for s in load_sources(with_off=True)):
+        return load_sources(with_off)
+    return load_sources(with_off) + [dict(TORRENTIO)]
 
 
 # --------------------------------------------------------------------------- #
@@ -274,6 +288,7 @@ class Title:
     runtime: int = 0                    # минут: фильм или серия — для битрейта раздач
     specials: list[Special] = field(default_factory=list)
     collection: str = ""                # у фильма: коллекция TMDb («Дэдпул (Коллекция)»)
+    imdb: str = ""                      # номер IMDb («tt1160419») — для Torrentio
 
     def season(self, number: int) -> Season | None:
         return next((s for s in self.seasons if s.number == number), None)
@@ -308,7 +323,8 @@ def title_info(kind: str, tmdb_id: int, api_key: str) -> Title:
     t = Title(kind=kind, tmdb_id=tmdb_id, title=name, original=original,
               original_language=str(d.get("original_language") or ""),
               year=_year(d.get("release_date") or d.get("first_air_date")),
-              status=d.get("status") or "")
+              status=d.get("status") or "",
+              imdb=str(d.get("imdb_id") or (d.get("external_ids") or {}).get("imdb_id") or ""))
     names = [name, original]
     for tr in ((d.get("translations") or {}).get("translations") or []):
         if tr.get("iso_639_1") in ("en", "ru"):
@@ -444,6 +460,7 @@ class Release:
     title: str
     magnet: str
     size: int = 0
+    approx: bool = False                # размер примерный: источник знает только размер файла
     seeds: int = 0
     peers: int = 0
     updated: str = ""
@@ -528,6 +545,10 @@ _RUS_TAG = re.compile(r"\brus\b", re.I)
 _TOPIC = re.compile(r"[?&](?:t|id)=(\d+)|/torrent/(\d+)")
 
 
+# У AniLiberty каждая версия раздачи — своя ссылка: «…/release/cyberpunk-edgerunners-2?hash=…».
+_VERSION_HASH = re.compile(r"[?&]hash=[0-9A-Za-z]+")
+
+
 def page_key(url: str) -> str:
     """Страница раздачи на трекере → «трекер:номер темы». У rutor в адресе ещё и
     название («/torrent/959050/…-01x01-22-iz-24»), оно меняется с каждой новой
@@ -535,8 +556,24 @@ def page_key(url: str) -> str:
     host = (urllib.parse.urlparse(url).hostname or "").removeprefix("www.")
     m = _TOPIC.search(url)
     if not host or not m:
-        return url
+        return _VERSION_HASH.sub("", url)
     return f"{host.split('.')[0]}:{m.group(1) or m.group(2)}"
+
+
+def stable_page(url: str, title: str) -> str:
+    """Адрес страницы раздачи, который не меняется с её новой версией. У AniLiberty в нём
+    хеш торрента, новый с каждой серией, а страница — одна на все качества и кодеки:
+    вместо хеша — они, из названия раздачи (`title`)."""
+    if not _ALIAS.search(url) or not _VERSION_HASH.search(url):
+        return url
+    p = parse_title(title)
+    return (_VERSION_HASH.sub("", url)
+            + f"#{p.get('quality', 0)}-{p['codec']}-{p['source']}".lower())
+
+
+def pages_of(rel: Release) -> list[str]:
+    """Страницы раздачи на трекерах — по ним узнаётся её следующая версия."""
+    return [stable_page(url, rel.title) for _, url in rel.trackers if url]
 
 
 def infohash(magnet: str) -> str:
@@ -703,29 +740,44 @@ def russian(rel: Release) -> bool:
     return bool(_CYRILLIC.search(rel.title)) and not _UKRAINIAN.search(rel.title)
 
 
+def _int(value) -> int:
+    """Число из ответа источника; не число («HD», None) — 0: из-за одной кривой записи
+    остальные раздачи пропадать не должны."""
+    try:
+        return int(value or 0)
+    except (TypeError, ValueError):
+        return 0
+
+
+def _list(value) -> list:
+    return value if isinstance(value, list) else []
+
+
 def _from_jacred(item: dict) -> Release | None:
+    if not isinstance(item, dict):
+        return None
     magnet = str(item.get("magnet") or "")
     h = infohash(magnet)
     if not h:
         return None
     title = html.unescape(str(item.get("title") or ""))     # jac.red отдаёт «&amp;»
     parsed = parse_title(title)
-    quality = int(item.get("quality") or 0) or parsed.get("quality", 0)
+    quality = _int(item.get("quality")) or parsed.get("quality", 0)
     rel = Release(
-        hash=h, title=title, magnet=magnet, size=int(item.get("size") or 0),
-        seeds=int(item.get("sid") or 0), peers=int(item.get("pir") or 0),
+        hash=h, title=title, magnet=magnet, size=_int(item.get("size")),
+        seeds=_int(item.get("sid")), peers=_int(item.get("pir")),
         updated=str(item.get("updateTime") or item.get("createTime") or ""),
         quality=quality,
         hdr=str(item.get("videotype") or "").lower() == "hdr" or parsed["hdr"],
         dv=parsed["dv"], dv_only=parsed["dv_only"], codec=parsed["codec"],
-        source=parsed["source"], voices=[str(v) for v in item.get("voices") or []],
-        seasons=[int(s) for s in item.get("seasons") or [] if str(s).isdigit()]
+        source=parsed["source"], voices=[str(v) for v in _list(item.get("voices"))],
+        seasons=[int(s) for s in _list(item.get("seasons")) if str(s).isdigit()]
         or parsed.get("seasons", []),
         # Год источник знает не всегда («relased»: 0 у выпусков телепередачи) — тогда из
         # названия: «… (Паутина любви) / 2025 / РУ», «(24.05.2026)».
         year=(int(item["relased"]) if str(item.get("relased") or "").isdigit()
               else int(m.group(1)) if (m := _YEAR.search(title)) else None),
-        types=[str(t) for t in item.get("types") or []],
+        types=[str(t) for t in _list(item.get("types"))],
         trackers=[[str(item.get("tracker") or "?"), str(item.get("url") or "")]],
         episodes=parsed.get("episodes", []),
         part=parsed.get("part", 0),
@@ -735,6 +787,11 @@ def _from_jacred(item: dict) -> Release | None:
 
 JACRED_QUERIES = 4
 JACRED_API_QUERIES = 3
+JACRED_PARALLEL = 4             # запросов к одному источнику разом
+JACRED_TIMEOUT = 20
+JACRED_LOOSE_TIMEOUT = 12       # неточный запрос — только добор, долго его не ждём
+JACRED_FEW = 10                 # русских раздач меньше — спросить ещё и неточно по латинскому названию
+LOOSE_KEY = 6                   # букв: у названия короче («Война») неточный поиск находит всё подряд
 JACRED_API_LIMIT = 120          # больше раздач за запрос jacred.su не отдаёт, страниц у него нет
 
 
@@ -837,6 +894,14 @@ def _jacred_queries(title: Title) -> list[dict]:
     return queries + ([{"search": english}] if english else [])
 
 
+def _loose_query(names: list[str], cyrillic: bool) -> dict | None:
+    """Неточный запрос по первому русскому (или латинскому) названию: точный не находит
+    раздачи, где к нему что-то дописано, — «Голый пистолет: Трилогия», «Шерлок:
+    Безобразная невеста»."""
+    name = next((n for n in names if bool(_CYRILLIC.search(n)) == cyrillic), "")
+    return {"search": name} if len(_jacred_key(name)) >= LOOSE_KEY else None
+
+
 def _jacred_api_queries(title: Title) -> list[str]:
     """Названия для jacred.su: по одному за запрос (пары `altname` его API не знает), в том
     же порядке, что у jac.red, и не больше `JACRED_API_QUERIES` — поиски в день считаны."""
@@ -867,7 +932,7 @@ def _jacred_api(source: dict, title: Title, log=None, on_found=None) -> list[Rel
     сериал среди первых)."""
     key = str(source.get("apikey") or "").strip()
     if not key:
-        raise net.NetError("jacred.su: нужен личный ключ - «Настройки» → «Поиск»")
+        raise net.NetError("jacred.su: нужен личный ключ - «Настройки» → «Поиск»", code=401)
     found: dict[tuple, Release] = {}
     failed, left, answered = [], None, 0
     for name in _jacred_api_queries(title):
@@ -879,7 +944,9 @@ def _jacred_api(source: dict, title: Title, log=None, on_found=None) -> list[Rel
                                                      timeout=30)
             except net.NetError as e:
                 if e.code in _API_REFUSED:
-                    raise net.NetError(f"jacred.su: {_API_REFUSED[e.code]}") from e
+                    raise net.NetError(f"jacred.su: {_API_REFUSED[e.code]}", code=e.code) from e
+                if e.code is None and not answered:
+                    raise               # не отвечает вовсе — следующие названия ждать незачем
                 failed.append((name, e))
                 break
             answered += 1
@@ -915,28 +982,45 @@ def _jacred(source: dict, title: Title, log=None, on_found=None) -> list[Release
     """Раздачи из jac.red. Запрос, на который он не ответил (504 бывает и на отдельные
     названия), — в журнал, остальные всё равно в деле; не ответил ни на один — ошибка
     источника. `on_found` получает новые раздачи после каждого запроса — их можно
-    проверять, пока идут следующие. jacred.su — своим API (`_jacred_api`)."""
+    проверять, пока идут следующие. jacred.su — своим API (`_jacred_api`).
+
+    Запросы идут по `JACRED_PARALLEL` разом; источнику, который так не умеет (jac.red
+    отвечает 429), отказанные повторяются по одному. Не отвечает вовсе — остальных не ждём.
+
+    Кроме точных запросов — неточный по русскому названию (`_loose_query`), а если раздач
+    нашлось мало (`JACRED_FEW`) — и по латинскому. Они только добавляют: не вышли — не
+    беда. Чужое отсекает `_named`."""
     if jacred_api(source):
         return _jacred_api(source, title, log, on_found)
     base = str(source["url"]).rstrip("/")
     found: dict[tuple, Release] = {}
-    failed = []
     queries = _jacred_queries(title)
-    romaji = _jacred_names(title)[1]
-    for q in queries:
+    names, romaji = _jacred_names(title)
+    asked = {q["search"] for q in queries if "exact" not in q}
+    extra = [q for q in [_loose_query(names, cyrillic=True)] if q and q["search"] not in asked]
+    mute: list[dict] = []               # вопросы, на которые — тишина
+
+    def ask(q: dict):
+        if not answered and len(mute) >= JACRED_PARALLEL:
+            return net.NetError("не отвечает")      # первые остались без ответа — сервера нет
         params = {k: v for k, v in q.items() if v}
         if source.get("apikey"):
             params["apikey"] = source["apikey"]
         try:
             data = net.get_json(f"{base}/api/v1.0/torrents?{urllib.parse.urlencode(params)}",
-                                timeout=30) or []
+                                timeout=JACRED_LOOSE_TIMEOUT if q in extra else JACRED_TIMEOUT)
+            answered.append(id(q))
+            return data if isinstance(data, list) else []
         except net.NetError as e:
-            failed.append((q, e))
-            continue
+            if e.code is None:
+                mute.append(q)
+            return e
+
+    def take(q: dict, data: list) -> None:
         # Английское название неточный поиск находит и внутри чужих, ромадзи — нет.
         loose = "exact" not in q and q["search"] not in romaji
         new = []
-        for item in data if isinstance(data, list) else []:
+        for item in data:
             rel = _from_jacred(item)
             if (rel is not None and not _other_title(item, title)
                     and (not loose or _named(item, title))):
@@ -946,11 +1030,31 @@ def _jacred(source: dict, title: Title, log=None, on_found=None) -> list[Release
                     new.append(rel)
         if on_found and new:
             on_found(new)
-    if failed and len(failed) == len(queries):
-        raise failed[0][1]
-    for q, e in failed:
-        if log:
-            log(f"⚠ Поиск: {base}: не ответил по «{q['search']}»: {e}")
+
+    answered: list[int] = []
+    failed: dict[int, net.NetError] = {}
+
+    def run(batch: list[dict]) -> None:
+        with ThreadPoolExecutor(max_workers=JACRED_PARALLEL) as pool:
+            for q, got in zip(batch, pool.map(ask, batch)):
+                if isinstance(got, net.NetError) and got.code == 429:
+                    got = ask(q)        # разом не принимает — по одному
+                if isinstance(got, net.NetError):
+                    failed[id(q)] = got
+                else:
+                    take(q, got)
+
+    run(queries + extra)
+    if not any(id(q) in answered for q in queries):
+        raise failed[id(queries[0])]
+    if sum(russian(r) and fits(r, title) for r in found.values()) < JACRED_FEW:
+        more = _loose_query(names, cyrillic=False)
+        if more and more["search"] not in asked:
+            extra.append(more)
+            run([more])
+    for q in queries:
+        if log and id(q) in failed:
+            log(f"⚠ Поиск: {base}: не ответил по «{q['search']}»: {failed[id(q)]}")
     return list(found.values())
 
 
@@ -1032,8 +1136,9 @@ _TZ = "{http://torznab.com/schemas/2015/feed}"
 
 def _torznab(source: dict, title: Title, log=None) -> list[Release]:
     base = str(source["url"]).rstrip("/")
-    out = []
-    for name in title.names[:4]:
+    out, failed = [], []
+    names = title.names[:4]
+    for name in names:
         params = {"t": "search", "q": name}
         if source.get("apikey"):
             params["apikey"] = source["apikey"]
@@ -1041,6 +1146,7 @@ def _torznab(source: dict, title: Title, log=None) -> list[Release]:
             raw = net.get_bytes(f"{base}?{urllib.parse.urlencode(params)}", timeout=40)
             root = ET.fromstring(raw)
         except (net.NetError, ET.ParseError) as e:
+            failed.append(e)
             if log:
                 log(f"⚠ Поиск: {base}: не ответил по «{name}»: {e}")
             continue
@@ -1055,15 +1161,94 @@ def _torznab(source: dict, title: Title, log=None) -> list[Release]:
             year = _YEAR.search(text)
             out.append(Release(
                 hash=h, title=text, magnet=magnet or f"magnet:?xt=urn:btih:{h}",
-                size=int(it.findtext("size") or attrs.get("size") or 0),
-                seeds=int(attrs.get("seeders") or 0), peers=int(attrs.get("peers") or 0),
+                size=_int(it.findtext("size") or attrs.get("size")),
+                seeds=_int(attrs.get("seeders")), peers=_int(attrs.get("peers")),
                 updated=it.findtext("pubDate") or "", quality=parsed.get("quality", 0),
                 hdr=parsed["hdr"], dv=parsed["dv"], dv_only=parsed["dv_only"],
                 codec=parsed["codec"], source=parsed["source"], seasons=parsed.get("seasons", []), year=int(year.group(1)) if year else None,
                 trackers=[[it.findtext("jackettindexer") or source.get("name") or "torznab",
                            it.findtext("comments") or ""]],
                 episodes=parsed.get("episodes", []), pack=parsed.get("pack", False)))
+    if failed and len(failed) == len(names):
+        raise net.NetError(f"не ответил: {failed[0]}")
     return out
+
+
+TORRENTIO_SITES = "rutracker,rutor"
+TORRENTIO_SEASONS = 8               # сезонов за поиск: запрос на каждый
+_TIO_SEEDS = re.compile(r"👤\s*(\d+)")
+_TIO_SIZE = re.compile(r"💾\s*([\d.]+)\s*([KMGT]B)")
+_TIO_SITE = re.compile(r"⚙️?\s*(\w+)")
+_UNITS = {"KB": 1024, "MB": 1024 ** 2, "GB": 1024 ** 3, "TB": 1024 ** 4}
+
+
+def _torrentio(source: dict, title: Title, log=None, seasons=()) -> list[Release]:
+    """Раздачи rutracker и rutor из Torrentio: он отвечает по номеру IMDb — фильм или первая
+    серия сезона, — а раздача в ответе целиком (хеш, название, сиды, трекеры).
+
+    Что внутри и сколько весит раздача, он не говорит, только размер нужного файла:
+    размер — по нему и числу серий, примерный (`approx`). Страницы раздачи тоже нет.
+    К номеру бывают привязаны чужие тайтлы («Золотая дюна» к «Дюне») — отсеиваются по
+    названию. Сезоны: выбранные (`seasons`) — первыми, всего не больше
+    `TORRENTIO_SEASONS`."""
+    if not title.imdb:
+        return []
+    base = f"{str(source['url']).rstrip('/')}/providers={TORRENTIO_SITES}/stream"
+    if title.kind == library.MOVIE:
+        pages = [(None, f"{base}/movie/{title.imdb}.json")]
+    else:
+        numbers = sorted((s.number for s in title.seasons),
+                         key=lambda n: (n not in seasons, -n))[:TORRENTIO_SEASONS]
+        pages = [(n, f"{base}/series/{title.imdb}:{n}:1.json") for n in numbers]
+
+    def ask(page):
+        try:
+            return net.get_json(page[1], timeout=15) or {}
+        except net.NetError as e:
+            return e
+
+    out: dict[str, Release] = {}
+    if not pages:
+        return []
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        answers = list(pool.map(ask, pages))
+    failed = [a for a in answers if isinstance(a, net.NetError)]
+    if len(failed) == len(pages):
+        raise failed[0]
+    for (number, _), data in zip(pages, answers):
+        for it in _list(data.get("streams")) if isinstance(data, dict) else []:
+            about = str(it.get("title") or "") if isinstance(it, dict) else ""
+            text, h = about.split("\n")[0].strip(), str(it.get("infoHash") or "").lower() if about else ""
+            if len(h) != 40 or h in out or not _mentions(text, title):
+                continue
+            parsed, year = parse_title(text), _YEAR.search(text)
+            seeds, site, size = (rx.search(about) for rx in (_TIO_SEEDS, _TIO_SITE, _TIO_SIZE))
+            trackers = [str(x)[8:] for x in _list(it.get("sources")) if str(x).startswith("tracker:")]
+            rel = Release(
+                hash=h, title=text, magnet=swarm.with_trackers(f"magnet:?xt=urn:btih:{h}", trackers[:5]),
+                seeds=int(seeds.group(1)) if seeds else 0, quality=parsed.get("quality", 0),
+                hdr=parsed["hdr"], dv=parsed["dv"], dv_only=parsed["dv_only"], codec=parsed["codec"],
+                source=parsed["source"], year=int(year.group(1)) if year else None, approx=True,
+                seasons=(parsed.get("seasons", []) or ([number] if number and not release_season(
+                    text, title) and len(title.seasons) > 1 else [])),
+                trackers=[[site.group(1).lower() if site else "torrentio", ""]],
+                episodes=parsed.get("episodes", []), part=parsed.get("part", 0),
+                pack=parsed.get("pack", False))
+            if size:
+                files = episode_count(rel, title) if title.kind == library.TV else 1
+                rel.size = int(float(size.group(1)) * _UNITS[size.group(2)]) * max(files, 1)
+            out[h] = rel
+    return list(out.values())
+
+
+def _mentions(text: str, title: Title) -> bool:
+    """В названии раздачи есть название тайтла — целиком, словами, где угодно («Трилогия
+    "Голый пистолет" / Trilogy "The Naked Gun"»); у зарубежного — и латинское. Или раздача
+    так и начинается («Черная Гадюка / The Black Adder», а в TMDb — «Blackadder»)."""
+    plain = _plain(text)
+    return _named({"title": text}, title) or (
+        not _other_title({"title": text}, title)
+        and any(n.strip() and n in plain for n in map(_plain, [title.title, *title.names])))
 
 
 _KNABEN_CATEGORY = {library.TV: 2_000_000, library.MOVIE: 3_000_000}
@@ -1114,8 +1299,8 @@ def _knaben(source: dict, title: Title, log=None) -> list[Release]:
             year = _YEAR.search(text)
             out.append(Release(
                 hash=h, title=text, magnet=magnet or f"magnet:?xt=urn:btih:{h}",
-                size=int(it.get("bytes") or 0), seeds=int(it.get("seeders") or 0),
-                peers=int(it.get("peers") or 0), updated=str(it.get("date") or ""),
+                size=_int(it.get("bytes")), seeds=_int(it.get("seeders")),
+                peers=_int(it.get("peers")), updated=str(it.get("date") or ""),
                 quality=parsed.get("quality", 0),
                 hdr=parsed["hdr"], dv=parsed["dv"], dv_only=parsed["dv_only"],
                 codec=parsed["codec"], source=parsed["source"], seasons=parsed.get("seasons", []), year=int(year.group(1)) if year else None,
@@ -1135,7 +1320,8 @@ TWIN_MIN_SIZE = 100 * 1024 ** 2
 def _same_size(a: Release, b: Release) -> bool:
     """Трекеры пишут размер по-разному: одна и та же раздача — 32.01 ГБ на rutracker и
     31.67 на bitru. До 3% — тот же размер; прежняя версия обновлённой — заметно другой."""
-    return not a.size or not b.size or abs(a.size - b.size) <= max(a.size, b.size) * 0.03
+    return (not a.size or not b.size or a.approx or b.approx
+            or abs(a.size - b.size) <= max(a.size, b.size) * 0.03)
 
 
 def group(items: list[Release], live=None) -> list[Release]:
@@ -1187,6 +1373,8 @@ def _absorb(g: Release, r: Release) -> None:
         if all(tr[0] != have[0] for have in g.trackers):
             g.trackers.append(tr)
     g.updated = max(g.updated, r.updated)
+    if r.size and (not g.size or g.approx and not r.approx):
+        g.size, g.approx = r.size, r.approx
     g.quality = g.quality or r.quality
     if r.quality > g.quality and r.quality in QUALITIES:
         g.quality = r.quality
@@ -1240,7 +1428,7 @@ def _merge_twins(cards: list[Release]) -> list[Release]:
     buckets: dict[int, list[Release]] = {}
     order: list[Release] = []
     for c in cards:
-        if c.size < TWIN_MIN_SIZE:
+        if c.size < TWIN_MIN_SIZE or c.approx:
             order.append(c)
             continue
         bucket = buckets.setdefault(c.size, [])
@@ -1249,7 +1437,7 @@ def _merge_twins(cards: list[Release]) -> list[Release]:
         bucket.append(c)
     out = []
     for c in order:
-        members = buckets.get(c.size) if c.size >= TWIN_MIN_SIZE else None
+        members = buckets.get(c.size) if c.size >= TWIN_MIN_SIZE and not c.approx else None
         if not members or len(members) == 1:
             out.append(c)
             continue
@@ -1484,8 +1672,8 @@ def alternatives(rel: Release) -> list[dict]:
 
 def source_name(source: dict) -> str:
     """Источник для надписи: сайт без «www.» («jacred.su»), Knaben — по имени."""
-    if source.get("type") == "knaben":
-        return "Knaben"
+    if source.get("type") in ("knaben", "torrentio"):
+        return str(source["type"]).capitalize()
     url = str(source.get("url") or "")
     host = urllib.parse.urlsplit(url).hostname or url
     return str(source.get("name") or host.removeprefix("www."))
@@ -1499,6 +1687,11 @@ def unanswered_text(names: list[str]) -> str:
     return ", ".join(names) + (" не ответили" if len(names) > 1 else " не ответил")
 
 
+# Источник, который не ответил вовсе, → до какого времени его не спрашивать.
+DOWN_FOR = 300
+_down: dict[str, float] = {}
+
+
 def find(title: Title, sources=None, log=None, seasons=(), failed=None) -> list[Release]:
     """Все раздачи со всех источников, склеенные. Источник, который не ответил, — в журнал
     и, если передан список `failed`, туда его имя (`source_name`): страница скажет, чьих
@@ -1510,8 +1703,8 @@ def find(title: Title, sources=None, log=None, seasons=(), failed=None) -> list[
     """
     log = log or (lambda text: None)
     if sources is None:
-        sources = load_sources() + ([KNABEN] if load_prefs().english else [])
-    readers = {"jacred": _jacred, "torznab": _torznab, "knaben": _knaben}
+        sources = all_sources() + ([KNABEN] if load_prefs().english else [])
+    readers = {"jacred": _jacred, "torznab": _torznab, "knaben": _knaben, "torrentio": _torrentio}
     # jac.red отвечает по запросу за раз — пока идут следующие, уже найденное проверяется
     # у rutracker и nnm-club (`_warm`) одним потоком. Найденное, пока он занят, копится и
     # идёт одной порцией: rutracker отвечает около секунды и на одну раздачу, и на сорок.
@@ -1543,13 +1736,25 @@ def find(title: Title, sources=None, log=None, seasons=(), failed=None) -> list[
         warming.submit(drain)
 
     def read(source: dict) -> list[Release] | None:
-        """Раздачи источника; не ответил — None."""
+        """Раздачи источника; не ответил — None. Тот, что только что молчал, ещё `DOWN_FOR`
+        секунд не спрашивается: каждый поиск ждал бы его таймаут."""
+        url = str(source.get("url"))
+        if time.monotonic() < _down.get(url, 0):
+            log(f"⚠ Поиск: {url}: недавно не отвечал - пока пропускаю")
+            return None
         try:
             if source["type"] == "jacred":
                 return _jacred(source, title, log, on_found=warm)
+            if source["type"] == "torrentio":
+                return _torrentio(source, title, log, seasons)
             return readers[source["type"]](source, title, log)
         except (net.NetError, OSError) as e:
-            log(f"⚠ Поиск: {source.get('url')}: {e}")
+            if getattr(e, "code", None) is None:
+                _down[url] = time.monotonic() + DOWN_FOR
+            log(f"⚠ Поиск: {url}: {e}")
+            return None
+        except Exception as e:  # noqa: BLE001 — кривой ответ одного источника не роняет остальных
+            log(f"⚠ Поиск: {url}: ответ не разобран: {type(e).__name__}: {e}")
             return None
 
     queried = [s for s in sources if s.get("type") in readers]
@@ -1614,7 +1819,7 @@ def mark_reencodes(rels: list[Release], title: Title) -> None:
 def _version_page(url: str) -> str:
     """Страница раздачи, у которой каждая версия — своя ссылка: у AniLiberty
     «…/release/cyberpunk-edgerunners-2?hash=…», страница одна."""
-    return page_key(re.sub(r"[?&]hash=[0-9A-Za-z]+", "", url))
+    return page_key(url)
 
 
 def drop_old_versions(rels: list[Release]) -> list[Release]:

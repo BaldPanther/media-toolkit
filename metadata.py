@@ -17,6 +17,7 @@
 from __future__ import annotations
 
 import re
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field, replace
 
 import fanart
@@ -399,17 +400,32 @@ def art_languages_param(original_language: str) -> str:
     return tmdb.ART_LANGS
 
 
+# Запросов к TMDb, Fanart.tv и OMDb разом: каждый — треть секунды, а у сериала из пяти
+# сезонов их под двадцать.
+PARALLEL = 6
+
+
+def _together(calls: list) -> list:
+    """Вызовы — разом, ответы — по порядку. Ошибка любого — как при вызове по очереди."""
+    if len(calls) < 2:
+        return [call() for call in calls]
+    with ThreadPoolExecutor(max_workers=min(PARALLEL, len(calls))) as pool:
+        return [f.result() for f in [pool.submit(call) for call in calls]]
+
+
 def _collect_tmdb_art(kind: str, tmdb_id: int, key: str, seasons, settings,
                       original_language: str = "") -> list[ArtCandidate]:
     langs = art_languages_param(original_language)
-    data = tmdb.images(kind, tmdb_id, key, languages=langs)
+    seasons = list(seasons) if kind == TV else []
+    data, *by_season = _together(
+        [lambda: tmdb.images(kind, tmdb_id, key, languages=langs)]
+        + [lambda n=n: tmdb.season_images(tmdb_id, n, key, languages=langs) for n in seasons])
     art = []
     art += _tmdb_art(data.get("posters"), ART_POSTER, settings.poster_size, "w185")
     art += _tmdb_art(data.get("backdrops"), ART_FANART, settings.fanart_size, "w300")
     art += _tmdb_art(data.get("logos"), ART_LOGO, settings.logo_size, "w300")
     if kind == TV:
-        for n in seasons:
-            season_data = tmdb.season_images(tmdb_id, n, key, languages=langs)
+        for n, season_data in zip(seasons, by_season):
             art += _tmdb_art(season_data.get("posters"), ART_SEASON,
                              settings.poster_size, "w185", season=n)
     return art
@@ -669,8 +685,10 @@ def search_by_imdb(imdb_id: str, settings) -> list[SearchHit]:
 def _season_episodes(tmdb_id: int, number: int, key: str, lang: str,
                      dual: bool) -> dict[int, EpisodeInfo]:
     """Серии одного сезона TMDb, ключ — номер серии в нумерации TMDb."""
-    loc_season = tmdb.season(tmdb_id, number, key, language=lang)
-    eng_season = tmdb.season(tmdb_id, number, key, language="en-US") if dual else loc_season
+    loc_season, *other = _together(
+        [lambda: tmdb.season(tmdb_id, number, key, language=lang)]
+        + ([lambda: tmdb.season(tmdb_id, number, key, language="en-US")] if dual else []))
+    eng_season = other[0] if other else loc_season
     eng_by_num = {e.get("episode_number"): e for e in eng_season.get("episodes", [])}
     out: dict[int, EpisodeInfo] = {}
     for e in loc_season.get("episodes", []):
@@ -714,12 +732,10 @@ def fetch(kind: str, tmdb_id: int, settings, seasons=(), season_sizes=None,
             progress(text)
 
     step("Карточка тайтла…")
-    if kind == MOVIE:
-        loc = tmdb.movie(tmdb_id, key, language=lang)
-        eng = tmdb.movie(tmdb_id, key, language="en-US") if dual else loc
-    else:
-        loc = tmdb.tv(tmdb_id, key, language=lang)
-        eng = tmdb.tv(tmdb_id, key, language="en-US") if dual else loc
+    card = tmdb.movie if kind == MOVIE else tmdb.tv
+    loc, *other = _together([lambda: card(tmdb_id, key, language=lang)]
+                            + ([lambda: card(tmdb_id, key, language="en-US")] if dual else []))
+    eng = other[0] if other else loc
 
     ext = loc.get("external_ids") or {}
     ids = {
@@ -755,8 +771,10 @@ def fetch(kind: str, tmdb_id: int, settings, seasons=(), season_sizes=None,
         coll = loc.get("belongs_to_collection") or {}
         if coll.get("id"):
             step("Коллекция…")
-            eng_coll = tmdb.collection(coll["id"], key, language="en-US")
-            loc_coll = tmdb.collection(coll["id"], key, language=lang) if dual else eng_coll
+            eng_coll, *other = _together(
+                [lambda: tmdb.collection(coll["id"], key, language="en-US")]
+                + ([lambda: tmdb.collection(coll["id"], key, language=lang)] if dual else []))
+            loc_coll = other[0] if other else eng_coll
             info.set_name = eng_coll.get("name") or coll.get("name") or ""
             info.set_off = not metaconf.in_collection(settings, kind, tmdb_id)
             info.set_overview = loc_coll.get("overview") or ""
@@ -786,21 +804,27 @@ def fetch(kind: str, tmdb_id: int, settings, seasons=(), season_sizes=None,
         metaconf.name_language_for(settings, kind, tmdb_id),
         info.original_language, lang)
 
+    season_numbers = sorted({int(s) for s in seasons}) if kind == TV else []
+    art_numbers = (sorted({int(s) for s in seasons}) if art_seasons is None
+                   else sorted({int(s) for s in art_seasons}))
+    # Остальное друг от друга не зависит — всё разом.
+    step("Серии, рейтинг и картинки…" if kind == TV else "Рейтинг и картинки…")
+    (value, votes), tmdb_art, fanart_art, *parts = _together([
+        lambda: (omdb.rating(info.imdb_id, settings.omdb_key)
+                 if info.imdb_id and settings.has_omdb() else (None, None)),
+        lambda: _collect_tmdb_art(kind, tmdb_id, key, art_numbers, settings, info.original_language),
+        lambda: _collect_fanart_art(kind, ids, art_numbers, settings),
+        *(lambda n=n: _season_episodes(tmdb_id, n, key, lang, dual) for n in season_numbers)])
     if info.imdb_id and settings.has_omdb():
-        step("Рейтинг IMDb…")
-        value, votes = omdb.rating(info.imdb_id, settings.omdb_key)
         info.rating_imdb = Rating(value, votes)
 
-    season_numbers = sorted({int(s) for s in seasons})
     # Запоминаем, был ли у сериала свой runtime: если нет, возьмём его из серий
     # ниже. У многих сериалов TMDb отдаёт episode_run_time пустым, а Kodi ждёт
     # число — в файлах tinyMediaManager оно проставлено.
     need_runtime = kind == TV and not info.runtime
     if kind == TV and season_numbers:
-        cache: dict[int, dict[int, EpisodeInfo]] = {}
+        cache: dict[int, dict[int, EpisodeInfo]] = dict(zip(season_numbers, parts))
         for n in season_numbers:
-            step(f"Сезон {n}…")
-            cache[n] = _season_episodes(tmdb_id, n, key, lang, dual)
             for num, ep in cache[n].items():
                 info.episodes[(n, num)] = ep
 
@@ -830,11 +854,7 @@ def fetch(kind: str, tmdb_id: int, settings, seasons=(), season_sizes=None,
         if lengths:
             info.runtime = lengths[len(lengths) // 2]     # медиана, а не первая серия:
                                                           # пилот и финал часто длиннее
-    step("Картинки…")
-    art_numbers = season_numbers if art_seasons is None else sorted({int(s) for s in art_seasons})
-    info.art = _collect_tmdb_art(kind, tmdb_id, key, art_numbers, settings,
-                                 info.original_language)
-    info.art += _collect_fanart_art(kind, ids, art_numbers, settings)
+    info.art = tmdb_art + fanart_art
     if kind == TV:
         missing = [n for n in art_numbers if n > 0 and not art_of(info.art, ART_SEASON, n)]
         info.art += _collect_tvmaze_art(ids, missing)

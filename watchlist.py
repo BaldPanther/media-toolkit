@@ -76,10 +76,6 @@ class Watch:
     voices: list = field(default_factory=list)      # озвучки в раздачах тайтла — для выбора
 
 
-def pages_of(rel: search.Release) -> list[str]:
-    return [tr[1] for tr in rel.trackers if tr[1]]
-
-
 def _per_episode(rel: search.Release, title) -> int:
     """Размер раздачи на серию (у фильма — весь); серий не узнать — 0."""
     n = search.episode_count(rel, title)
@@ -112,6 +108,8 @@ class Watcher:
                 w = Watch(**{k: v for k, v in raw.items() if k in Watch.__dataclass_fields__})
             except TypeError:
                 continue
+            # Раздача AniLiberty закреплялась по адресу с хешем — он менялся с каждой серией.
+            w.pin = sorted({search.page_key(search.stable_page(p, w.pin_title)) for p in w.pin})
             self.items[w.id] = w
 
     def save(self) -> None:
@@ -410,7 +408,7 @@ class Watcher:
                and (more_than is None or (r.episodes and r.episodes[1] > more_than))]
         w.voices = sorted({v for r in fit if search.russian(r) for v in r.voices})
         if w.pin:
-            fit = [r for r in fit if {search.page_key(p) for p in pages_of(r)} & set(w.pin)]
+            fit = [r for r in fit if {search.page_key(p) for p in search.pages_of(r)} & set(w.pin)]
         else:
             # 10-битный H.264 (по названию) приставки не тянут — его не предлагаем.
             fit = [r for r in fit
@@ -432,7 +430,7 @@ class Watcher:
         w.offer = [{"hash": r.hash, "title": r.title, "magnet": r.magnet, "why": r.why,
                     "seasons": r.seasons, "episodes": r.episodes[1] if r.episodes else 0,
                     "page": r.trackers[0][1] if r.trackers else "", "size": r.size,
-                    "pages": pages_of(r), "dub": search.has_voice(r, search.DUB),
+                    "pages": search.pages_of(r), "dub": search.has_voice(r, search.DUB),
                     # Те же файлы под другими хешами — их пустят наперегонки с главной.
                     "alts": search.alternatives(r), "shift": [r.shift, r.shift_upto]}
                    for r in ranked[:OFFER]]

@@ -7,6 +7,7 @@
 """
 from __future__ import annotations
 
+import http.client
 import json
 import shutil
 import tempfile
@@ -57,7 +58,7 @@ def get_json(url: str, headers: dict | None = None, retries: int = 2,
                     time.sleep(1)
                 continue
             raise NetError(f"HTTP {e.code} для {url}", code=e.code) from e
-        except urllib.error.URLError as e:
+        except (OSError, http.client.HTTPException) as e:     # и таймаут посреди ответа
             raise NetError(f"Сеть: {getattr(e, 'reason', e)}") from e
         except (json.JSONDecodeError, ValueError) as e:
             raise NetError(f"Битый ответ {url}: {e}") from e
@@ -72,7 +73,7 @@ def get_json_headers(url: str, headers: dict | None = None, timeout: int = TIMEO
             return json.loads(r.read().decode("utf-8", "replace")), r.headers
     except urllib.error.HTTPError as e:
         raise NetError(f"HTTP {e.code} для {url}", code=e.code) from e
-    except urllib.error.URLError as e:
+    except (OSError, http.client.HTTPException) as e:     # и таймаут посреди ответа
         raise NetError(f"Сеть: {getattr(e, 'reason', e)}") from e
     except (json.JSONDecodeError, ValueError) as e:
         raise NetError(f"Битый ответ {url}: {e}") from e
@@ -87,7 +88,7 @@ def post_json(url: str, body, timeout: int = TIMEOUT):
             return json.loads(r.read().decode("utf-8", "replace"))
     except urllib.error.HTTPError as e:
         raise NetError(f"HTTP {e.code} для {url}") from e
-    except urllib.error.URLError as e:
+    except (OSError, http.client.HTTPException) as e:     # и таймаут посреди ответа
         raise NetError(f"Сеть: {getattr(e, 'reason', e)}") from e
     except (json.JSONDecodeError, ValueError) as e:
         raise NetError(f"Битый ответ {url}: {e}") from e
@@ -123,7 +124,7 @@ def download_file(url: str, dest, timeout: int = 60) -> int:
         return size
     except urllib.error.HTTPError as e:
         raise NetError(f"HTTP {e.code} для {url}") from e
-    except urllib.error.URLError as e:
+    except (urllib.error.URLError, http.client.HTTPException) as e:
         raise NetError(f"Сеть: {getattr(e, 'reason', e)}") from e
     except OSError as e:
         raise NetError(f"Запись {dest}: {e}") from e
@@ -139,5 +140,5 @@ def get_bytes(url: str, timeout: int = TIMEOUT) -> bytes:
             return r.read()
     except urllib.error.HTTPError as e:
         raise NetError(f"HTTP {e.code} для {url}") from e
-    except urllib.error.URLError as e:
+    except (OSError, http.client.HTTPException) as e:     # и таймаут посреди ответа
         raise NetError(f"Сеть: {getattr(e, 'reason', e)}") from e

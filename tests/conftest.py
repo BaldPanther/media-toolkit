@@ -42,6 +42,7 @@ def _no_swarm(monkeypatch):
     monkeypatch.setattr(swarm, "scrape", lambda hashes: {})
     monkeypatch.setattr(swarm, "rutracker", lambda hashes: {})
     monkeypatch.setattr(swarm, "nnm", lambda hashes: {})
+    search._down.clear()                # «источник недавно молчал» — не из прошлого теста
 
 
 @pytest.fixture(autouse=True)

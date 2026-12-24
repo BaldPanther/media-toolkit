@@ -48,13 +48,18 @@ EXTRA_TRACKERS = (
     "udp://opentor.net:6969",
     "udp://tracker.opentrackr.org:1337/announce",
     "udp://open.stealth.si:80/announce",
+    "udp://tracker.torrent.eu.org:451/announce",
+    "udp://open.demonii.com:1337/announce",
     "http://retracker.local/announce",
 )
 RUTOR = "opentor.net"
 _BATCH = 70              # хешей в одном пакете scrape — чтобы ответ влез в UDP
 # (трекер, порт, сколько хешей спрашивать; 0 — все). opentor после пары пакетов
 # замолкает на время — ему одну пачку: первые хеши, их порядок задаёт тот, кто зовёт.
-SCRAPE = ((RUTOR, 6969, _BATCH), ("tracker.opentrackr.org", 1337, 0), ("open.stealth.si", 80, 0))
+# Последние два видят сидов у части раздач, про которые первые не знают (замер 24.12.2026:
+# у 77 из 794 — больше, чем остальные).
+SCRAPE = ((RUTOR, 6969, _BATCH), ("tracker.opentrackr.org", 1337, 0), ("open.stealth.si", 80, 0),
+          ("tracker.torrent.eu.org", 451, 0), ("open.demonii.com", 1337, 0))
 RUTRACKER = "http://bt4.t-ru.org/ann?magnet"
 RUTRACKER_MAX = 120      # хешей за один поиск: самые сидовые — остальные вряд ли нужны
 RUTRACKER_COUNT = 40     # у скольких из них (первых) узнавать участников — два запроса
@@ -130,11 +135,23 @@ def _udp_scrape(host: str, port: int, hashes: list[str]) -> dict[str, int]:
             tid = random.getrandbits(32)
             s.sendto(_connect_request(tid), addr)
             cid = _connect_reply(s.recvfrom(2048)[0], tid)
+            # Все пачки — разом, ответы — по номеру запроса: по очереди пять сотен хешей
+            # стоили бы восьми ожиданий подряд.
+            parts = {}
             for i in range(0, len(hashes), _BATCH):
                 part = hashes[i:i + _BATCH]
                 tid = random.getrandbits(32)
+                parts[tid] = part
                 s.sendto(_scrape_request(cid, tid, part), addr)
-                out.update(_scrape_reply(s.recvfrom(8 + 12 * len(part) + 64)[0], tid, part))
+            while parts:
+                data = s.recvfrom(8 + 12 * _BATCH + 64)[0]
+                tid = struct.unpack(">II", data[:8])[1]
+                part = parts.pop(tid, None)
+                if part is not None:
+                    try:
+                        out.update(_scrape_reply(data, tid, part))
+                    except (ValueError, struct.error):
+                        continue            # отказ на одну пачку — остальные в силе
     except (OSError, ValueError, struct.error):
         pass                                # что успели — то и есть
     return out

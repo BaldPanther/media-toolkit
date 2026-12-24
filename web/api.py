@@ -163,7 +163,7 @@ def _settings_dict() -> dict:
                    "jacred_key": search.jacred_key(),
                    "sources": [{"url": s.get("url", ""), "on": not s.get("off"),
                                 "label": s.get("url", "") + (f" ({s['type']})" if s.get("type") != "jacred" else "")}
-                               for s in search.load_sources(with_off=True)],
+                               for s in search.all_sources(with_off=True)],
                    "sources_file": str(paths.settings_path("search_sources.json"))},
         "choices": {
             "languages": metaconf.LANGUAGES,

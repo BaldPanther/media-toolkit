@@ -385,3 +385,18 @@ def test_conditions_changed_during_check_are_checked_again(tmp_path, monkeypatch
     wl.tick(now=1e9 + 1)
     wl.tick(now=1e9 + 2)
     assert checked == [0, 2160]
+
+
+def test_old_aniliberty_pin_with_hash_is_repaired(tmp_path, monkeypatch):
+    """Раньше раздача AniLiberty закреплялась по адресу с хешем — новая серия его меняла."""
+    monkeypatch.setattr(paths, "config_dir", lambda: tmp_path / "cfg")
+    monkeypatch.setattr(paths, "_LEGACY_DIR", tmp_path / "legacy")
+    page = "https://aniliberty.top/anime/releases/release/dr-stone?hash="
+    wl = watchlist.Watcher()
+    w = wl.add(library.TV, 5, "Доктор Стоун")
+    w.pin, w.pin_title = [page + "a" * 40], "Dr. Stone / WEB-DL 1080p HEVC [1-4]"
+    wl.save()
+    new = search.Release(hash="b" * 40, title="Dr. Stone / WEB-DL 1080p HEVC [1-6]", magnet="",
+                         trackers=[["aniliberty", page + "b" * 40]])
+    pin = watchlist.Watcher().items[w.id].pin
+    assert set(pin) == {search.page_key(p) for p in search.pages_of(new)}

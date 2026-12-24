@@ -157,14 +157,14 @@ class TorrentsTab:
         d = rel.to_dict()
         d["in_qbit"] = bool(search.hashes(rel) & in_qbit)
         d["update"] = (not d["in_qbit"]
-                       and self.autopilot.replaced_by(pages_of(rel), rel.hash) is not None)
+                       and self.autopilot.replaced_by(search.pages_of(rel), rel.hash) is not None)
         d["in_library"] = self.owned(rel)
         # Ссылок на те же файлы (главная и живые двойники) — их пустят наперегонки.
         d["links"] = 1 + len(search.alternatives(rel))
         # Неполная раздача сериала — за ней можно следить («Следить»).
         d["partial"] = (self.title is not None and self.title.kind == library.TV
                         and bool(rel.episodes) and not search.complete(rel, self.title, self.seasons))
-        d["pinned"] = bool({search.page_key(p) for p in pages_of(rel)} & pinned)
+        d["pinned"] = bool({search.page_key(p) for p in search.pages_of(rel)} & pinned)
         # Сборник, в котором сезонов больше выбранных: «Скачать» возьмёт только выбранные
         # (`picked`), «Всю раздачу» — всё, вместе с фильмами и спецвыпусками.
         d["picked"] = (sorted(set(rel.seasons) & set(self.seasons))
@@ -248,7 +248,7 @@ class TorrentsTab:
             "versions": [[v, per_version.get(v, 0)] for v, _ in search.VERSIONS
                          if per_version.get(v) or self.version == v],
             "version": self.version,
-            "releases": [self.release_dict(r, in_qbit, pinned) for r in shown[:200]],
+            "releases": [self.release_dict(r, in_qbit, pinned) for r in shown[:SHOWN]],
             "free": autopilot.free_space(title.kind) if title else 0,
             "total": len(self.releases),
             "fit": len(shown),
@@ -312,6 +312,11 @@ class TorrentsTab:
                           for o in w.offer],
             } for w in sorted(self.watcher.items.values(), key=lambda w: w.title)],
         }
+
+
+# Карточек раздач на странице: сортирует и фильтрует она, так что обрезать выдачу нельзя, а
+# предел — на случай тайтла-слова с тысячами чужих раздач.
+SHOWN = 600
 
 
 def folder_tmdb(folder: Path) -> tuple[str, int] | None:
@@ -502,20 +507,16 @@ def search_download():
     # Сборник, из которого нужны не все сезоны, займёт примерно свою долю.
     need = rel.size * len(wanted) // len(rel.seasons) if wanted else rel.size
     free = autopilot.free_space(kind)
-    if free and need > free and t.autopilot.replaced_by(pages_of(rel), rel.hash) is None:
+    if free and need > free and t.autopilot.replaced_by(search.pages_of(rel), rel.hash) is None:
         replies.confirm("space", "Места может не хватить",
                         f"Раздача - {autopilot.gb(need)}, свободно на диске - "
                         f"{autopilot.gb(free)}. Всё равно скачать?", yes="Скачать",
                         about=[rel.hash])
-    said = _add(t, rel.magnet, rel.hash, kind, t.title.tmdb_id, rel.title, wanted, pages_of(rel),
+    said = _add(t, rel.magnet, rel.hash, kind, t.title.tmdb_id, rel.title, wanted, search.pages_of(rel),
                 rel.seasons, search.alternatives(rel), (rel.shift, rel.shift_upto))
     label = library.title_with_year(t.title.title, t.title.year)
     t.st.log.add(f"Поиск: в qBittorrent добавлено - {label}: {rel.title}")
     return jsonify({"ok": True, "text": said})
-
-
-def pages_of(rel: search.Release) -> list[str]:
-    return [tr[1] for tr in rel.trackers if tr[1]]
 
 
 def _add(t: TorrentsTab, magnet: str, h: str, kind: str, tmdb_id: int, name: str,
@@ -552,10 +553,10 @@ def add_link():
     kind = data["kind"] if data.get("kind") in (library.TV, library.MOVIE) else library.TV
     if _HEX40.match(url):
         url = f"magnet:?xt=urn:btih:{url.lower()}"
-    rel = next((r for r in t.releases if url in pages_of(r)), None)
+    rel = next((r for r in t.releases if url in [tr[1] for tr in r.trackers]), None) if url else None
     if rel is not None and t.title is not None:
         said = _add(t, rel.magnet, rel.hash, t.title.kind, t.title.tmdb_id, rel.title, (),
-                    pages_of(rel), rel.seasons, search.alternatives(rel), (rel.shift, rel.shift_upto))
+                    search.pages_of(rel), rel.seasons, search.alternatives(rel), (rel.shift, rel.shift_upto))
         t.st.log.add(f"Ссылка: в qBittorrent добавлено - {rel.title}")
         return jsonify({"ok": True, "text": said})
     h = search.infohash(url)
@@ -681,7 +682,7 @@ def watch_pin():
     have_seasons = max((n for n, c in t.have.items() if c), default=0)
     w = t.watcher.pin_release(t.title.kind, t.title.tmdb_id,
                               library.title_with_year(t.title.title, t.title.year),
-                              t.hit.poster_url if t.hit else "", have_seasons, pages_of(rel),
+                              t.hit.poster_url if t.hit else "", have_seasons, search.pages_of(rel),
                               rel.title)
     t.st.log.add(f"Слежение: {w.title} - слежу за раздачей «{rel.title}»")
     t.st.touch()

@@ -308,7 +308,9 @@ def test_settings_search_voices(client, cfg):
     import search
     got = client.get("/api/settings").get_json()["search"]
     assert got["voices"] == ["Кубик в Кубе", "TVShows"]
-    assert got["sources"] == [{"url": "https://jac.red", "on": True, "label": "https://jac.red"}]
+    tio = {"url": "https://torrentio.strem.fun", "on": True,
+           "label": "https://torrentio.strem.fun (torrentio)"}         # встроенный, в файле его нет
+    assert got["sources"] == [{"url": "https://jac.red", "on": True, "label": "https://jac.red"}, tio]
     assert got["sources_file"].endswith("search_sources.json")
     client.post("/api/settings", json={"search": {"voices": [" LostFilm ", "", "TVShows"]}})
     assert search.load_prefs().voices == ["LostFilm", "TVShows"]
@@ -316,9 +318,14 @@ def test_settings_search_voices(client, cfg):
     client.post("/api/settings", json={"search": {"voices": [], "sources_on": {"https://jac.red": False}}})
     assert search.load_sources() == []
     got = client.get("/api/settings").get_json()["search"]
-    assert got["sources"] == [{"url": "https://jac.red", "on": False, "label": "https://jac.red"}]
+    assert got["sources"] == [{"url": "https://jac.red", "on": False, "label": "https://jac.red"}, tio]
+    client.post("/api/settings", json={"search": {"sources_on": {tio["url"]: False}}})
+    assert client.get("/api/settings").get_json()["search"]["sources"][1] == {**tio, "on": False}
+    assert search.all_sources() == []
+    client.post("/api/settings", json={"search": {"sources_on": {tio["url"]: True}}})
+    assert search.all_sources() == [search.TORRENTIO]
     client.post("/api/settings", json={"search": {"voices": [], "sources_on": {"https://jac.red": True}}})
-    assert search.load_sources() == [{"type": "jacred", "url": "https://jac.red"}]
+    assert search.load_sources() == [{"type": "jacred", "url": "https://jac.red"}, search.TORRENTIO]
 
 
 def test_scan_summary_names_videos_that_are_not_mkv(tmp_path):

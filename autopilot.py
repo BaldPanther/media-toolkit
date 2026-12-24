@@ -298,8 +298,9 @@ class Autopilot:
         items = d.get("items", {}) if isinstance(d, dict) else {}
         for h, raw in items.items():
             try:
-                self.items[h] = Item(**{k: v for k, v in raw.items()
-                                        if k in Item.__dataclass_fields__})
+                item = Item(**{k: v for k, v in raw.items() if k in Item.__dataclass_fields__})
+                item.pages = [search.stable_page(p, item.name) for p in item.pages]
+                self.items[h] = item
             except TypeError:
                 continue
 

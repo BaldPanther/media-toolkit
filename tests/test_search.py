@@ -1736,3 +1736,144 @@ def test_voice_filter_keeps_releases_with_unknown_voices(web, monkeypatch):
     assert [(r["hash"][0], r["recommended"], r["voice_unknown"]) for r in s["releases"]] == [
         ("2", True, False), ("1", False, True)]
     assert dict(s["qualities"])[1080] == 2
+
+
+def _stream(title, h, seeds=5, size="4.00 GB", site="Rutracker"):
+    return {"title": f"{title}\n👤 {seeds} 💾 {size} ⚙️ {site}\n🇷🇺", "infoHash": h,
+            "sources": ["tracker:http://bt.t-ru.org/ann?magnet", "dht:" + h]}
+
+
+def test_torrentio_finds_by_imdb_and_drops_other_titles(monkeypatch):
+    film = search.Title(library.MOVIE, 1, "Дюна", 2021, names=["Дюна", "Dune"], original="Dune",
+                        original_language="en", imdb="tt1160419")
+    asked = []
+
+    def get_json(url, **kw):
+        asked.append(url)
+        return {"streams": [_stream("Дюна / Dune [2021 BDRip 1080p] Dub", "a" * 40, seeds=46),
+                            _stream("Золотая дюна [2021 WEB-DL 1080p] Original Rus", "b" * 40),
+                            _stream("битая", ""), None]}
+
+    monkeypatch.setattr(search.net, "get_json", get_json)
+    rels = search.find(film, sources=[search.TORRENTIO])
+    assert asked == ["https://torrentio.strem.fun/providers=rutracker,rutor/stream/movie/tt1160419.json"]
+    assert [r.hash for r in rels] == ["a" * 40]
+    r = rels[0]
+    assert (r.seeds, r.quality, r.source, r.approx) == (46, 1080, "BDRip", True)
+    assert r.size == 4 * 1024 ** 3 and r.trackers == [["rutracker", ""]]
+    assert "bt.t-ru.org" in r.magnet and search.pages_of(r) == []
+
+
+def test_torrentio_series_by_seasons_with_size_of_the_whole_release(monkeypatch):
+    t = _title()
+    t.imdb = "tt19231492"
+    asked = []
+
+    def get_json(url, **kw):
+        asked.append(url.split("/")[-1])
+        return {"streams": [_stream("Тёмная материя / Dark Matter / Сезон: 1 / Серии: 1-9 из 9 "
+                                    "[2024 WEB-DL 1080p] MVO", "c" * 40, size="2.00 GB")]}
+
+    monkeypatch.setattr(search.net, "get_json", get_json)
+    rels = search._torrentio(search.TORRENTIO, t, seasons=[1])
+    assert asked[0] == "tt19231492:1:1.json" and len(asked) == len(t.seasons)
+    assert len(rels) == 1 and rels[0].seasons == [1]
+    assert rels[0].size == 9 * 2 * 1024 ** 3            # размер серии на число серий
+    t.imdb = ""
+    assert search._torrentio(search.TORRENTIO, t) == []
+
+
+def test_approximate_size_neither_splits_nor_glues_cards():
+    known = search.Release(hash="a" * 40, title="Film (2021)", magnet="magnet:?xt=urn:btih:" + "a" * 40,
+                           size=10 * 1024 ** 3, year=2021, trackers=[["rutor", "u"]])
+    rough = search.Release(hash="a" * 40, title="Film", magnet=known.magnet, size=4 * 1024 ** 3,
+                           approx=True, trackers=[["rutracker", ""]])
+    cards = search.group([rough, known])
+    assert len(cards) == 1 and (cards[0].size, cards[0].approx, cards[0].stale) == (known.size, False, False)
+    other = search.Release(hash="b" * 40, title="Film (2021) BDRip", size=10 * 1024 ** 3, year=2021,
+                           magnet="magnet:?xt=urn:btih:" + "b" * 40, approx=True, trackers=[["rutracker", ""]])
+    assert len(search.group([known, other])) == 2
+
+
+def test_loose_query_adds_trilogies_and_only_adds(monkeypatch):
+    film = search.Title(library.MOVIE, 1, "Голый пистолет", 1988, original="The Naked Gun",
+                        original_language="en", names=["Голый пистолет", "The Naked Gun"])
+    asked = []
+
+    def get_json(url, timeout=None, **kw):
+        q = search.urllib.parse.parse_qs(search.urllib.parse.urlsplit(url).query)
+        asked.append((q["search"][0], "exact" in q))
+        if "exact" in q:
+            return [_item("rutor", "Голый пистолет / The Naked Gun (1988)", h="1" * 40, year=1988, types=("movie",))]
+        if q["search"][0] == "The Naked Gun":
+            raise search.net.NetError("таймаут")
+        return [_item("bitru", "Голый пистолет: Трилогия / The Naked Gun: Trilogy (1988-1994)",
+                      h="2" * 40, year=1988, types=("movie",)),
+                _item("rutor", "Голый пистолет возвращается / The Naked Gun Returns (1988)",
+                      h="3" * 40, year=1988, types=("movie",))]
+
+    monkeypatch.setattr(search.net, "get_json", get_json)
+    logged = []
+    rels = search.find(film, sources=[{"type": "jacred", "url": "https://z"}], log=logged.append)
+    assert {r.hash[0] for r in rels} == {"1", "2"} and logged == []
+    # Раздач мало — неточно и по латинскому названию.
+    assert sorted(asked) == sorted([("Голый пистолет", True), ("Голый пистолет", False),
+                                    ("The Naked Gun", False)])
+
+
+def test_short_name_is_not_searched_loosely():
+    assert search._loose_query(["Война", "War"], cyrillic=True) is None
+    assert search._loose_query(["Война", "War"], cyrillic=False) is None
+
+
+def test_source_refusing_parallel_queries_is_asked_one_by_one(monkeypatch):
+    seen = {}
+
+    def get_json(url, timeout=None, **kw):
+        seen[url] = seen.get(url, 0) + 1
+        if seen[url] == 1:
+            raise search.net.NetError("HTTP 429", code=429)
+        return [_item("rutor", "Re:Zero kara Hajimeru Isekai Seikatsu [ТВ-1]", year=2016, types=("anime",))]
+
+    monkeypatch.setattr(search.net, "get_json", get_json)
+    assert len(search._jacred({"url": "https://jac.red"}, _rezero())) == 1
+    assert set(seen.values()) == {2}
+
+
+def test_silent_source_is_skipped_for_a_while(monkeypatch):
+    asked = []
+
+    def get_json(url, timeout=None, **kw):
+        asked.append(url)
+        raise search.net.NetError("Сеть: timed out")
+
+    monkeypatch.setattr(search.net, "get_json", get_json)
+    source, down = {"type": "jacred", "url": "https://z"}, []
+    assert search.find(_title(), sources=[source], failed=down) == [] and down == ["z"]
+    n = len(asked)
+    assert n <= search.JACRED_PARALLEL
+    search.find(_title(), sources=[source], failed=down)
+    assert len(asked) == n and down == ["z", "z"]            # не спрашивали, но сказали
+
+
+def test_bad_record_does_not_break_the_search(monkeypatch):
+    good = _item("rutor", "Тёмная материя / Dark Matter (2024) [S01]", h="1" * 40)
+    bad = {**_item("rutor", "Тёмная материя / Dark Matter (2024) [S02]", h="2" * 40),
+           "quality": "HD", "sid": "много", "size": None, "voices": "LostFilm", "seasons": 5}
+    monkeypatch.setattr(search.net, "get_json", lambda url, **kw: [good, bad, None, "x"])
+    assert {r.hash[0] for r in search.find(_title(), sources=[{"type": "jacred", "url": "https://z"}])} == {"1", "2"}
+    monkeypatch.setattr(search, "_jacred", lambda *a, **kw: 1 / 0)
+    down = []
+    assert search.find(_title(), sources=[{"type": "jacred", "url": "https://z"}], failed=down) == []
+    assert down == ["z"]
+
+
+def test_aniliberty_page_is_the_same_for_a_new_version():
+    page = "https://aniliberty.top/anime/releases/release/dr-stone?hash="
+    old, new = (search.Release(hash=h * 40, title=f"Доктор Стоун / Dr. Stone / WEB-DL 1080p HEVC [1-{n}]",
+                               magnet="", trackers=[["aniliberty", page + h * 40]])
+                for h, n in (("a", 4), ("b", 6)))
+    other = search.Release(hash="c" * 40, title="Доктор Стоун / Dr. Stone / WEB-DL 1080p AVC [1-6]",
+                           magnet="", trackers=[["aniliberty", page + "c" * 40]])
+    keys = [{search.page_key(p) for p in search.pages_of(r)} for r in (old, new, other)]
+    assert keys[0] == keys[1] != keys[2]
