@@ -184,7 +184,10 @@
             <th class="num">Сиды</th><th></th></tr>
         </thead>
         <tbody>
-          <template x-for="r in (showAll ? releases : releases.slice(0, 30))" :key="r.hash">
+          <!-- Хеш у строки «старый magnet» тот же, что у обычной: с одинаковым ключом Alpine
+               показал бы только одну из них. -->
+          <template x-for="r in (showAll ? releases : releases.slice(0, 30))"
+                    :key="r.hash + (r.stale ? ':' + r.size + r.trackers.join() : '')">
             <tr :class="{ selected: r.recommended }">
               <td class="file">
                 <div><span x-show="r.recommended" title="Рекомендую">⭐ </span><span x-text="r.title"></span></div>
@@ -226,7 +229,7 @@
               <td class="num" x-text="episodes(r)"></td>
               <td class="num nowrap">
                 <div x-text="(r.approx && r.size ? '≈ ' : '') + size(r.size)"
-                     :title="r.approx ? 'Примерно: источник знает размер одного файла, а не всей раздачи' : ''"></div>
+                     :title="r.approx ? 'Примерно: точного размера раздачи источник не знает' : ''"></div>
                 <div class="small faint" x-show="r.bitrate" x-text="'≈ ' + r.bitrate + ' Мбит/с'"
                      title="Примерно: размер на длительность из TMDb, со звуком"></div>
                 <div class="small" x-show="r.vs_library" :class="vsClass(r.vs_library)" x-text="vsText(r)"

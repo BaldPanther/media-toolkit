@@ -1989,3 +1989,40 @@ def test_release_without_page_cannot_be_pinned(web):
     tab.releases[0].trackers = [["rutracker", ""]]
     res = c.post("/api/torrents/watch/pin", json={"hash": tab.releases[0].hash}).get_json()
     assert res["error"]["title"] == "Не узнать новую версию" and tab.watcher.items == {}
+
+
+def test_1337x_rounded_size_does_not_make_the_release_stale(monkeypatch):
+    # 1337x: «9.5 GB» со страницы, прочитанные как 9.5 миллиарда байт (8.85 ГБ), у того же
+    # хеша, что на rutor и rutracker по 9.51 ГБ.
+    h, full = "320d" * 10, 10_211_284_746
+    def item(tracker, url, size, sid):
+        it = _item(tracker, "Тёмная материя / Dark Matter [S01] WEB-DL 1080p", h=h, sid=sid)
+        return it | {"size": size, "url": url}
+    for order in (1, -1):
+        items = [item("knaben", "https://1337x.to/torrent/6784272/x/", 9_502_615_142, 0),
+                 item("rutor", "http://rutor.info/torrent/1120152", full, 2357),
+                 item("rutracker", "https://rutracker.org/forum/viewtopic.php?t=6956477", full, 3892)]
+        monkeypatch.setattr(search.net, "get_json", lambda url, timeout=None, **kw: items[::order])
+        monkeypatch.setattr(search, "check_alive", lambda cards, seasons=(): None)
+        out = search.find(_title(), sources=[{"type": "jacred", "url": "https://jac.red"}])
+        assert len(out) == 1 and not out[0].stale and not out[0].approx
+        assert out[0].size == full and len(out[0].trackers) == 3
+    # Больше нигде её нет — размер исправлен и помечен примерным.
+    lone = search.Release("b" * 40, "x", "m", size=3_200_000_000, trackers=[["1337x", ""]])
+    search._fix_1337x(lone)
+    assert lone.approx and round(lone.size / 1024 ** 3, 2) == 3.2
+
+
+def test_big_tracker_before_unknown_site_at_equal_quality():
+    def rel(h, site, seeds, source="WEB-DL", codec=""):
+        return search.Release(h * 40, f"S01 1080p {source}", "m", quality=1080, seeds=seeds, codec=codec,
+                              source=source, seasons=[1], episodes=[1, 9, 9], trackers=[[site, "u"]])
+    def first(*rels):
+        return search.rank(list(rels), _title(), search.Prefs(), [1])[0]
+    unknown = rel("a", "megapeer", 500, codec="HEVC")
+    for site in ("rutor", "rutracker", "RuTracker.org", "NoNaMe Club", "kinozal", "aniliberty"):
+        big = rel("b", site, 10)
+        assert first(unknown, big) is big and big.recommended and not unknown.recommended
+    # На большом трекере почти не раздают или картинка хуже — первой другая.
+    assert first(unknown, rel("c", "rutor", 1)) is unknown
+    assert first(unknown, rel("d", "rutor", 100, source="WEBRip")) is unknown

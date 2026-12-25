@@ -126,6 +126,10 @@ def hi10_of(text: str) -> bool:
     text = text or ""
     return bool(_HI10.search(text)) or (codec_of(text) == AVC and bool(_TEN_BIT.search(text)))
 LOW_SEEDS = 5
+# Большие трекеры: при равном качестве их раздача — раньше раздачи с малоизвестного сайта
+# (megapeer, ultradox…), пока её раздают. AniLiberty — сами авторы озвучки. Названия — как у
+# jac.red и у Jackett («RuTracker.org», «NoNaMe Club»), сверяются по началу (`popular`).
+POPULAR = ("rutracker", "rutor", "nnmclub", "nonameclub", "kinozal", "aniliberty", "anilibria")
 # Раздача сериала во столько раз и больше тяжелее того, что в медиатеке, на серию (с
 # поправкой на кодек), — в рекомендации ниже раздач размером как ваша, хоть у неё и Remux:
 # к 12 сериям BDRip по 0.9 ГБ не нужен второй сезон Remux на 115 ГБ (решено 08.12.2026).
@@ -1318,6 +1322,18 @@ def _knaben(source: dict, title: Title, log=None) -> list[Release]:
     return out
 
 
+def _fix_1337x(rel: Release) -> None:
+    """Размер с 1337x (его раздачи отдаёт Knaben — сам и через зеркала jac.red) — «9.5 GB» со
+    страницы, прочитанные как 9.5 миллиарда байт: до десятых и на 7% меньше настоящего. Без
+    поправки такая запись расходится размером с тем же хешем на rutor и rutracker, и
+    `group` принимает их раздачу за обновлённую со старым magnet."""
+    if not rel.size or not any("1337x" in f"{name} {url}".lower() for name, url in rel.trackers):
+        return
+    gb = rel.size > 990 * 10 ** 6
+    rel.size = int(rel.size * (1024 ** 3 / 10 ** 9 if gb else 1024 ** 2 / 10 ** 6))
+    rel.approx = True
+
+
 TWIN_MIN_SIZE = 100 * 1024 ** 2
 
 
@@ -1781,6 +1797,7 @@ def find(title: Title, sources=None, log=None, seasons=(), failed=None) -> list[
     items = [r for part in parts if part for r in part if _HASH.fullmatch(r.hash)]
     aniliberty_current(items)
     for r in items:
+        _fix_1337x(r)
         r.seeds_at = r.seeds_at or r.updated
         if title.kind == library.TV and not r.seasons:
             n = release_season(r.title, title)
@@ -2086,10 +2103,15 @@ def size_ratio(rel: Release, title: Title, mine, raw: bool = False) -> float:
     return avc_equivalent(per, rel.codec) / avc_equivalent(mine.per_episode, mine.codec)
 
 
+def popular(rel: Release) -> bool:
+    """Раздача есть хотя бы на одном большом трекере (`POPULAR`)."""
+    return any(re.sub(r"\W", "", name.casefold()).startswith(POPULAR) for name, _ in rel.trackers)
+
+
 def rank(releases: list[Release], title: Title, prefs: Prefs, seasons=(), have=None,
          mine=None) -> list[Release]:
     """Лучшие сверху: с русскими дорожками, все серии, качество повыше, картинка
-    под галки, любимая озвучка, сиды. Фильтры (`picture_ok`, качество) — до вызова.
+    под галки, любимая озвучка, источник, большой трекер, сиды. Фильтры (`picture_ok`, качество) — до вызова.
 
     `have` — какие серии каждого сезона уже в медиатеке (`in_library`): среди неполных
     раздач выше та, где больше серий, которых там нет. У вас 24 из 37 — третья часть
@@ -2101,7 +2123,8 @@ def rank(releases: list[Release], title: Title, prefs: Prefs, seasons=(), have=N
     for r in releases:
         full = complete(r, title, seasons)
         # После любимой озвучки — источник (Remux → BDRip → WEB-DL → WEBRip → HDTV),
-        # и только при равном источнике HEVC/AV1: они мельче, но качества не добавляют.
+        # при равном — большой трекер (`popular`), если раздающих там хватает, и только потом
+        # HEVC/AV1: они мельче, но качества не добавляют.
         # Устаревший magnet и мёртвая ссылка — в самый низ: скачалась бы не та версия,
         # что в названии, или не скачалось бы ничего. Сразу над ними — 10-битный H.264:
         # скачается, но на приставке не посмотреть, любимая озвучка тут не довод.
@@ -2125,6 +2148,7 @@ def rank(releases: list[Release], title: Title, prefs: Prefs, seasons=(), have=N
                    0 if full else 1,
                    -quality_of(r), -count, _picture_rank(r, prefs), _voice_rank(r, prefs.voices),
                    1 if heavy else 0, SOURCE_RANK.get(r.source, _UNKNOWN_SOURCE_RANK),
+                   0 if popular(r) and r.seeds >= LOW_SEEDS else 1,
                    0 if r.codec in CODEC_FACTOR else 1, 0 if r.seeds >= 1 else 1, -r.seeds)
         r.notes = []
         if r.stale:
