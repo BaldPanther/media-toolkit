@@ -335,6 +335,27 @@ def test_watch_dub_condition_any_studio(env):
     assert [o["hash"] for o in item.offer] == ["d" * 40]
 
 
+def test_watch_dub_waits_for_clean_sound(env, monkeypatch):
+    state, w, bot, _ = env
+    monkeypatch.setattr(search, "in_library", lambda title, roots: ("", {}))
+    state["title"] = _title(kind=library.MOVIE, seasons=0)
+
+    def film(h, name):
+        r = _rel(h, [], seasons=(), quality=1080, year=2024, seeds=90)
+        r.title, r.types, r.cinema = name, ["movie"], search.from_cinema(name)
+        return r
+    state["releases"] = [film("a", "Фильм (2024) (Дубляж [звук с TS]) [WEB-DL] [1080p]"),
+                         film("b", "Фильм (2024) (Дубляж) [TS] [1080p]")]
+    item = w.add(library.MOVIE, 5, "Фильм")
+    w.set_filter(item.id, voice="Дубляж")
+    w.tick(now=10 ** 9)
+    assert item.offer == [] and bot.sent == [] and "пока нет" in item.status
+    state["releases"].append(film("c", "Фильм (2024) (Дубляж [Чистый звук]) [WEB-DL] [1080p]"))
+    w.check_now()
+    w.tick(now=10 ** 9 + 1)
+    assert [o["hash"] for o in item.offer] == ["c" * 40] and len(bot.sent) == 1
+
+
 def test_any_russian_then_dub_two_messages(env, monkeypatch):
     state, w, bot, _ = env
     monkeypatch.setattr(search, "in_library", lambda title, roots: ("", {}))

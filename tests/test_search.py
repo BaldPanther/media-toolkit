@@ -2026,3 +2026,40 @@ def test_big_tracker_before_unknown_site_at_equal_quality():
     # На большом трекере почти не раздают или картинка хуже — первой другая.
     assert first(unknown, rel("c", "rutor", 1)) is unknown
     assert first(unknown, rel("d", "rutor", 100, source="WEBRip")) is unknown
+
+
+def test_from_cinema_by_title():
+    for title in ("Диггер (2026) (Дубляж [звук с TS]) [WEB-DL] [1080p]", "Диггер (2026) (Дубляж) [TS] [1080p]",
+                  "Film (2024) WEB-DLRip [H.264] [звук с \u0422S] [AD]", "Film (2024) TS [Звук c TS]",
+                  "Film (2025) WEBRip [звук TS] [AD]", "Film (2026) WEB-DL [H.264/1080p] [звук Line]",
+                  "Film (2024) WEB-DL 1080p от JNS82 | D | TS", "Film / 2024 / ДБ (TS), СТ / WEB-DL (1080p)",
+                  "Film / 2026 / ДБ, СТ (Line) / WEB-DL (2160p)", "Film (2024) WEB-DL 1080p | D, L | Line | UKR",
+                  "Film (2026) TeleSynch", "Film (2026) TSRip [H.264] [AD]", "Film (2024) HDTS 1080p | D",
+                  "Film (2025) (Дубляж) [Telecine (V2)]", "Film / 2025 / ДБ / TC", "Film (2024) CAMRip 1080p"):
+        assert search.from_cinema(title), title
+    for title in ("Film (2026) (Дубляж [Чистый звук]) [WEB-DL] [1080p]", "Film (2024) WEB-DL 1080p | D | Red Head Sound",
+                  "Film (2024) WEB-DL 1080p | AVC @ Официальный звук", "Концерт [2009, HDTV 1080i, TS]",
+                  "Веб-камера (Cam) HD1080p WEBRip ()", "Линия / The Line / 2023 / ЛМ / WEB-DL",
+                  "Film [2024, США, экранизация, WEB-DL 1080p] Dub", "TC 2000 / TC 2000 (1993) DVDRip"):
+        assert not search.from_cinema(title), title
+
+
+def test_cinema_dub_is_not_a_dub_and_goes_below_clean_sound():
+    def rel(h, title, site, seeds=100, **kw):
+        return search.Release(h * 40, title, "m", quality=1080, seeds=seeds, year=2026, types=["movie"],
+                              source=search.source_of(title), cinema=search.from_cinema(title),
+                              trackers=[[site, "u"]], **kw)
+    film = search.Title(kind=library.MOVIE, tmdb_id=2, title="Диггер", year=2026, original="Digger",
+                        names=["Диггер", "Digger"])
+    ts = rel("a", "Диггер (2026) (Дубляж [звук с TS]) [WEB-DL] [1080p]", "ultradox")
+    mvo = rel("b", "Диггер / Digger (2026) WEBRip [H.264/1080p] [MVO]", "nnmclub")
+    clean = rel("c", "Диггер / Digger (2026) WEB-DL 1080p | D | Movie Dubbing", "rutor")
+    assert not search.has_voice(ts, search.DUB) and search.has_voice(clean, search.DUB)
+    assert search.has_voice(ts, search.RUS_VOICE)
+    # Картинка у неё лучше (WEB-DL против WEBRip), но звук из кинотеатра.
+    assert search.rank([ts, mvo], film, search.Prefs(voices=["Дубляж"]))[0] is mvo
+    assert "звук записан в кинотеатре" in ts.notes and not ts.recommended
+    # Та же раздача на трекере, который о звуке промолчал, — всё равно из кинотеатра.
+    silent = rel("a", "Диггер / Digger (2026) WEB-DL 1080p | D | Дубляж любой студии, подробное название", "rutor")
+    merged = search.group([silent, rel("a", ts.title, "ultradox")])
+    assert len(merged) == 1 and merged[0].cinema and not search.has_voice(merged[0], search.DUB)

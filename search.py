@@ -85,7 +85,8 @@ _SOURCES = [
     (WEBDL, re.compile(r"\bweb-?dl\b", re.I)),
     (HDTV, re.compile(r"\bhdtv(?:rip)?\b|\bsat-?rip\b|\btvrip\b|\biptv", re.I)),
     (DVDRIP, re.compile(r"\bdvd(?:rip|5|9)?\b", re.I)),
-    (CAMRIP, re.compile(r"\bcam(?:rip)?\b|\btelesync\b|\bts\b", re.I)),
+    (CAMRIP, re.compile(r"\b(?:hd-?)?cam(?:-?rip)?\b|\btele-?syn(?:c|ch|k)\b|\b(?:hd-?)?ts(?:-?rip)?\b"
+                        r"|\btelecine\b|[/|\[(,]\s*(?:hd)?tc(?:-?rip)?(?=\s*(?:$|[/|\[\](),]))", re.I)),
 ]
 SOURCE_RANK = {name: i for i, name in enumerate((REMUX, BDRIP, WEBDL, WEBRIP, HDTV, DVDRIP, CAMRIP))}
 _UNKNOWN_SOURCE_RANK = SOURCE_RANK[WEBRIP]     # не указан — не лучше пережатого
@@ -97,6 +98,23 @@ _TMM_SOURCES = {"BLURAY": BDRIP, "UHD_BLURAY": BDRIP, "WEB_DL": WEBDL, "WEBDL": 
 def source_of(text: str) -> str:
     """Источник по названию раздачи или имени файла: Remux, BDRip, WEB-DL… «» — не указан."""
     return next((name for name, rx in _SOURCES if rx.search(text or "")), "")
+
+
+# Звук, записанный в кинотеатре, у картинки получше: «Дубляж [звук с TS]», «| D | TS»,
+# «ДБ (TS), СТ», «[Line]» (с линейного выхода зала). «С» и «Т» бывают и русские, и латинские.
+# Просто «(Cam)» — не пометка: так зовётся фильм («Веб-камера (Cam)»).
+_CINEMA_SOUND = re.compile(r"звук\w*\s+(?:[сc]\s+)?(?:hd-?)?(?:[тt][sсc]|cam|tele|line|экран)", re.I)
+_CINEMA_TAG = re.compile(r"[\[(|,@]\s*(?:(?:hd)?[тt][sсc]|(?:hd)?camrip|line)(?=\s*(?:$|[\]()|,\[]))", re.I)
+
+
+def from_cinema(text: str) -> bool:
+    """По названию раздачи: снято в кинотеатре (CAMRip, TS, Telecine) или звук оттуда. У
+    Telecine картинка с плёнки, а звук — тот же с TS: одни трекеры это пишут, другие нет.
+    Отдельное «TS» у HDTV и Blu-ray — формат файла, а не запись из кинотеатра."""
+    text = text or ""
+    source = source_of(text)
+    return (source == CAMRIP or bool(_CINEMA_SOUND.search(text))
+            or source in (WEBDL, WEBRIP, "") and bool(_CINEMA_TAG.search(text)))
 
 
 def avc_equivalent(size: float, codec: str) -> float:
@@ -477,6 +495,7 @@ class Release:
     source: str = ""                    # Remux / BDRip / WEB-DL / WEBRip… — из названия
     reencoded: bool = False             # «WEB-DL» в HEVC/AV1, а на деле пережат (mark_reencodes)
     hi10: bool = False                  # 10-битный H.264 по названию — приставки не тянут
+    cinema: bool = False                # снято в кинотеатре или звук оттуда (from_cinema)
     voices: list[str] = field(default_factory=list)
     seasons: list[int] = field(default_factory=list)
     year: int | None = None
@@ -1407,6 +1426,7 @@ def _absorb(g: Release, r: Release) -> None:
     g.hdr, g.dv = g.hdr or r.hdr, g.dv or r.dv
     g.codec = g.codec or r.codec
     g.source = g.source or r.source
+    g.cinema = g.cinema or r.cinema     # «звук с TS» пишут не все трекеры
     g.voices += [v for v in r.voices if v not in g.voices]
     g.seasons = sorted(set(g.seasons) | set(r.seasons))
     g.types += [t for t in r.types if t not in g.types]
@@ -1798,6 +1818,7 @@ def find(title: Title, sources=None, log=None, seasons=(), failed=None) -> list[
     aniliberty_current(items)
     for r in items:
         _fix_1337x(r)
+        r.cinema = from_cinema(r.title)
         r.seeds_at = r.seeds_at or r.updated
         if title.kind == library.TV and not r.seasons:
             n = release_season(r.title, title)
@@ -1999,7 +2020,8 @@ _RUTOR_VOICES = re.compile(r"\|\s*(?:[DPLA]\d?\s*,\s*)*[DPLA]\d?\s*\|")
 def has_voice(rel: Release, voice: str) -> bool:
     have = " ".join(rel.voices + [rel.title]).casefold().replace("ё", "е")
     if voice == DUB:
-        return bool(_DUB.search(have))
+        # Полноценный: дубляж, записанный в кинотеатре, — ещё не он, чистый выйдет позже.
+        return bool(_DUB.search(have)) and not rel.cinema
     if voice == RUS_VOICE:
         return bool(rel.voices or _RUS_VOICE.search(have) or _RUTOR_VOICES.search(rel.title))
     return voice.casefold().replace("ё", "е") in have
@@ -2110,7 +2132,7 @@ def popular(rel: Release) -> bool:
 
 def rank(releases: list[Release], title: Title, prefs: Prefs, seasons=(), have=None,
          mine=None) -> list[Release]:
-    """Лучшие сверху: с русскими дорожками, все серии, качество повыше, картинка
+    """Лучшие сверху: с русскими дорожками, не из кинотеатра, все серии, качество повыше, картинка
     под галки, любимая озвучка, источник, большой трекер, сиды. Фильтры (`picture_ok`, качество) — до вызова.
 
     `have` — какие серии каждого сезона уже в медиатеке (`in_library`): среди неполных
@@ -2144,7 +2166,7 @@ def rank(releases: list[Release], title: Title, prefs: Prefs, seasons=(), have=N
         off = off_season(r, title, seasons)
         heavy = title.kind == library.TV and size_ratio(r, title, mine) >= HEAVY
         r.score = (1 if r.stale or r.dead else 0, 1 if r.hi10 else 0,
-                   0 if russian(r) else 1, 1 if off else 0,
+                   0 if russian(r) else 1, 1 if r.cinema else 0, 1 if off else 0,
                    0 if full else 1,
                    -quality_of(r), -count, _picture_rank(r, prefs), _voice_rank(r, prefs.voices),
                    1 if heavy else 0, SOURCE_RANK.get(r.source, _UNKNOWN_SOURCE_RANK),
@@ -2160,6 +2182,9 @@ def rank(releases: list[Release], title: Title, prefs: Prefs, seasons=(), have=N
             r.notes.append("украинская" if _UKRAINIAN.search(r.title) else "английская")
         if r.seeds < LOW_SEEDS:
             r.notes.append("мало сидов" if r.seeds else "нет сидов")
+        if r.cinema:
+            r.notes.append("запись из кинотеатра" if r.source == CAMRIP
+                           else "звук записан в кинотеатре")
         if r.dv_only:
             r.notes.append("только Dolby Vision")
         if r.reencoded:

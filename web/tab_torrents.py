@@ -117,7 +117,10 @@ class TorrentsTab:
     def voice_match(self, r: search.Release) -> bool:
         """Выбранная озвучка в раздаче есть — или её озвучки неизвестны. Озвучки знаем
         только из названия раздачи: rutracker студий в нём не пишет (они в описании темы,
-        а его ботам не отдают) — такие раздачи фильтр не прячет, а ставит ниже."""
+        а его ботам не отдают) — такие раздачи фильтр не прячет, а ставит ниже. Дубляж из
+        кинотеатра под «Дубляж» не подходит: он известен, просто не чистый."""
+        if self.voice == search.DUB and r.cinema:
+            return False
         return not self.voice or not r.voices or search.has_voice(r, self.voice)
 
     def shown(self, prefs: search.Prefs | None = None) -> list[search.Release]:
