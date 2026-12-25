@@ -1215,9 +1215,15 @@ def test_ukrainian_release_is_not_russian():
     rus = search.Release("r" * 40, "Монолог фармацевта / Kusuriya no Hitorigoto [03x01-04 из 24]", "m")
     both = search.Release("b" * 40, "Монолог травниці / Kusuriya no Hitorigoto | Rus, Ukr", "m")
     assert not search.russian(ukr) and search.russian(rus) and search.russian(both)
+    # Название одинаковое на обоих языках, студия известна — выдаёт трекер.
+    same = search.Release("s" * 40, "Балерина / Ballerina (2025) WEB-DL 1080p Ukr/Eng | Sub Eng", "m",
+                          voices=["Колодій"], trackers=[["toloka", "https://toloka.to/t1"]])
+    shared = search.Release("h" * 40, "Балерина / Ballerina (2025) WEB-DL 1080p", "m",
+                            trackers=[["toloka", "u"], ["rutor", "u"]])
+    assert not search.russian(same) and search.russian(shared)
     title = _title()
-    search.rank([ukr], title, search.Prefs())
-    assert "украинская" in ukr.notes
+    search.rank([ukr, same], title, search.Prefs())
+    assert "украинская" in ukr.notes and "украинская" in same.notes
 
 
 def test_page_key_same_topic():

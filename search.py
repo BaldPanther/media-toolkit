@@ -756,13 +756,26 @@ def release_season(text: str, title: Title) -> int | None:
             or named_season(text, title.names, title.seasons))
 
 
-def russian(rel: Release) -> bool:
-    """Есть ли русские дорожки — насколько видно по озвучкам и названию раздачи.
-    Кириллица с украинскими буквами («Монолог травниці … Ukr/Jap» с toloka) — не
-    русская: такие раздачи приходят по ромадзи и английскому названию."""
-    if rel.voices or _RUS_TAG.search(rel.title):
+# Украинские трекеры: дорожки там украинские, хоть название часто пишется, как по-русски
+# («Балерина / Ballerina (2025) WEB-DL 1080p Ukr/Eng»), а студия указана («Колодій»).
+_UKRAINIAN_SITES = ("toloka", "mazepa")
+
+
+def ukrainian(rel: Release) -> bool:
+    """Раздача на украинском: лежит только на украинских трекерах или в названии есть
+    украинские буквы, а озвучки неизвестны («Монолог травниці … Ukr/Jap» — такие раздачи
+    приходят по ромадзи и английскому названию). «Rus» в названии — есть и русская."""
+    if _RUS_TAG.search(rel.title):
+        return False
+    if rel.trackers and all(name.casefold().startswith(_UKRAINIAN_SITES) for name, _ in rel.trackers):
         return True
-    return bool(_CYRILLIC.search(rel.title)) and not _UKRAINIAN.search(rel.title)
+    return not rel.voices and bool(_UKRAINIAN.search(rel.title))
+
+
+def russian(rel: Release) -> bool:
+    """Есть ли русские дорожки — насколько видно по озвучкам, названию раздачи и трекеру."""
+    return not ukrainian(rel) and bool(rel.voices or _RUS_TAG.search(rel.title)
+                                       or _CYRILLIC.search(rel.title))
 
 
 def _int(value) -> int:
@@ -2179,7 +2192,7 @@ def rank(releases: list[Release], title: Title, prefs: Prefs, seasons=(), have=N
             r.notes.append("мёртвая ссылка: трекер её больше не знает, сидов нет - "
                            "качайте со страницы")
         if not russian(r):
-            r.notes.append("украинская" if _UKRAINIAN.search(r.title) else "английская")
+            r.notes.append("украинская" if ukrainian(r) else "английская")
         if r.seeds < LOW_SEEDS:
             r.notes.append("мало сидов" if r.seeds else "нет сидов")
         if r.cinema:
