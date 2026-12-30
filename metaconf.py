@@ -88,6 +88,9 @@ class Settings:
     # Фильмы, которые держатся отдельно от своей коллекции TMDb (ключи `title_key`): без
     # общей папки и без коллекции в Kodi. Остальные фильмы коллекций — в коллекции.
     no_sets: list[str] = field(default_factory=list)
+    # Коллекции TMDb (номера), которые человеку не нужны: их фильмы — каждый сам по себе,
+    # и те, что скачаются потом. Собрали такую коллекцию сами — номер отсюда уходит.
+    skip_sets: list[int] = field(default_factory=list)
 
     def has_tmdb(self) -> bool:
         return bool(self.tmdb_key.strip())
@@ -103,6 +106,10 @@ def _as_str_list(value, default: list[str]) -> list[str]:
     if not isinstance(value, list):
         return list(default)
     return [str(v) for v in value]
+
+
+def _as_int_list(value) -> list[int]:
+    return [v for v in value if isinstance(v, int)] if isinstance(value, list) else []
 
 
 def _as_str_dict(value) -> dict[str, str]:
@@ -125,24 +132,29 @@ def name_language_for(settings, kind: str, tmdb_id) -> str:
     return settings.name_overrides.get(title_key(kind, tmdb_id), settings.name_language)
 
 
-def in_collection(settings, kind: str, tmdb_id) -> bool:
-    """Фильм — в своей коллекции (если она у него есть), а не отдельно."""
-    return title_key(kind, tmdb_id) not in settings.no_sets
+def in_collection(settings, kind: str, tmdb_id, set_id: int = 0) -> bool:
+    """Фильм — в своей коллекции (если она у него есть), а не отдельно. `set_id` — её
+    номер TMDb: сама коллекция бывает ненужной целиком (`skip_sets`)."""
+    return title_key(kind, tmdb_id) not in settings.no_sets and set_id not in settings.skip_sets
 
 
-def set_in_collection(kind: str, tmdb_id, on: bool) -> Settings:
+def set_in_collection(kind: str, tmdb_id, on: bool, set_id: int = 0) -> Settings:
     """Запомнить выбор «в коллекцию / отдельно» для фильма — в свежие настройки с
     диска, а не в чью-то копию: так не затрётся то, что успели записать другие.
-    → сохранённые настройки."""
-    return set_in_collections(kind, *(([tmdb_id], []) if on else ([], [tmdb_id])))
+    «В коллекцию» — и сама она (`set_id`) снова нужна. → сохранённые настройки."""
+    return (set_in_collections(kind, [tmdb_id], [], [set_id]) if on
+            else set_in_collections(kind, [], [tmdb_id]))
 
 
-def set_in_collections(kind: str, on, off) -> Settings:
-    """То же для нескольких фильмов разом: `on` — в коллекции, `off` — отдельно."""
+def set_in_collections(kind: str, on, off, wanted=(), unwanted=()) -> Settings:
+    """То же для нескольких фильмов разом: `on` — в коллекции, `off` — отдельно;
+    `wanted` и `unwanted` — номера коллекций TMDb, которые снова нужны и не нужны."""
     s = load_settings()
     apart = [title_key(kind, i) for i in off]
     known = {title_key(kind, i) for i in on} | set(apart)
     s.no_sets = [k for k in s.no_sets if k not in known] + apart
+    drop = {*wanted, *unwanted}
+    s.skip_sets = [i for i in s.skip_sets if i not in drop] + list(unwanted)
     save_settings(s)
     return s
 
@@ -170,6 +182,7 @@ def load_settings() -> Settings:
                 extras_folder=str(d.get("extras_folder", base.extras_folder)),
                 sets_folder=str(d.get("sets_folder", "")),
                 no_sets=_as_str_list(d.get("no_sets"), []),
+                skip_sets=_as_int_list(d.get("skip_sets")),
             )
         except Exception:  # noqa: BLE001 — поле неожиданного типа: значения по умолчанию
             pass

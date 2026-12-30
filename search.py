@@ -310,6 +310,7 @@ class Title:
     runtime: int = 0                    # минут: фильм или серия — для битрейта раздач
     specials: list[Special] = field(default_factory=list)
     collection: str = ""                # у фильма: коллекция TMDb («Дэдпул (Коллекция)»)
+    collection_id: int = 0
     imdb: str = ""                      # номер IMDb («tt1160419») — для Torrentio
 
     def season(self, number: int) -> Season | None:
@@ -370,7 +371,8 @@ def title_info(kind: str, tmdb_id: int, api_key: str) -> Title:
             t.names.append(n.strip())
     if kind != library.TV:
         t.runtime = int(d.get("runtime") or 0)
-        t.collection = str((d.get("belongs_to_collection") or {}).get("name") or "")
+        found = d.get("belongs_to_collection") or {}
+        t.collection, t.collection_id = str(found.get("name") or ""), int(found.get("id") or 0)
         return t
     t.runtime = int(next(iter(d.get("episode_run_time") or []), 0)
                     or (d.get("last_episode_to_air") or {}).get("runtime") or 0)

@@ -86,7 +86,8 @@ def test_rename_through_page(env, monkeypatch):
     assert nfo.read_set_name(movies / NEW / "Охота (2000)" / "movie.nfo") == NEW
     t = _tab(c)
     assert t["sets"][0]["name"] == NEW and t["sets"][0]["better"] == ""
-    assert asked == [("clean", movies / OLD), ("scan", movies / NEW)]
+    # Картинки — последними: к этому времени коллекция в Kodi уже есть.
+    assert asked == [("clean", movies / OLD), ("scan", movies / NEW), ("art", art / NEW)]
     # Рабочая папка других вкладок переехала вместе с фильмом.
     assert st.path == str(movies / NEW / "Охота (2000)")
 
@@ -154,3 +155,60 @@ def test_picture_needs_sets_folder(env):
     res = _save(st, c, old=OLD, name=OLD, overview="о ней", films=films, poster={"film": films[0]})
     assert res["error"]["title"] == "Некуда положить картинку"
     assert moviesets.PICTURES == ("poster", "fanart")
+
+
+def test_unneeded_collection_is_removed_and_not_offered_again(env, monkeypatch):
+    # «Гуляй, Вася!»: части две, а коллекция не нужна. Убранная не возвращается ни
+    # подсказкой, ни с новой частью; собрать её самому — можно в любой момент.
+    import arrange
+    from metadata import MediaInfo
+    st, c, movies, art = env
+    asked = []
+    monkeypatch.setattr(kodisync.KodiSync, "request", lambda self, folder, op="scan": asked.append((op, Path(folder).name)))
+    _scan(st, c)
+    ask = c.post("/api/sets/save", json={"old": OLD, "name": OLD, "films": []}).get_json()["ask"]
+    assert ask["title"].startswith("Убрать") and "2 фильма" in ask["text"] and ask["buttons"][-1]["label"] == "Убрать"
+    _save(st, c, old=OLD, name=OLD, films=[])
+    t = _tab(c)
+    assert t["sets"] == [] and t["offers"] == [] and not (movies / OLD).exists()
+    s = metaconf.load_settings()
+    assert (s.skip_sets, s.no_sets) == ([100], [])
+    assert ("clean", "Охота (2000)") in asked and ("scan", "Охота (2000)") in asked
+
+    def third():
+        info = MediaInfo(kind="movie", tmdb_id=50, title="Политика", original_language="ru", year=2003,
+                         set_id=100, set_names={"en": OLD, "local": NEW})
+        arrange.resolve_name_language(info, metaconf.load_settings())
+        return info
+
+    assert third().set_name == NEW and not third().in_set       # скачалась ещё одна часть
+    films = [str(movies / n) for n in ("Рыбалка (1998)", "Охота (2000)")]
+    _save(st, c, name="Рыбалка и охота", films=films)
+    assert metaconf.load_settings().skip_sets == []
+    assert third().in_set and third().set_name == "Рыбалка и охота"
+
+
+def test_checkbox_brings_unneeded_collection_back(env):
+    metaconf.set_in_collections("movie", [], [], unwanted=[100])
+    s = metaconf.load_settings()
+    assert not metaconf.in_collection(s, "movie", 1, 100) and metaconf.in_collection(s, "movie", 1, 5)
+    s = metaconf.set_in_collection("movie", 1, True, 100)
+    assert s.skip_sets == [] and metaconf.in_collection(s, "movie", 2, 100)
+
+
+def test_decline_offer(env):
+    st, c, movies, art = env
+    film(movies / "Политика (2003)", 4)
+    st.tabs["sets"].lookup.films[4] = (100, "ru")
+    offer, = _scan(st, c)["offers"]
+    assert offer["into"] == OLD                                # к той, что уже есть, — этот фильм не нужен
+    c.post("/api/sets/decline", json={"films": offer["films"], "into": offer["into"]})
+    assert _tab(c)["offers"] == [] and metaconf.load_settings().no_sets == ["movie:4"]
+    # Новая коллекция — не нужна сама.
+    for i, name in ((5, "X 1"), (6, "X 2")):
+        film(movies / name, i)
+        st.tabs["sets"].lookup.films[i] = (200, "en")
+    offer, = _scan(st, c)["offers"]
+    assert not offer["into"]
+    c.post("/api/sets/decline", json={"films": offer["films"], "into": ""})
+    assert _tab(c)["offers"] == [] and metaconf.load_settings().skip_sets == [200]

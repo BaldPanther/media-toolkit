@@ -666,6 +666,8 @@ def _release_specials(t: LibraryTab, tmdb_id: int, scan, info):
 def _start_fetch(t: LibraryTab, hit: metadata.SearchHit, job=None):
     """Метаданные выбранного тайтла; в своей операции или внутри текущей."""
     folder = t.need_folder()
+    # Свежие с диска: что с коллекцией фильма, решают и в «Поиске», и в «Коллекциях».
+    t.settings = metaconf.load_settings()
     t.hit = hit
     t.st.log.add(f"Выбран тайтл: {hit.label()} (TMDb {hit.tmdb_id})")
 
@@ -798,7 +800,7 @@ def collection():
     if info is None or info.kind != library.MOVIE or not info.set_name:
         raise Info("Нет коллекции", "У этого фильма нет коллекции в TMDb.")
     on = bool(replies.body().get("on", True))
-    t.settings = metaconf.set_in_collection(info.kind, info.tmdb_id, on)
+    t.settings = metaconf.set_in_collection(info.kind, info.tmdb_id, on, info.set_id)
     info.set_off = not on
     t.build_plan(quiet=True)
     t.st.log.add(f"{'В коллекцию' if on else 'Отдельно от коллекции'} «{info.set_name}»: "
@@ -1063,7 +1065,7 @@ def apply():
         summary = "Готово: " + ", ".join(parts)
         st.log.add(summary)
         job.summary = t.status = summary
-        _kodi_after(st, before, plan.root)
+        _kodi_after(st, before, plan.root, out.set_folder)
         # Путь в общем поле теперь другой — иначе вкладки «Дорожки» и «EDL»
         # остались бы со старым именем папки. Меняем его сами, без сброса
         # тайтла: итог прогона должен остаться на экране.
@@ -1094,9 +1096,9 @@ def apply():
     return jsonify({"job": job.to_dict()})
 
 
-def _kodi_after(st, before: Path | None, root: Path) -> None:
+def _kodi_after(st, before: Path | None, root: Path, pictures: Path | None = None) -> None:
     """Kodi после раскладки: записи о старых именах и прежней папке — очистить, новое —
-    просканировать. Очередью автоматики (`kodisync`): уйдёт, когда Kodi свободен."""
+    просканировать, картинки коллекции (`pictures`, их папка) — показать. Очередью автоматики (`kodisync`): уйдёт, когда Kodi свободен."""
     torrents = st.tabs.get("torrents")
     sync = getattr(getattr(torrents, "autopilot", None), "kodi", None)
     if sync is None:
@@ -1104,6 +1106,8 @@ def _kodi_after(st, before: Path | None, root: Path) -> None:
     for folder in dict.fromkeys(f for f in (before, root) if f is not None):
         sync.request(folder, kodisync.CLEAN)
     sync.request(root, kodisync.SCAN)
+    if pictures is not None:
+        sync.request(pictures, kodisync.ART)
     meta = metaconf.load_settings()
     sync.flush(meta.tv_roots + meta.movies_roots)
 

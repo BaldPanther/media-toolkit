@@ -387,3 +387,35 @@ def test_collection_of_film_left_in_place_goes_to_kodi_base(lib, monkeypatch):
     calls.clear()
     sync.flush([str(tv), str(movies)])                          # папки уже нет - просто снято
     assert sync.queue == [] and not any(m.startswith("VideoLibrary") for m, _ in calls)
+
+
+def test_collection_pictures_go_to_kodi_base(lib, monkeypatch):
+    # Адрес папки картинок в настройках Kodi бывает устаревшим — картинки пишутся в базу
+    # путём, который сработает: тем же, что у источников.
+    drive, tv, movies = lib
+    folder = drive / "media" / "movie_set_artwork" / "Code Geass_ Collection"
+    put(folder / "poster.jpg")
+    put(folder / "poster_old.jpg")
+    put(folder / "fanart.png")
+    base = "smb://nas/media/movie_set_artwork/Code Geass_ Collection/"
+    calls = []
+
+    def rpc(self, method, **params):
+        calls.append((method, params))
+        return {"Files.GetSources": {"sources": [{"file": "smb://nas/media/movies/"}]},
+                "VideoLibrary.GetMovieSets": {"sets": [{"setid": 3, "title": "Other"},
+                                                       {"setid": 4, "title": "Code Geass: Collection"}]},
+                "Textures.GetTextures": {"textures": [{"textureid": 9}] if "poster" in str(params) else []},
+                }.get(method, {})
+
+    monkeypatch.setattr(kodi.Client, "rpc", rpc)
+    sync = kodisync.KodiSync()
+    sync.request(folder, kodisync.ART)
+    sync.request(folder.with_name("Gone"), kodisync.ART)       # коллекции в Kodi нет — просто снято
+    for _ in range(2):
+        sync.flush([str(tv), str(movies)])
+    assert sync.queue == []
+    assert [p for m, p in calls if m == "VideoLibrary.SetMovieSetDetails"] == [
+        {"setid": 4, "art": {"poster": base + "poster.jpg", "fanart": base + "fanart.png"}}]
+    # Прежняя картинка под тем же именем — из кэша Kodi убрана.
+    assert [p["textureid"] for m, p in calls if m == "Textures.RemoveTexture"] == [9]

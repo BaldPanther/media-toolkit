@@ -248,7 +248,7 @@ class TorrentsTab:
                        # Фильм коллекции: «в коллекцию / отдельно» (`metaconf.no_sets`).
                        "collection": title.collection,
                        "in_set": bool(title.collection) and metaconf.in_collection(
-                           metaconf.load_settings(), title.kind, title.tmdb_id)}
+                           metaconf.load_settings(), title.kind, title.tmdb_id, title.collection_id)}
                       if title else None),
             "seasons": [{"number": s.number, "episodes": s.episodes, "year": s.year,
                          "have": self.have.get(s.number, 0),
@@ -725,7 +725,7 @@ def search_collection():
     if title is None or title.kind != library.MOVIE or not title.collection:
         raise Info("Нет коллекции", "У этого фильма нет коллекции в TMDb.")
     on = bool(replies.body().get("on", True))
-    metaconf.set_in_collection(title.kind, title.tmdb_id, on)
+    metaconf.set_in_collection(title.kind, title.tmdb_id, on, title.collection_id)
     t.st.log.add(f"{'В коллекцию' if on else 'Отдельно от коллекции'} «{title.collection}»: "
                  f"{library.title_with_year(title.title, title.year)}")
     t.st.touch()

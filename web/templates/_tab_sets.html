@@ -40,6 +40,7 @@
           </div>
           <button type="button" class="btn btn-sm" @click="takeOffer(o)" :disabled="busy"
                   x-text="o.into ? 'Добавить…' : 'Собрать…'"></button>
+          <button type="button" class="btn btn-sm btn-ghost btn-danger" @click="decline(o)" :disabled="busy">Не предлагать</button>
         </div>
       </template>
     </div>
@@ -69,6 +70,8 @@
             <button type="button" class="btn btn-sm btn-primary" x-show="s.better" @click="rename(s)" :disabled="busy"
                     title="Взять из TMDb имя на том же языке, что у фильмов">Исправить название</button>
             <button type="button" class="btn btn-sm" @click="change(s)" :disabled="busy">Изменить…</button>
+            <button type="button" class="btn btn-sm btn-ghost btn-danger" @click="drop(s)" :disabled="busy"
+                    title="Не нужна: фильмы останутся, но каждый сам по себе">Убрать</button>
           </div>
         </div>
       </section>
@@ -146,7 +149,7 @@
         </div>
       </template>
       <div class="modal-foot">
-        <span class="small warn-text grow" x-show="edit && edit.old && !selected().length">Ни одного фильма - коллекция расформируется, фильмы останутся.</span>
+        <span class="small warn-text grow" x-show="edit && edit.old && !selected().length">Ни одного фильма - коллекция уберётся, фильмы останутся.</span>
         <button type="button" class="btn" @click="edit = null">Отмена</button>
         <button type="button" class="btn btn-primary" @click="save()"
                 :disabled="busy || !edit || !edit.name.trim() || (!edit.old && !selected().length)">Сохранить…</button>

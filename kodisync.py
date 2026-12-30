@@ -44,6 +44,8 @@ CHECK = 300          # секунд между сверками медиатек
 GRACE = 120          # секунд после включения Kodi — на его собственное обновление
 SCAN, CLEAN = "scan", "clean"
 SET = "set"          # коллекция фильма, оставшегося на месте: из movie.nfo — в базу Kodi
+ART = "art"          # картинки коллекции: из подпапки в папке картинок коллекций — туда же
+OPS = (SCAN, CLEAN, SET, ART)
 # Папки внутри тайтла, где видео — не сам фильм: удалённый фильм их не держит.
 EXTRAS = {"extras", "featurettes", "behind the scenes", "deleted scenes", "trailers",
           "sample", "samples", "other", "interviews", "scenes", "shorts"}
@@ -156,7 +158,7 @@ class KodiSync:
         self.log = log or (lambda text: None)
         # Очередь трогают поток автоматики и вкладка «Медиатека».
         self._lock = threading.RLock()
-        self.queue: list[list[str]] = []        # [[SCAN|CLEAN|SET, папка тайтла], …]
+        self.queue: list[list[str]] = []        # [[SCAN|CLEAN|SET, папка тайтла], [ART, папка картинок], …]
         self.last_check = 0.0
         self._offline = False                   # Kodi не отвечал — сказали и ждём
         self._online_since: float | None = None
@@ -164,7 +166,7 @@ class KodiSync:
         d = paths.read_json(paths.settings_path(_QUEUE_NAME))
         if isinstance(d, dict):
             self.queue = [[str(op), str(p)] for op, p in d.get("queue", [])
-                          if op in (SCAN, CLEAN, SET)]
+                          if op in OPS]
 
     # ------------------------------------------------------------ очередь --
     def request(self, folder, op: str = SCAN) -> None:
@@ -213,9 +215,9 @@ class KodiSync:
             pmap = kodi.detect_map(client.sources(), roots)
             op, folder = item = self._next()
             target = (pmap.to_kodi(folder) if pmap else None) or ""
-            if op in (CLEAN, SET) and not target:
+            if op != SCAN and not target:
                 # Папка вне медиатеки Kodi (раздача до раскладки) — чистить нечего, а пустая
-                # папка значила бы очистку всей медиатеки.
+                # папка значила бы очистку всей медиатеки. Коллекции и картинки — так же.
                 self.queue.remove(item)
                 self._save()
                 return
@@ -230,6 +232,11 @@ class KodiSync:
                 path = Path(folder) / "movie.nfo"
                 if path.is_file():
                     client.set_collection(target, nfo.read_set_name(path))
+            elif op == ART:
+                art = {kind: target + p.name for kind in ("poster", "fanart")
+                       for p in sorted(Path(folder).glob(f"{kind}.*")) if p.suffix in (".jpg", ".png")}
+                if art:
+                    client.set_collection_art(Path(folder).name, art)
             else:
                 client.scan(target)
         except kodi.KodiOffline:
@@ -244,7 +251,7 @@ class KodiSync:
             return
         self.queue.remove(item)
         self._save()
-        what = {CLEAN: "очистка", SET: "коллекция фильма"}.get(op, "сканирование")
+        what = {CLEAN: "очистка", SET: "коллекция фильма", ART: "картинки коллекции"}.get(op, "сканирование")
         self.log(f"Kodi: {what} - {target or 'вся медиатека'}"
                  + (f", убрано записей без файлов: {removed}" if removed else ""))
 

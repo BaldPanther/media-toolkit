@@ -161,6 +161,23 @@ class Client:
             done += 1
         return done
 
+    def set_collection_art(self, folder_name: str, art: dict[str, str]) -> bool:
+        """Картинки коллекции — в базу Kodi: `art` — {"poster": путь Kodi, …}. Сам он берёт
+        их из своей папки только когда коллекция появляется, а если адрес папки в его
+        настройках устарел — не найдёт вовсе. Запомненная под этим путём картинка (кэш)
+        сбрасывается: файл под прежним именем мог смениться. `folder_name` — имя подпапки
+        (`legal_name`). → False — такой коллекции в Kodi нет."""
+        sets = (self.rpc("VideoLibrary.GetMovieSets", properties=["title"]) or {}).get("sets") or []
+        found = next((s for s in sets if legal_name(str(s.get("title") or "")) == folder_name), None)
+        if found is None:
+            return False
+        for url in art.values():
+            rule = {"field": "url", "operator": "is", "value": url}
+            for t in (self.rpc("Textures.GetTextures", filter=rule) or {}).get("textures") or []:
+                self.rpc("Textures.RemoveTexture", textureid=t["textureid"])
+        self.rpc("VideoLibrary.SetMovieSetDetails", setid=found["setid"], art=art)
+        return True
+
     def busy(self) -> bool:
         """Kodi сканирует или чистит медиатеку (`Library.IsScanningVideo`)."""
         result = self.rpc("XBMC.GetInfoBooleans", booleans=["Library.IsScanningVideo"]) or {}

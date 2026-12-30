@@ -90,6 +90,12 @@ document.addEventListener("alpine:init", () => {
     // Коротким путём, без окна: собрать как есть или взять имя из TMDb.
     gather(s) { return this.send({ old: s.name, name: s.name, overview: s.overview, films: s.films }); },
     rename(s) { return this.send({ old: s.name, name: s.better, overview: s.overview, films: s.films }); },
+    // Не нужна: фильмы остаются, каждый сам по себе.
+    drop(s) { return this.send({ old: s.name, name: s.name, overview: s.overview, films: [] }); },
+    async decline(o) {
+      await api.post("/api/sets/decline", { films: o.films, into: o.into });
+      this.$store.app.loadState();
+    },
     save() {
       const e = this.edit;
       return this.send({ old: e.old, name: e.name, overview: e.overview, films: this.selected(),

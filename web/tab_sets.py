@@ -278,7 +278,7 @@ def save():
     replies.confirm("save", _question(change), _about(change, art), about=[
         change.name, change.overview, *(f"{a}|{b}" for a, b in change.moves),
         *(str(f.folder) for f, _ in change.members + change.removed)],
-        yes=("Расформировать" if not members else "Переименовать" if change.renamed
+        yes=("Убрать" if not members else "Переименовать" if change.renamed
              else "Собрать" if change.moved_films() else "Сохранить"),
         danger=not members)
     lookup, art_dir = t.lookup, t.art_dir
@@ -293,21 +293,20 @@ def save():
             result = moviesets.apply_change(
                 change, art_dir, art, torrents, set_id=lookup.set_id,
                 progress=lambda i, n, name: job.progress(i, n, name))
-        metaconf.set_in_collections(
-            library.MOVIE, [f.tmdb_id for f, _ in change.members if f.tmdb_id],
-            [f.tmdb_id for f, _ in change.removed if f.tmdb_id])
+        _remember(lookup, change)
         for e in result.errors:
             t.st.log.add(f"✗ {e}")
         for note in change.notes:
             t.st.log.add(f"⚠ {note}")
         _follow_path(t.st, result.moved)
-        _kodi_after(t.st, result)
-        t.read(settings)
+        _kodi_after(t.st, result, moviesets.set_dir(art_dir, change.name)
+                    if art_dir is not None and members and (result.pictures or change.renamed) else None)
+        t.read(metaconf.load_settings())        # вместе с тем, что только что решили
         parts = [f"перенесено папок {len(result.moved)}"] if result.moved else []
         parts += [f"movie.nfo {result.nfo}"] if result.nfo else []
         parts += [f"картинок {result.pictures}"] if result.pictures else []
         parts += [f"ошибок {len(result.errors)} - см. журнал"] if result.errors else []
-        what = f"Коллекция «{change.name}»" + ("" if members else " расформирована")
+        what = f"Коллекция «{change.name}»" + ("" if members else " убрана")
         job.summary = f"{what}: {', '.join(parts) or 'без изменений'}"
         t.st.log.add(job.summary)
 
@@ -315,13 +314,50 @@ def save():
     return jsonify({"job": job.to_dict()})
 
 
+def _remember(lookup: moviesets.Lookup, change: moviesets.Change) -> None:
+    """Что человек решил про коллекцию — чтобы раскладка и подсказки не спорили с ним.
+    Убрал коллекцию TMDb — она не нужна целиком, вместе с частями, которые скачаются
+    потом; свою или один фильм — отдельно эти фильмы."""
+    members = [f for f, _ in change.members]
+    removed = [f for f, _ in change.removed]
+    wanted = lookup.of(members) if members else None
+    unwanted = lookup.of(removed) if removed and not members else None
+    metaconf.set_in_collections(
+        library.MOVIE, [f.tmdb_id for f in members if f.tmdb_id],
+        [f.tmdb_id for f in removed if f.tmdb_id] if unwanted is None else [],
+        wanted=[wanted.id] if wanted else [], unwanted=[unwanted.id] if unwanted else [])
+
+
+@bp.post("/api/sets/decline")
+def decline():
+    """«Не предлагать» у подсказки «Можно собрать»."""
+    t = tab()
+    t.st.jobs.ensure_idle()
+    data = replies.body()
+    films = _chosen_films(t, data.get("films"))
+    found = t.lookup.of(films) if films else None
+    if data.get("into") or found is None:           # коллекция есть — не нужны в ней эти фильмы
+        metaconf.set_in_collections(library.MOVIE, [], [f.tmdb_id for f in films if f.tmdb_id])
+    else:
+        metaconf.set_in_collections(library.MOVIE, [], [], unwanted=[found.id])
+    t.read(metaconf.load_settings())
+    t.st.touch()
+    return jsonify({"ok": True})
+
+
 def _question(change: moviesets.Change) -> str:
     if not change.members:
-        return f"Расформировать «{change.name}»?"
+        return f"Убрать коллекцию «{change.name}»?"
     return f"Собрать «{change.name}»?" if change.old is None else f"Изменить «{change.old.name}»?"
 
 
 def _about(change: moviesets.Change, art: dict) -> str:
+    if not change.members:
+        moved = change.moved_films()
+        return ("Фильмы останутся, но каждый сам по себе - и в Kodi, и на диске.\n"
+                + (f"Выйдут из общей папки: {_films(moved)}\n" if moved else "")
+                + "\nСама программа её больше не соберёт и не предложит. Передумаете - "
+                  "«Создать коллекцию…».")
     lines = []
     if change.renamed:
         lines.append(f"Новое название: {change.name}")
@@ -362,9 +398,10 @@ def _follow_path(st, moved) -> None:
         st.set_path(str(now))
 
 
-def _kodi_after(st, result: moviesets.Result) -> None:
+def _kodi_after(st, result: moviesets.Result, pictures: Path | None) -> None:
     """Kodi: прежние места — очистить, новые — просканировать, а у фильмов, что остались на
-    месте, коллекцию записать в его базу. Очередью автоматики (`kodisync`)."""
+    месте, коллекцию записать в его базу; картинки коллекции (`pictures`, их папка) —
+    последними, когда она там уже есть. Очередью автоматики (`kodisync`)."""
     sync = getattr(getattr(st.tabs.get("torrents"), "autopilot", None), "kodi", None)
     if sync is None:
         return
@@ -375,5 +412,7 @@ def _kodi_after(st, result: moviesets.Result) -> None:
     for folder in result.changed:
         if not any(dst == folder or dst in folder.parents for _, dst in result.moved):
             sync.request(folder, kodisync.SET)
+    if pictures is not None:
+        sync.request(pictures, kodisync.ART)
     meta = metaconf.load_settings()
     sync.flush(meta.tv_roots + meta.movies_roots)

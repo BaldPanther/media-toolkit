@@ -205,8 +205,8 @@ class Suggestion:
 
 
 def suggestions(films, sets, lookup: Lookup, settings) -> list[Suggestion]:
-    """Что можно собрать из фильмов, у которых коллекции нет. Отмеченные «отдельно» — не
-    предлагаются: так решил человек."""
+    """Что можно собрать из фильмов, у которых коллекции нет. Отмеченные «отдельно» и
+    коллекции, которые убрали, — не предлагаются: так решил человек."""
     loose: dict[int, list[Film]] = {}
     for f in films:
         if (not f.set_name and lookup.films.get(f.tmdb_id, (0, ""))[0]
@@ -218,7 +218,7 @@ def suggestions(films, sets, lookup: Lookup, settings) -> list[Suggestion]:
         if homes:
             name = homes.most_common(1)[0][0]
             out.append(Suggestion(name, members, into=name))
-        elif len(members) > 1:
+        elif len(members) > 1 and set_id not in settings.skip_sets:
             out.append(Suggestion(lookup.name(members, settings), members))
     return sorted((s for s in out if s.name), key=lambda s: s.name.casefold())
 

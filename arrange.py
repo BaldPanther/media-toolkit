@@ -41,6 +41,9 @@ def resolve_set(info, settings) -> None:
                                                info.original_language, settings.meta_language)
     name, overview = library.known_set(info, settings.movies_roots)
     if not name:
+        # Такая коллекция не нужна вовсе (`metaconf.skip_sets`); собрали её всё-таки — она
+        # есть в медиатеке, и до сюда не доходит.
+        info.set_off = info.set_off or info.set_id in settings.skip_sets
         return
     if name.casefold() not in {n.casefold() for n in (info.set_name, *info.set_names.values())}:
         info.set_poster = info.set_fanart = ""
@@ -192,6 +195,7 @@ class Outcome:
     via_qbit: int = 0                                # переименовано через qBittorrent
     set_art: int = 0                                 # картинок коллекции записано
     set_note: str = ""                               # почему картинки коллекции не записаны
+    set_folder: Path | None = None                   # куда записаны — показать Kodi
 
     @property
     def failed(self) -> list:
@@ -353,4 +357,5 @@ def apply(plan, info, chosen: dict, policy: str, delete_junk: bool = False,
         else:
             out.set_art, errors = write_set_art(info, folder)
             out.errors += errors
+            out.set_folder = folder / kodi.legal_name(info.set_name) if out.set_art else None
     return out

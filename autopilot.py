@@ -1101,6 +1101,8 @@ class Autopilot:
                  + (f"; спецвыпуски раздачи без названия ({len(later)}) - разложу по длине, "
                     f"когда скачаются" if item.later else ""))
         self._kodi(item.root, roots)
+        if out.set_folder is not None:
+            self.kodi.request(out.set_folder, kodisync.ART)      # после скана: коллекция уже есть
 
     @staticmethod
     def _explicit_season(scan, video) -> bool:
