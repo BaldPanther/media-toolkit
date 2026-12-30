@@ -101,7 +101,8 @@ class SetsTab:
             "name": s.name, "overview": s.overview, "count": len(s.films),
             "films": [str(f.folder) for f in s.films],
             "titles": [f.label for f in s.films],
-            "folder": s.folder.name if s.folder else "",
+            # Своё имя папки («Naked Gun»); обычное, по названию, показывать незачем.
+            "folder": s.folder.name if s.folder and s.folder.name != library.sanitize_name(s.name) else "",
             "apart": len(apart), "shell": bool(shells),
             "poster": self._picture(s, moviesets.POSTER),
             "fanart": self._picture(s, moviesets.FANART),

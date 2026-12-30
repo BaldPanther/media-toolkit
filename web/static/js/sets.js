@@ -54,7 +54,7 @@ document.addEventListener("alpine:init", () => {
 
     count(s) {
       const films = s.count + " " + fmt.plural(s.count, "фильм", "фильма", "фильмов");
-      return s.folder && s.folder !== s.name ? `${films} · папка «${s.folder}»` : films;
+      return s.folder ? `${films} · папка «${s.folder}»` : films;
     },
 
     // ---------------------------------------------------- окно коллекции --
