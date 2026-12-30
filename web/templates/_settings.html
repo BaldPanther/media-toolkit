@@ -339,12 +339,12 @@
                       <svg class="icon"><use href="#i-x"/></svg>
                     </button>
                   </div>
-                  <div class="list-empty" x-show="!data.meta.sets_folder">Не задано - спрошу у Kodi.</div>
+                  <div class="list-empty" x-show="!data.meta.sets_folder">Не задано - найду сама.</div>
                 </div>
                 <div><button type="button" class="btn btn-sm" @click="pickSetsFolder()"><svg class="icon"><use href="#i-folder"/></svg>Выбрать…</button></div>
                 <span class="hint">Постер и фон коллекции фильмов («Code Geass Collection») Kodi берёт из
                   отдельной папки - «Movie set information folder» в его настройках видео. Пустое поле -
-                  программа спросит у Kodi, когда он включён, и запомнит.</span>
+                  программа спросит у Kodi или найдёт её рядом с фильмами и запомнит.</span>
               </div>
             </div>
           </div>

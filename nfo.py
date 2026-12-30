@@ -81,6 +81,31 @@ def read_set_name(path) -> str:
     return html.unescape((m.group(1) or m.group(2) or "").strip())
 
 
+def read_movie(path) -> dict | None:
+    """Коротко о фильме из movie.nfo — одним чтением файла: номер TMDb, название, год,
+    коллекция (имя, описание, её номер TMDb — `tmdbSet`, как пишет и tinyMediaManager).
+    None — файла нет или не читается. Регулярками, как `read_tmdb_id`."""
+    try:
+        text = Path(path).read_text("utf-8", errors="replace")
+    except OSError:
+        return None
+
+    def tag(name: str, body: str = text) -> str:
+        m = re.search(rf"<{name}>(.*?)</{name}>", body, re.I | re.S)
+        return html.unescape(m.group(1).strip()) if m else ""
+
+    def number(kind: str) -> int:
+        m = re.search(rf'<uniqueid[^>]*\btype="{kind}"[^>]*>\s*(\d+)\s*</uniqueid>', text, re.I)
+        return int(m.group(1)) if m else 0
+
+    block = re.search(r"<set>(.*?)</set>", text, re.I | re.S)
+    inner = block.group(1) if block else ""
+    name = tag("name", inner) if "<" in inner else html.unescape(inner.strip())
+    return {"tmdb_id": number("tmdb"), "title": tag("title"), "original": tag("originaltitle"),
+            "year": tag("year"), "set_name": name, "set_overview": tag("overview", inner),
+            "set_id": number("tmdbSet")}
+
+
 def read_watch_state(path) -> dict:
     """Забирает из существующего .nfo то, что принадлежит пользователю, а не TMDb."""
     p = Path(path)
@@ -151,10 +176,11 @@ def set_original_filename(path, name: str) -> None:
     write(p, text)
 
 
-def set_movie_set(path, name: str, overview: str = "") -> None:
+def set_movie_set(path, name: str, overview: str = "", set_id: int = 0) -> None:
     """Коллекция в лежащем movie.nfo: выбрали «отдельно» или снова «в коллекцию», а
-    .nfo по политике не переписывается. Меняется только `<set>`, остальное в файле —
-    как было. Пустое `name` — коллекцию убрать."""
+    .nfo по политике не переписывается; фильм добавили в коллекцию на «Коллекциях».
+    Меняется только `<set>` (и дописывается номер коллекции TMDb `set_id`, если его в
+    файле нет), остальное — как было. Пустое `name` — коллекцию убрать."""
     p = Path(path)
     try:
         text = p.read_text("utf-8")
@@ -163,6 +189,8 @@ def set_movie_set(path, name: str, overview: str = "") -> None:
     text = re.sub(r"\s*<set>.*?</set>", "", text, flags=re.S | re.I)
     if name:
         block = f"<set><name>{_escape(name)}</name><overview>{_escape(overview)}</overview></set>"
+        if set_id and not re.search(r'<uniqueid[^>]*\btype="tmdbSet"', text, re.I):
+            block += f'<uniqueid type="tmdbSet" default="false">{int(set_id)}</uniqueid>'
         text = re.sub(r"(\s*)</movie>", lambda m: f"{m.group(1)}  {block}{m.group(1)}</movie>",
                       text, count=1)
     write(p, text)
@@ -196,6 +224,9 @@ def _ratings(parent: ET.Element, info, preserve: dict | None) -> None:
 def _unique_ids(parent: ET.Element, info, default_type: str) -> None:
     ids = [("tmdb", str(info.tmdb_id or "")), ("imdb", info.imdb_id),
            ("tvdb", info.tvdb_id)]
+    if getattr(info, "in_set", False) and info.set_id:
+        # Номер коллекции: по нему она узнаётся под любым именем (`library.known_set`).
+        ids.append(("tmdbSet", str(info.set_id)))
     present = [(t, v) for t, v in ids if v]
     if not any(t == default_type for t, _ in present) and present:
         default_type = present[0][0]

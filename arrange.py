@@ -23,10 +23,29 @@ ART_KINDS = (metadata.ART_POSTER, metadata.ART_FANART, metadata.ART_LOGO)
 
 
 def resolve_name_language(info, settings) -> None:
-    """Режим имени тайтла (личное исключение или общая настройка) → в `info`."""
+    """Режим имени тайтла (личное исключение или общая настройка) → в `info`; у фильма за
+    ним следует и имя коллекции."""
     info.name_language = metadata.resolve_name_language(
         metaconf.name_language_for(settings, info.kind, info.tmdb_id),
         info.original_language, settings.meta_language)
+    if info.kind == library.MOVIE:
+        resolve_set(info, settings)
+
+
+def resolve_set(info, settings) -> None:
+    """Коллекция фильма: уже есть в медиатеке — под тем именем, под которым лежит (своё,
+    данное на «Коллекциях», или от tinyMediaManager), иначе — имя из TMDb на языке имён.
+    У своей коллекции картинки от TMDb не берутся: они от другой."""
+    if info.set_names:
+        info.set_name = metadata.pick_set_name(info.set_names, info.name_language,
+                                               info.original_language, settings.meta_language)
+    name, overview = library.known_set(info, settings.movies_roots)
+    if not name:
+        return
+    if name.casefold() not in {n.casefold() for n in (info.set_name, *info.set_names.values())}:
+        info.set_poster = info.set_fanart = ""
+        info.set_overview = overview
+    info.set_name = name
 
 
 def art_languages(langs, original_language: str) -> list[str]:
@@ -158,7 +177,7 @@ def _fix_set(path: Path, info) -> int:
     if fix == SET_REMOVE:
         nfo.set_movie_set(path, "")
     elif fix == SET_ADD:
-        nfo.set_movie_set(path, info.set_name, info.set_overview)
+        nfo.set_movie_set(path, info.set_name, info.set_overview, info.set_id)
     return 1 if fix else 0
 
 
@@ -180,11 +199,13 @@ class Outcome:
 
 
 def set_art_dir(settings) -> Path | None:
-    """Папка картинок коллекций Kodi: из настроек, а не задана — у Kodi. Ответ Kodi
-    запоминается в настройках: приставка бывает выключена, а папка от этого не меняется."""
+    """Папка картинок коллекций Kodi: из настроек, а не задана — у Kodi; он выключен —
+    по самой медиатеке (`find_sets_dir`). Найденное запоминается в настройках: приставка
+    бывает выключена, а папка от этого не меняется."""
     if settings.sets_folder.strip():
         return Path(settings.sets_folder.strip())
-    found = kodi.sets_folder(kodi.load_settings(), settings.tv_roots + settings.movies_roots)
+    found = (kodi.sets_folder(kodi.load_settings(), settings.tv_roots + settings.movies_roots)
+             or find_sets_dir(settings))
     if found is None:
         return None
     settings.sets_folder = str(found)
@@ -192,6 +213,42 @@ def set_art_dir(settings) -> Path | None:
     fresh.sets_folder = str(found)
     metaconf.save_settings(fresh)
     return found
+
+
+def find_sets_dir(settings) -> Path | None:
+    """Папка картинок коллекций рядом с корнями фильмов — по содержимому: в ней подпапка с
+    именем коллекции, что есть у фильмов медиатеки, а внутри картинки или set.nfo, но не
+    фильмы («movie_set_artwork/Naked Gun Collection/poster.jpg»)."""
+    roots = [Path(r) for r in settings.movies_roots + settings.tv_roots]
+    names = {kodi.legal_name(film["set_name"]) for folder, _, _ in
+             library.movie_folders(settings.movies_roots)
+             if (film := nfo.read_movie(folder / "movie.nfo")) and film["set_name"]}
+    if not names:
+        return None
+
+    def matches(folder: Path) -> int:
+        count = 0
+        for name in names:
+            d = folder / name
+            try:
+                inside = list(d.iterdir()) if d.is_dir() else []
+            except OSError:
+                continue
+            count += (any(p.name.lower() in ("poster.jpg", "poster.png", "fanart.jpg", "set.nfo")
+                          for p in inside) and not any(p.is_dir() or library.is_video(p) for p in inside))
+        return count
+
+    best, best_count = None, 0
+    for parent in dict.fromkeys(Path(r).parent for r in settings.movies_roots):
+        try:
+            near = sorted(d for d in parent.iterdir() if d.is_dir() and d not in roots)
+        except OSError:
+            continue
+        for d in near:
+            count = matches(d)
+            if count > best_count:
+                best, best_count = d, count
+    return best
 
 
 def write_set_art(info, folder: Path) -> tuple[int, list[str]]:

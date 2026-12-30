@@ -870,6 +870,9 @@ class Plan:
     unmatched: list[Path] = field(default_factory=list)   # видео без номера серии
     zero_shifted: list[int] = field(default_factory=list)  # сезоны, где счёт с 00 сдвинут
     warnings: list[str] = field(default_factory=list)      # проверить глазами (`zero_based`)
+    # Папки над тайтлом, которые он покидает (папка раздачи, папка коллекции): опустели —
+    # убираются вместе с прежней папкой тайтла.
+    leaves: list[Path] = field(default_factory=list)
 
     def changed(self) -> list[Row]:
         return [r for r in self.rows if r.changes]
@@ -1137,19 +1140,30 @@ def build_movie_plan(path, info, settings, overrides=None, extra=None) -> Plan:
     # в корне фильмов — в папку коллекции (`set_home`): `…/movies/Deadpool Collection/…`;
     # отмеченный «отдельно» (`info.set_off`) — наоборот, из папки-подборки в корень.
     target_name = title_with_year(info.folder_title, info.year)
-    parent, roots = path.parent, [Path(r) for r in settings.movies_roots]
+    roots = [Path(r) for r in settings.movies_roots]
+    plan = Plan(kind=MOVIE, root=path)
+    if _file_folder(path, roots, scan):
+        # Файл в своей папке прямо в корне («Релиз [BDRip]/фильм.mkv» — так отдаёт
+        # qBittorrent раздачу из одного файла): фильм — эта папка, а не папка внутри неё.
+        path = path.parent
+        scan = scan_folder(path, extra, settings.extras_folder)
+    parent = path.parent
+    if release_shell(parent, roots):
+        # Фильм разложен внутрь папки раздачи: она ему не подборка — выходит в корень.
+        plan.leaves.append(parent)
+        parent = parent.parent
     if info.in_set and any(_same_dir(parent, r) for r in roots):
         parent = set_home(parent, info, path)
     elif info.set_off and _grouping(parent, roots):
         # Выбрано «отдельно», а фильм лежит в папке-подборке — из неё в корень фильмов.
+        plan.leaves.append(parent)
         parent = parent.parent
     movie_root = parent / target_name
     if path.suffix and norm(path.parent.name) == norm(target_name):
         # Одиночный файл уже в папке фильма (раздача из одного файла, разложенная
         # раньше): папка — она же, а не вложенная «Фильм (2026)/Фильм (2026)».
         movie_root = path.parent
-
-    plan = Plan(kind=MOVIE, root=movie_root)
+    plan.root = movie_root
 
     # Папка-сборник («Scary Movie Collection» с четырьмя фильмами внутри) — не
     # один фильм. Молча признать три из четырёх «лишним видео» и увезти их в
@@ -1184,6 +1198,69 @@ def _same_dir(a: Path, b: Path) -> bool:
             == norm(os.path.normcase(os.path.normpath(str(b)))))
 
 
+def _file_folder(path: Path, roots, scan: Scan) -> bool:
+    """`path` — единственное видео своей папки, а она лежит прямо в корне фильмов."""
+    folder = path.parent
+    if path.is_dir() or not scan.videos or not any(_same_dir(folder.parent, r) for r in roots):
+        return False
+    return not [v for v in _videos_in(folder) if norm(v) != norm(path)] and not any(
+        (d / "movie.nfo").is_file() or _videos_in(d) for d in _subdirs(folder))
+
+
+def looks_release(name: str) -> bool:
+    """Имя папки — от раздачи, а не название: «Code Geass … - AniLibria.TV [BDRip 1080p
+    HEVC]», «Movie.2024.WEB-DL»."""
+    words = [w.strip("[](){}") for w in re.split(r"[\s._]+", name) if w.strip("[](){}")]
+    return sum(bool(_RELEASE_TOKEN.match(w)) for w in words[1:]) >= 2 or (
+        any(_RELEASE_TOKEN.match(w) for w in words[1:]) and any(_YEAR_TOKEN.match(w) for w in words[1:]))
+
+
+def release_shell(folder: Path, roots) -> bool:
+    """Папка раздачи прямо в корне фильмов, в которой лежит папка одного фильма: своего
+    видео и movie.nfo у неё нет. Имя коллекции так не выглядит, а с двумя фильмами это
+    уже подборка."""
+    if not looks_release(folder.name) or not _grouping(folder, roots):
+        return False
+    return sum(1 for d in _subdirs(folder)
+               if (d / "movie.nfo").is_file() or _videos_in(d)) <= 1
+
+
+def movie_folders(roots):
+    """Папки разложенных фильмов (с movie.nfo) — прямо в корнях и на уровень глубже, в
+    папках-подборках. → (папка фильма, корень, папка-подборка или None)."""
+    for root in map(Path, roots):
+        for d in _subdirs(root):
+            if is_ignored(d):
+                continue
+            if (d / "movie.nfo").is_file():
+                yield d, root, None
+                continue
+            for sub in _subdirs(d):
+                if (sub / "movie.nfo").is_file() and not is_ignored(sub):
+                    yield sub, root, d
+
+
+def known_set(info, roots) -> tuple[str, str]:
+    """Под каким именем коллекция фильма уже есть в медиатеке: (имя, описание) или
+    ("", ""). Сам фильм уже разложен — та, что в его movie.nfo: бывает и своя, которой в
+    TMDb нет. Иначе — у других фильмов этой коллекции TMDb: по номеру или по любому из её
+    имён. Своё имя главнее нового: второе завело бы в Kodi вторую плитку."""
+    names = {n.casefold() for n in info.set_names.values() if n}
+    if info.set_name:
+        names.add(info.set_name.casefold())
+    found: dict[str, list] = {}
+    for folder, _, _ in movie_folders(roots):
+        film = nfo.read_movie(folder / "movie.nfo")
+        if not film or not film["set_name"]:
+            continue
+        got = (film["set_name"], film["set_overview"])
+        if film["tmdb_id"] and film["tmdb_id"] == info.tmdb_id:
+            return got
+        if (info.set_id and film["set_id"] == info.set_id) or got[0].casefold() in names:
+            found.setdefault(got[0], []).append(got)
+    return max(found.values(), key=len)[0] if found else ("", "")
+
+
 def _grouping(folder: Path, roots) -> bool:
     """Папка-подборка фильмов прямо в корне фильмов («Naked Gun», «Scary Movie
     Collection»): своего movie.nfo и видео у неё нет."""
@@ -1215,7 +1292,8 @@ def set_home(root: Path, info, source: Path) -> Path:
                 continue
             if nfo.read_tmdb_id(sub / "movie.nfo") == info.tmdb_id:
                 return d
-            if group is None and nfo.read_set_name(sub / "movie.nfo").casefold() == want:
+            if (group is None and nfo.read_set_name(sub / "movie.nfo").casefold() == want
+                    and not release_shell(d, [root])):
                 group = d
     return group or root / sanitize_name(info.set_name)
 
@@ -1540,6 +1618,7 @@ def _cleanup_empty_dirs(plan: Plan) -> None:
     roots = {r.src.parent for r in plan.rows if r.src is not None}
     # Папку мусора из раздачи qBittorrent переносит по файлу — сама она и её подпапки
     # остаются пустыми.
+    roots |= set(plan.leaves)
     for r in plan.rows:
         if r.what == "junk" and r.selected and r.src is not None and r.src.is_dir():
             roots |= {r.src} | {p for p in r.src.rglob("*") if p.is_dir()}

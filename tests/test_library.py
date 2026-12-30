@@ -9,6 +9,7 @@ from pathlib import Path
 import arrange
 import library
 import metaconf
+import metadata
 from metadata import EpisodeInfo, MediaInfo
 
 
@@ -472,6 +473,122 @@ def test_movie_of_collection_new_version_goes_where_old_one_is(tmp_path):
     touch(inner / f"{old.name}.mkv")
     _movie_nfo(inner, 553837, "Code Geass: Lelouch of the Rebellion Collection")
     assert library.build_movie_plan(inner, _set_info(), settings).changed() == []
+
+
+def _names(en, local="", original=""):
+    return {"en": en, "local": local, "original": original}
+
+
+def test_set_name_follows_file_name_language():
+    # Русский фильм — русское имя коллекции, зарубежный — английское; запись оригинала
+    # у коллекций TMDb ненадёжна и русскому фильму не нужна.
+    ru = _names("Peculiarities of the National… Collection", "Особенности национальной... (Коллекция)",
+                "Особенности национальной… (Коллекция)")
+    pick = metadata.pick_set_name
+    assert pick(ru, metaconf.NAME_ORIGINAL, "ru", "ru-RU") == "Особенности национальной... (Коллекция)"
+    en = _names("Scary Movie Collection", "Очень страшное кино (Коллекция)", "Scary Movie Collection")
+    assert pick(en, metaconf.NAME_EN, "en", "ru-RU") == "Scary Movie Collection"
+    assert pick(en, metaconf.NAME_LOCAL, "en", "ru-RU") == "Очень страшное кино (Коллекция)"
+    assert pick(_names("", "Имя"), metaconf.NAME_EN, "en", "ru-RU") == "Имя"
+    assert pick({}, metaconf.NAME_EN, "en", "ru-RU") == ""
+
+
+def test_known_collection_keeps_its_name(tmp_path):
+    # Коллекция уже есть в медиатеке под своим именем (переименована, от tinyMediaManager) —
+    # новый её фильм узнаёт её по номеру TMDb или по любому из имён и идёт туда же.
+    movies = tmp_path / "movies"
+    settings = make_settings(movies_roots=[str(movies)], meta_language="ru-RU")
+    old = movies / "Особенности" / "Особенности национальной рыбалки (1998)"
+    touch(old / "movie.nfo", '<movie><uniqueid type="tmdb">20882</uniqueid>'
+                             '<uniqueid type="tmdbSet">107462</uniqueid>'
+                             '<set><name>Особенности</name><overview>Своё</overview></set></movie>'.encode())
+    info = _set_info("Особенности национальной охоты", 1995, 20881, "")
+    info.original_language = "ru"
+    info.set_id, info.set_names = 107462, _names("Peculiarities Collection", "Особенности... (Коллекция)")
+    info.set_poster = "https://img/p.jpg"
+    arrange.resolve_name_language(info, settings)
+    assert (info.set_name, info.set_overview, info.set_poster) == ("Особенности", "Своё", "")
+    src = touch(movies / "Osobennosti.1995.mkv")
+    assert library.build_movie_plan(src, info, settings).root.parent == movies / "Особенности"
+    # Другая коллекция — своё имя из TMDb.
+    info.set_id, info.set_names = 5, _names("Other Collection", "Другая")
+    info.tmdb_id = 77
+    arrange.resolve_name_language(info, settings)
+    assert info.set_name == "Другая"
+
+
+def test_film_of_own_collection_stays_in_it(tmp_path):
+    # Своя коллекция: в TMDb её нет, она только в movie.nfo фильма. Повторная раскладка с
+    # «перезаписывать всё» не подменяет её коллекцией TMDb.
+    import nfo
+    movies = tmp_path / "movies"
+    settings = make_settings(movies_roots=[str(movies)])
+    root = movies / "Super Collection" / "3 Days Max (2023)"
+    touch(root / "3 Days Max (2023).mkv")
+    _movie_nfo(root, 967582, "Super Collection")
+    info = _set_info("3 Days Max", 2023, 967582, "")
+    info.set_id, info.set_names = 1083334, _names("30 Days Max Collection")
+    info.set_poster = "https://img/p.jpg"
+    arrange.resolve_name_language(info, settings)
+    assert info.in_set and info.set_name == "Super Collection" and not info.set_poster
+    plan = library.build_movie_plan(root, info, settings)
+    assert plan.changed() == []
+    arrange.write_title_nfo(plan, info, metaconf.POLICY_OVERWRITE, {}, {}, {})
+    film = nfo.read_movie(root / "movie.nfo")
+    assert (film["set_name"], film["set_id"], film["tmdb_id"]) == ("Super Collection", 1083334, 967582)
+
+
+def test_movie_leaves_release_folder(tmp_path):
+    # Раздача из одного файла в своей папке: qBittorrent отдаёт путь файла. Фильм — эта
+    # папка, а не папка внутри неё; разложенный внутрь раньше — выходит.
+    movies = tmp_path / "movies"
+    settings = make_settings(movies_roots=[str(movies)])
+    release = movies / "Code Geass Fukkatsu no Lelouch - AniLibria.TV [BDRip 1080p HEVC]"
+    name = "Code Geass - Lelouch of the Re;surrection (2019)"
+    target = movies / "Code Geass - Lelouch of the Rebellion Collection" / name
+    src = touch(release / "Code_Geass_[AniLibria_TV].mkv", b"video")
+    touch(release / "readme.txt")
+    plan = library.build_movie_plan(src, _set_info(), settings)
+    assert plan.root == target
+    assert all(r.ok for r in library.apply_plan(plan)) and not release.exists()
+    assert (target / f"{name}.mkv").read_bytes() == b"video"
+    # Лежит внутри папки раздачи.
+    release.mkdir()
+    target.rename(release / name)
+    _movie_nfo(release / name, 553837, "Code Geass: Lelouch of the Rebellion Collection")
+    for info in (_set_info(set_name=""), _set_info()):
+        plan = library.build_movie_plan(release / name, info, settings)
+        assert plan.root == (target if info.set_name else movies / name)
+    assert all(r.ok for r in library.apply_plan(plan))
+    assert (target / "movie.nfo").is_file() and not release.exists()
+
+
+def test_release_folder_with_two_films_or_plain_name_is_a_group(tmp_path):
+    movies = tmp_path / "movies"
+    settings = make_settings(movies_roots=[str(movies)])
+    for folder in ("Naked Gun", "Scary.Movie.Collection.1080p.BluRay"):
+        film = movies / folder / "Film (2001)"
+        touch(film / "Film (2001).mkv")
+        if folder != "Naked Gun":
+            touch(movies / folder / "Film 2 (2003)" / "Film 2 (2003).mkv")
+        plan = library.build_movie_plan(film, _set_info("Film", 2001, 9, ""), settings)
+        assert plan.root == film, folder
+    assert not library.looks_release("Eddie Murphy - Delirious (1983)")
+    assert not library.looks_release("Full HD")
+
+
+def test_sets_folder_found_next_to_movies(tmp_path):
+    # Kodi выключен: папка картинок коллекций узнаётся по содержимому.
+    movies = tmp_path / "media" / "movies"
+    settings = make_settings(movies_roots=[str(movies)])
+    _movie_nfo(movies / "Naked Gun" / "The Naked Gun (1988)", 37136, "Naked Gun Collection")
+    assert arrange.find_sets_dir(settings) is None
+    # Папка с самими фильмами коллекции — не она.
+    touch(tmp_path / "media" / "movies 4K" / "Naked Gun Collection" / "poster.jpg")
+    touch(tmp_path / "media" / "movies 4K" / "Naked Gun Collection" / "Film" / "a.mkv")
+    assert arrange.find_sets_dir(settings) is None
+    touch(tmp_path / "media" / "movie_set_artwork" / "Naked Gun Collection" / "poster.jpg")
+    assert arrange.find_sets_dir(settings) == tmp_path / "media" / "movie_set_artwork"
 
 
 # ----------------------------------------------------------- применение --

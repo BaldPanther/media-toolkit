@@ -213,8 +213,12 @@ class MediaInfo:
     rating_tmdb: Rating = field(default_factory=Rating)
     rating_imdb: Rating = field(default_factory=Rating)
 
+    # Коллекция фильма. `set_name` — под каким именем она в медиатеке: лежащая уже —
+    # под своим (`arrange.resolve_set`), новая — на языке имён (`pick_set_name`).
     set_name: str = ""
     set_overview: str = ""
+    set_id: int = 0
+    set_names: dict[str, str] = field(default_factory=dict)   # имена в TMDb: en, local, original
     # Постер и фон коллекции — для папки коллекций Kodi (`arrange.write_set_art`).
     set_poster: str = ""
     set_fanart: str = ""
@@ -271,6 +275,28 @@ def resolve_name_language(mode: str, original_language: str, meta_language: str)
         return mode
     local = (meta_language or "")[:2].lower()
     return metaconf.NAME_ORIGINAL if local and original_language == local else metaconf.NAME_EN
+
+
+def pick_set_name(names: dict, name_language: str, original_language: str,
+                  meta_language: str) -> str:
+    """Имя коллекции TMDb на том же языке, что имена папок и файлов: у русского фильма —
+    «Особенности национальной... (Коллекция)», а не «Peculiarities of the National…».
+
+    Записи оригинала у коллекций TMDb ненадёжны (у японской — китайская, у французской —
+    немецкая), поэтому, когда оригинал фильма на языке описаний, берётся имя на нём."""
+    en, local, original = (names.get(k) or "" for k in ("en", "local", "original"))
+    same = bool(original_language) and original_language == (meta_language or "")[:2].lower()
+    if name_language == metaconf.NAME_LOCAL or (name_language == metaconf.NAME_ORIGINAL and same):
+        return local or en or original
+    if name_language == metaconf.NAME_ORIGINAL:
+        return original or en or local
+    return en or local or original
+
+
+def set_names(en: dict, local: dict) -> dict[str, str]:
+    """Имена коллекции из двух ответов `tmdb.collection`: английского и на языке описаний."""
+    return {"en": str(en.get("name") or ""), "local": str(local.get("name") or ""),
+            "original": str(en.get("original_name") or local.get("original_name") or "")}
 
 
 # --------------------------------------------------------------------------- #
@@ -775,8 +801,8 @@ def fetch(kind: str, tmdb_id: int, settings, seasons=(), season_sizes=None,
                 [lambda: tmdb.collection(coll["id"], key, language="en-US")]
                 + ([lambda: tmdb.collection(coll["id"], key, language=lang)] if dual else []))
             loc_coll = other[0] if other else eng_coll
-            info.set_name = eng_coll.get("name") or coll.get("name") or ""
-            info.set_off = not metaconf.in_collection(settings, kind, tmdb_id)
+            info.set_id = int(coll["id"])
+            info.set_names = set_names({"name": coll.get("name"), **eng_coll}, loc_coll)
             info.set_overview = loc_coll.get("overview") or ""
             # Картинки — на языке описаний: TMDb сам подставит другую, если такой нет.
             poster = loc_coll.get("poster_path") or eng_coll.get("poster_path") or coll.get("poster_path")
@@ -803,6 +829,10 @@ def fetch(kind: str, tmdb_id: int, settings, seasons=(), season_sizes=None,
     info.name_language = resolve_name_language(
         metaconf.name_language_for(settings, kind, tmdb_id),
         info.original_language, lang)
+    if kind == MOVIE:
+        info.set_name = pick_set_name(info.set_names, info.name_language,
+                                      info.original_language, lang)
+        info.set_off = not metaconf.in_collection(settings, kind, tmdb_id)
 
     season_numbers = sorted({int(s) for s in seasons}) if kind == TV else []
     art_numbers = (sorted({int(s) for s in seasons}) if art_seasons is None
