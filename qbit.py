@@ -457,12 +457,13 @@ def torrent_of(item: dict, client: Client, pmap: PathMap) -> Torrent | None:
 
 
 def find_torrents(folder, client: Client, pmap: PathMap) -> list[Torrent]:
-    """Раздачи, чьи файлы лежат в `folder`, — или внутри которых лежит `folder`."""
-    folder = Path(folder)
+    """Раздачи, чьи файлы лежат в `folder` (или в одной из папок списка), — или внутри
+    которых лежит `folder`."""
+    folders = [Path(f) for f in ([folder] if isinstance(folder, (str, Path)) else folder)]
     found = []
     for item in client.torrents():
         content = pmap.to_local(str(item.get("content_path") or ""))
-        if content is None or not (within(content, folder) or within(folder, content)):
+        if content is None or not any(within(content, f) or within(f, content) for f in folders):
             continue
         torrent = torrent_of(item, client, pmap)
         if torrent is not None:

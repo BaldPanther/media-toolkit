@@ -141,6 +141,26 @@ class Client:
                 removed += 1
         return removed
 
+    def set_collection(self, directory: str, name: str) -> int:
+        """Коллекция фильмов из папки `directory` (путь Kodi) — в самой базе Kodi: фильм на
+        прежнем месте он заново не читает, что бы ни поменялось в movie.nfo. Пустое имя —
+        убрать из коллекции. Фильм, который Kodi править отказался, пропускается: очередь
+        из-за него не встанет. → скольким записано."""
+        rule = {"field": "path", "operator": "startswith", "value": directory}
+        movies = (self.rpc("VideoLibrary.GetMovies", properties=["set"], filter=rule) or {}).get("movies")
+        done = 0
+        for m in movies or []:
+            if str(m.get("set") or "") == name:
+                continue
+            try:
+                self.rpc("VideoLibrary.SetMovieDetails", movieid=m["movieid"], set=name)
+            except KodiOffline:
+                raise
+            except KodiError:
+                continue
+            done += 1
+        return done
+
     def busy(self) -> bool:
         """Kodi сканирует или чистит медиатеку (`Library.IsScanningVideo`)."""
         result = self.rpc("XBMC.GetInfoBooleans", booleans=["Library.IsScanningVideo"]) or {}

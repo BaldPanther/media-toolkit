@@ -1608,6 +1608,20 @@ def _only_system_junk(folder: Path) -> list[Path] | None:
     return items
 
 
+def remove_if_empty(folder: Path) -> bool:
+    """Убирает папку, если в ней ничего, кроме служебных файлов систем. → убрана ли."""
+    try:
+        leftovers = _only_system_junk(folder) if folder.is_dir() else None
+        if leftovers is None:
+            return False
+        for item in leftovers:
+            _delete(item)
+        folder.rmdir()
+    except OSError:
+        return False
+    return True
+
+
 def _cleanup_empty_dirs(plan: Plan) -> None:
     """Убирает опустевшие папки раздачи — но никогда сам корень тайтла.
 
@@ -1623,19 +1637,9 @@ def _cleanup_empty_dirs(plan: Plan) -> None:
         if r.what == "junk" and r.selected and r.src is not None and r.src.is_dir():
             roots |= {r.src} | {p for p in r.src.rglob("*") if p.is_dir()}
     for d in sorted(roots, key=lambda p: len(p.parts), reverse=True):
-        try:
-            if d == plan.root or not d.is_dir():
-                continue
-            if _is_within(plan.root, d):
-                continue                 # это родитель целевой папки, не трогаем
-            leftovers = _only_system_junk(d)
-            if leftovers is None:
-                continue
-            for item in leftovers:
-                _delete(item)
-            d.rmdir()
-        except OSError:
-            pass
+        # Родителя целевой папки не трогаем.
+        if d != plan.root and not _is_within(plan.root, d):
+            remove_if_empty(d)
 
 
 # --------------------------------------------------------------------------- #

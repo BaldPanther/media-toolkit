@@ -134,9 +134,15 @@ def set_in_collection(kind: str, tmdb_id, on: bool) -> Settings:
     """Запомнить выбор «в коллекцию / отдельно» для фильма — в свежие настройки с
     диска, а не в чью-то копию: так не затрётся то, что успели записать другие.
     → сохранённые настройки."""
+    return set_in_collections(kind, *(([tmdb_id], []) if on else ([], [tmdb_id])))
+
+
+def set_in_collections(kind: str, on, off) -> Settings:
+    """То же для нескольких фильмов разом: `on` — в коллекции, `off` — отдельно."""
     s = load_settings()
-    key = title_key(kind, tmdb_id)
-    s.no_sets = [k for k in s.no_sets if k != key] + ([] if on else [key])
+    apart = [title_key(kind, i) for i in off]
+    known = {title_key(kind, i) for i in on} | set(apart)
+    s.no_sets = [k for k in s.no_sets if k not in known] + apart
     save_settings(s)
     return s
 

@@ -1,0 +1,182 @@
+<!-- Раздел «Коллекции»: фильмы одной плиткой в Kodi — собрать, создать свою, переименовать,
+     выбрать картинки. Про всю медиатеку: рабочая папка наверху к нему не относится. -->
+<div x-data="setsTab" class="stack">
+
+  <section class="card compact">
+    <div class="card-head">
+      <h2>Коллекции</h2>
+      <span class="sub">несколько фильмов одной плиткой в Kodi и в общей папке</span>
+      <div class="spacer"></div>
+      <button type="button" class="btn btn-ghost" @click="scan()" :disabled="busy || !t.roots">Обновить</button>
+      <button type="button" class="btn" @click="create()" :disabled="busy || !t.loaded || !t.films.length">
+        <svg class="icon"><use href="#i-plus"/></svg>Создать коллекцию…
+      </button>
+    </div>
+  </section>
+
+  <div class="card" x-show="!t.roots">
+    <div class="empty">Укажите папку с фильмами в «Настройках» → «Корни библиотеки» - коллекции ищутся в ней.</div>
+  </div>
+  <div class="notice" x-show="t.loaded && !t.art_dir && sets.length">
+    <svg class="icon"><use href="#i-info"/></svg>
+    <div>Не нашлась папка, откуда Kodi берёт картинки коллекций, - выбрать их не получится.
+      <button type="button" class="link" @click="$dispatch('open-settings', { section: 'roots' })">Указать в настройках</button></div>
+  </div>
+  <div class="notice" x-show="t.loaded && t.tmdb_error">
+    <svg class="icon"><use href="#i-info"/></svg>
+    <div x-text="'TMDb не ответил - подсказок, что собрать, может не быть: ' + shortError(t.tmdb_error || '')"></div>
+  </div>
+
+  <!-- Что можно собрать из фильмов, которые уже есть. -->
+  <section class="card" x-show="offers.length">
+    <div class="card-head"><h2>Можно собрать</h2>
+      <span class="sub">фильмы одной коллекции TMDb, которые сейчас сами по себе</span></div>
+    <div class="list">
+      <template x-for="o in offers" :key="o.name + o.films[0]">
+        <div class="list-item set-offer">
+          <div class="grow">
+            <b x-text="o.name"></b>
+            <div class="small muted" x-text="(o.into ? 'добавить: ' : '') + o.titles.join(', ')"></div>
+          </div>
+          <button type="button" class="btn btn-sm" @click="takeOffer(o)" :disabled="busy"
+                  x-text="o.into ? 'Добавить…' : 'Собрать…'"></button>
+        </div>
+      </template>
+    </div>
+  </section>
+
+  <div class="sets-grid" x-show="sets.length">
+    <template x-for="s in sets" :key="s.name">
+      <section class="card set-card">
+        <div class="art-box set-poster">
+          <img :src="s.poster" x-show="s.poster" alt="" loading="lazy">
+          <svg class="icon" x-show="!s.poster"><use href="#i-layers"/></svg>
+        </div>
+        <div class="set-main">
+          <h2 x-text="s.name"></h2>
+          <div class="small muted" x-text="count(s)"></div>
+          <div class="small clamp3" x-text="s.titles.join(', ')" :title="s.titles.join('\n')"></div>
+          <div class="row set-badges">
+            <span class="badge warn" x-show="s.shell" title="Папка названа как раздача, а не как коллекция">в папке раздачи</span>
+            <span class="badge warn" x-show="s.apart && !s.shell" x-text="'не в общей папке: ' + s.apart"></span>
+            <span class="badge warn" x-show="t.art_dir && !s.poster">нет постера</span>
+            <span class="badge ok" x-show="!s.apart && (s.poster || !t.art_dir)">собрана</span>
+            <span class="badge plain" x-show="s.own" title="Такой коллекции нет в TMDb">своя</span>
+          </div>
+          <div class="small muted" x-show="s.better">на языке фильмов: <span class="change-text" x-text="'«' + s.better + '»'"></span></div>
+          <div class="row set-actions">
+            <button type="button" class="btn btn-sm btn-primary" x-show="s.apart" @click="gather(s)" :disabled="busy">Собрать в папку</button>
+            <button type="button" class="btn btn-sm btn-primary" x-show="s.better" @click="rename(s)" :disabled="busy"
+                    title="Взять из TMDb имя на том же языке, что у фильмов">Исправить название</button>
+            <button type="button" class="btn btn-sm" @click="change(s)" :disabled="busy">Изменить…</button>
+          </div>
+        </div>
+      </section>
+    </template>
+  </div>
+  <div class="card" x-show="t.loaded && t.roots && !sets.length">
+    <div class="empty">Коллекций пока нет. «Создать коллекцию…» - отметьте фильмы и дайте ей название.</div>
+  </div>
+
+  <template x-teleport="#dock-hint">
+    <span x-show="tab === 'sets'" x-html="hint"></span>
+  </template>
+
+  <!-- Окно: коллекция. -->
+  <div class="overlay" x-show="edit" x-transition.opacity.duration.120ms
+       @keydown.escape.window="edit && !pics && !$store.ui.dialogs.length && (edit = null)">
+    <div class="modal xwide set-edit">
+      <div class="modal-head">
+        <h3 x-text="edit && edit.old ? 'Коллекция' : 'Новая коллекция'"></h3>
+        <button type="button" class="btn btn-ghost btn-icon btn-sm" @click="edit = null" title="Закрыть"><svg class="icon"><use href="#i-x"/></svg></button>
+      </div>
+      <template x-if="edit">
+        <div class="modal-body set-form">
+          <div class="stack">
+            <div class="field">
+              <label for="s-name">Название</label>
+              <input id="s-name" class="input" type="text" x-model="edit.name" spellcheck="false" placeholder="Например, Super Collection">
+              <div class="small muted row set-names" x-show="edit.names.length">Из TMDb:
+                <template x-for="n in edit.names" :key="n">
+                  <button type="button" class="link" @click="edit.name = n" x-text="n"></button>
+                </template>
+              </div>
+            </div>
+            <div class="field">
+              <label for="s-overview">Описание <span class="faint">(не обязательно)</span></label>
+              <textarea id="s-overview" class="input" rows="4" x-model="edit.overview"></textarea>
+            </div>
+            <div class="art-cells">
+              <template x-for="k in [['poster','Постер','art-poster'],['fanart','Фон','art-fanart']]" :key="k[0]">
+                <div class="art-cell">
+                  <div class="art-cell-head row nowrap" x-text="k[1]"></div>
+                  <div class="art-box" :class="k[2]">
+                    <img :src="shown(k[0])" x-show="shown(k[0])" alt="">
+                    <span class="faint" x-show="!shown(k[0])">нет</span>
+                  </div>
+                  <div class="small art-label change-text" x-text="edit[k[0]] ? (edit.now[k[0]] ? 'заменит прежнюю' : 'запишется') : ''"></div>
+                  <div class="art-actions">
+                    <button type="button" class="btn btn-sm" @click="openPictures(k[0])" :disabled="loading || !t.art_dir"
+                            :title="t.art_dir ? '' : 'Не задана папка картинок коллекций'">Выбрать…</button>
+                    <button type="button" class="link small" x-show="edit[k[0]] && edit.now[k[0]]" @click="edit[k[0]] = null">Оставить прежнюю</button>
+                  </div>
+                </div>
+              </template>
+            </div>
+          </div>
+
+          <div class="field set-films">
+            <div class="row nowrap">
+              <span class="label" x-text="'Фильмы: ' + selected().length"></span>
+              <div class="spacer"></div>
+              <input class="input" type="text" x-model="filter" placeholder="Найти фильм" spellcheck="false" aria-label="Найти фильм">
+            </div>
+            <div class="list set-list">
+              <template x-for="f in filmRows()" :key="f.path">
+                <label class="list-item check" :title="f.folder">
+                  <input type="checkbox" :checked="edit.films[f.path]" @change="edit.films[f.path] = $event.target.checked">
+                  <span class="grow" x-text="f.label"></span>
+                  <span class="small faint" x-show="f.set && f.set !== edit.old" x-text="'в «' + f.set + '»'"></span>
+                </label>
+              </template>
+              <div class="list-empty" x-show="!filmRows().length">Нет фильма с таким названием.</div>
+            </div>
+            <span class="hint" x-show="t.unready" x-text="'Ещё не разложены и сюда не попали: ' + t.unready + '. Сначала - «Медиатека».'"></span>
+          </div>
+        </div>
+      </template>
+      <div class="modal-foot">
+        <span class="small warn-text grow" x-show="edit && edit.old && !selected().length">Ни одного фильма - коллекция расформируется, фильмы останутся.</span>
+        <button type="button" class="btn" @click="edit = null">Отмена</button>
+        <button type="button" class="btn btn-primary" @click="save()"
+                :disabled="busy || !edit || !edit.name.trim() || (!edit.old && !selected().length)">Сохранить…</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Окно: варианты картинки. -->
+  <div class="overlay" x-show="pics" x-transition.opacity.duration.120ms @mousedown.self="pics = null"
+       @keydown.escape.window="pics && !$store.ui.dialogs.length && (pics = null)">
+    <div class="modal xwide" style="height: min(760px, calc(100vh - 48px))">
+      <div class="modal-head">
+        <h3 x-text="pics ? pics.title + ' коллекции' : ''"></h3>
+        <input type="file" accept="image/*" x-ref="pictureFile" style="display: none"
+               @change="ownPicture($event.target.files[0]); $event.target.value = ''">
+        <button type="button" class="btn btn-sm" @click="$refs.pictureFile.click()">
+          <svg class="icon"><use href="#i-image"/></svg>Свой файл…</button>
+        <button type="button" class="btn btn-ghost btn-icon btn-sm" @click="pics = null" title="Закрыть"><svg class="icon"><use href="#i-x"/></svg></button>
+      </div>
+      <div class="modal-body">
+        <div class="art-grid" :class="pics && 'art-' + pics.kind">
+          <template x-for="(p, i) in (pics ? pics.items : [])" :key="i">
+            <button type="button" class="art-option" @click="takePicture(p)">
+              <div class="art-box" :class="'art-' + pics.kind"><img :src="p.thumb" alt="" loading="lazy"></div>
+              <span class="small muted" x-text="p.label"></span>
+            </button>
+          </template>
+        </div>
+        <div class="empty" x-show="pics && !pics.items.length">Готовых вариантов нет - загрузите «Свой файл…».</div>
+      </div>
+    </div>
+  </div>
+</div>

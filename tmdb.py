@@ -169,3 +169,14 @@ def episode_group(group_id: str, api_key: str, language: str = "en-US") -> dict:
 def collection(collection_id: int, api_key: str, language: str = "en-US") -> dict:
     """Киноколлекция (<set> в .nfo): название и описание серии фильмов."""
     return _call(f"/collection/{collection_id}", api_key, language=language) or {}
+
+
+def collection_images(collection_id: int, api_key: str, languages: str = ART_LANGS) -> dict:
+    """Все постеры и фоны коллекции: {'posters': […], 'backdrops': […]}."""
+    return _call(f"/collection/{collection_id}/images", api_key,
+                 include_image_language=languages) or {}
+
+
+def movie_brief(tmdb_id: int, api_key: str) -> dict:
+    """Карточка фильма без состава и прочего — узнать его коллекцию и язык оригинала."""
+    return _call(f"/movie/{tmdb_id}", api_key) or {}

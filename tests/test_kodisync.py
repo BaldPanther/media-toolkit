@@ -358,3 +358,32 @@ def test_folder_the_page_works_with_is_not_removed(lib):
         assert film.parent.is_dir()
     run(sync, tv, movies, 4)
     assert not film.parent.exists()
+
+
+def test_collection_of_film_left_in_place_goes_to_kodi_base(lib, monkeypatch):
+    # Фильм не переехал: заново Kodi его не читает - коллекция пишется в его базу сама.
+    _, tv, movies = lib
+    put(movies / "Film (1999)" / "movie.nfo", "<movie><set><name>Моя</name></set></movie>".encode())
+    calls = []
+
+    def rpc(self, method, **params):
+        calls.append((method, params))
+        if method == "Files.GetSources":
+            return {"sources": [{"file": "smb://nas/media/movies/"}]}
+        if method == "VideoLibrary.GetMovies":
+            return {"movies": [{"movieid": 7, "set": ""}, {"movieid": 8, "set": "Моя"}, {"movieid": 9, "set": "x"}]}
+        if method == "VideoLibrary.SetMovieDetails" and params["movieid"] == 7:
+            raise kodi.KodiError("Kodi: Invalid params")       # пропускаем - очередь не встаёт
+        return {}
+
+    monkeypatch.setattr(kodi.Client, "rpc", rpc)
+    sync = kodisync.KodiSync()
+    sync.request(movies / "Film (1999)", kodisync.SET)
+    sync.request(movies / "Gone (2000)", kodisync.SET)
+    assert kodisync.KodiSync().queue == sync.queue             # переживает перезапуск
+    sync.flush([str(tv), str(movies)])
+    assert ("VideoLibrary.SetMovieDetails", {"movieid": 9, "set": "Моя"}) in calls
+    assert not any(p.get("movieid") == 8 for _, p in calls)
+    calls.clear()
+    sync.flush([str(tv), str(movies)])                          # папки уже нет - просто снято
+    assert sync.queue == [] and not any(m.startswith("VideoLibrary") for m, _ in calls)

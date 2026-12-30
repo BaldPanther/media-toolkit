@@ -11,6 +11,7 @@ document.addEventListener("alpine:init", () => {
 
     tabsList: [
       { id: "library", label: "Медиатека", icon: "i-library" },
+      { id: "sets", label: "Коллекции", icon: "i-layers" },
       { id: "tracks", label: "Дорожки и субтитры", icon: "i-subtitles" },
       { id: "edl", label: "Пропуск заставок (EDL)", icon: "i-play" },
       { id: "torrents", label: "Торренты", icon: "i-download" },
@@ -75,10 +76,12 @@ document.addEventListener("alpine:init", () => {
     },
 
     // -------------------------------------------------------- папка --
-    // Следующий шаг (синяя кнопка): папка нужна всем вкладкам, кроме «Торрентов»;
+    // Разделы про всю медиатеку, а не про выбранную папку: шапки тайтла на них нет.
+    get wide() { return ["sets", "torrents"].includes(this.tab); },
+    // Следующий шаг (синяя кнопка): папка нужна всем вкладкам, кроме них;
     // сканирование — только «Дорожкам» и «EDL» («Медиатека» смотрит на имена файлов).
     get folderNext() {
-      return !this.pathInput.trim() && this.tab !== "torrents";
+      return !this.pathInput.trim() && !this.wide;
     },
     get scanned() {
       const ws = this.$store.app.workspace;
@@ -118,7 +121,7 @@ document.addEventListener("alpine:init", () => {
     // Подсказка «Дальше» до того, как слово берёт вкладка: нет папки или она не
     // просканирована (сканирование стартует само — сюда доходит, если оно не вышло).
     get baseHint() {
-      if (this.tab === "torrents") return "";
+      if (this.wide) return "";
       if (!this.$store.app.workspace.path) {
         return nextHint("выберите папку сериала или фильма - «Выбрать папку…» вверху.",
           this.tab === "library" ? "Или «Что не обработано…»: программа сама найдёт, что ещё не разложено." : "");

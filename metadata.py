@@ -431,7 +431,7 @@ def art_languages_param(original_language: str) -> str:
 PARALLEL = 6
 
 
-def _together(calls: list) -> list:
+def together(calls: list) -> list:
     """Вызовы — разом, ответы — по порядку. Ошибка любого — как при вызове по очереди."""
     if len(calls) < 2:
         return [call() for call in calls]
@@ -443,7 +443,7 @@ def _collect_tmdb_art(kind: str, tmdb_id: int, key: str, seasons, settings,
                       original_language: str = "") -> list[ArtCandidate]:
     langs = art_languages_param(original_language)
     seasons = list(seasons) if kind == TV else []
-    data, *by_season = _together(
+    data, *by_season = together(
         [lambda: tmdb.images(kind, tmdb_id, key, languages=langs)]
         + [lambda n=n: tmdb.season_images(tmdb_id, n, key, languages=langs) for n in seasons])
     art = []
@@ -455,6 +455,18 @@ def _collect_tmdb_art(kind: str, tmdb_id: int, key: str, seasons, settings,
             art += _tmdb_art(season_data.get("posters"), ART_SEASON,
                              settings.poster_size, "w185", season=n)
     return art
+
+
+def movie_art(tmdb_id: int, key: str, settings) -> list[ArtCandidate]:
+    """Картинки фильма из TMDb — для выбора картинки его коллекции."""
+    return _collect_tmdb_art(MOVIE, tmdb_id, key, (), settings)
+
+
+def collection_art(set_id: int, settings) -> list[ArtCandidate]:
+    """Постеры и фоны самой коллекции TMDb."""
+    data = tmdb.collection_images(set_id, settings.tmdb_key)
+    return (_tmdb_art(data.get("posters"), ART_POSTER, settings.poster_size, "w185")
+            + _tmdb_art(data.get("backdrops"), ART_FANART, settings.fanart_size, "w300"))
 
 
 def _collect_fanart_art(kind: str, ids: dict, seasons, settings) -> list[ArtCandidate]:
@@ -711,7 +723,7 @@ def search_by_imdb(imdb_id: str, settings) -> list[SearchHit]:
 def _season_episodes(tmdb_id: int, number: int, key: str, lang: str,
                      dual: bool) -> dict[int, EpisodeInfo]:
     """Серии одного сезона TMDb, ключ — номер серии в нумерации TMDb."""
-    loc_season, *other = _together(
+    loc_season, *other = together(
         [lambda: tmdb.season(tmdb_id, number, key, language=lang)]
         + ([lambda: tmdb.season(tmdb_id, number, key, language="en-US")] if dual else []))
     eng_season = other[0] if other else loc_season
@@ -759,7 +771,7 @@ def fetch(kind: str, tmdb_id: int, settings, seasons=(), season_sizes=None,
 
     step("Карточка тайтла…")
     card = tmdb.movie if kind == MOVIE else tmdb.tv
-    loc, *other = _together([lambda: card(tmdb_id, key, language=lang)]
+    loc, *other = together([lambda: card(tmdb_id, key, language=lang)]
                             + ([lambda: card(tmdb_id, key, language="en-US")] if dual else []))
     eng = other[0] if other else loc
 
@@ -797,7 +809,7 @@ def fetch(kind: str, tmdb_id: int, settings, seasons=(), season_sizes=None,
         coll = loc.get("belongs_to_collection") or {}
         if coll.get("id"):
             step("Коллекция…")
-            eng_coll, *other = _together(
+            eng_coll, *other = together(
                 [lambda: tmdb.collection(coll["id"], key, language="en-US")]
                 + ([lambda: tmdb.collection(coll["id"], key, language=lang)] if dual else []))
             loc_coll = other[0] if other else eng_coll
@@ -839,7 +851,7 @@ def fetch(kind: str, tmdb_id: int, settings, seasons=(), season_sizes=None,
                    else sorted({int(s) for s in art_seasons}))
     # Остальное друг от друга не зависит — всё разом.
     step("Серии, рейтинг и картинки…" if kind == TV else "Рейтинг и картинки…")
-    (value, votes), tmdb_art, fanart_art, *parts = _together([
+    (value, votes), tmdb_art, fanart_art, *parts = together([
         lambda: (omdb.rating(info.imdb_id, settings.omdb_key)
                  if info.imdb_id and settings.has_omdb() else (None, None)),
         lambda: _collect_tmdb_art(kind, tmdb_id, key, art_numbers, settings, info.original_language),
