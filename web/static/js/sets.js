@@ -19,7 +19,7 @@ async function pictureData(file, kind) {
 
 document.addEventListener("alpine:init", () => {
   Alpine.data("setsTab", () => ({
-    edit: null,           // {old, name, overview, names, films: {путь: true}, order, now, poster, fanart}
+    edit: null,           // {old, name, overview, films: {путь: true}, order, now, poster, fanart}
     pics: null,           // {title, kind, items} — выбор картинки
     filter: "",
     loading: false,
@@ -61,21 +61,23 @@ document.addEventListener("alpine:init", () => {
     open(values) {
       const films = Object.fromEntries((values.films || []).map((p) => [p, true]));
       this.filter = "";
-      this.edit = { old: "", name: "", overview: "", names: [], poster: null, fanart: null,
+      this.edit = { old: "", name: "", overview: "", poster: null, fanart: null,
                     now: { poster: "", fanart: "" }, ...values, films,
                     // Отмеченные — сверху; порядок не меняется, пока окно открыто.
                     order: [...this.t.films].sort((a, b) => !!films[b.path] - !!films[a.path]) };
     },
     create() { this.open({}); },
     change(s) {
-      // Картинок у коллекции TMDb ещё нет — сразу подставлены её собственные (s.fresh).
-      const fresh = (kind) => (s.fresh[kind] ? { thumb: s.fresh[kind], source: { url: s.fresh[kind] } } : null);
-      this.open({ old: s.name, name: s.name, overview: s.overview, names: s.names, films: s.films,
-                  now: { poster: s.poster, fanart: s.fanart }, poster: fresh("poster"), fanart: fresh("fanart") });
+      this.open({ old: s.name, name: s.name, overview: s.overview, films: s.films,
+                  now: { poster: s.poster, fanart: s.fanart } });
     },
     takeOffer(o) {
       const s = o.into && this.sets.find((x) => x.name === o.into);
-      if (!s) { this.open({ name: o.name, overview: o.overview, names: o.names, films: o.films }); return; }
+      if (!s) {
+        this.open({ name: o.name, films: o.films });
+        this.edit.overview = this.tmdb.overview || "";
+        return;
+      }
       this.change(s);
       for (const p of o.films) this.edit.films[p] = true;
       this.edit.order.sort((a, b) => !!this.edit.films[b.path] - !!this.edit.films[a.path]);
@@ -84,7 +86,23 @@ document.addEventListener("alpine:init", () => {
     filmRows() {
       if (!this.edit) return [];
       const q = this.filter.trim().toLowerCase();
-      return this.edit.order.filter((f) => !q || (f.label + " " + f.folder).toLowerCase().includes(q));
+      return this.edit.order.filter((f) => !q
+        || [f.label, f.folder, f.set, ...this.partOf(f)].join(" ").toLowerCase().includes(q));
+    },
+    // Имена коллекции TMDb, чья это часть (первое — по-русски), — и у несобранных: по ним
+    // видно и ищется, какие фильмы друг к другу относятся.
+    partOf(f) { return ((this.t.tmdb || {})[f.tmdb] || { names: [] }).names; },
+    filmNote(f) {
+      if (f.set) return f.set === this.edit.old ? "" : `в «${f.set}»`;
+      const names = this.partOf(f);
+      return names.length ? `часть «${names[0].replace(/ \((коллекция|collection)\)$/i, "")}»` : "";
+    },
+    // Коллекция TMDb, если все отмеченные фильмы из неё одной: её имена — под названием,
+    // её картинки — пока нет своих.
+    get tmdb() {
+      const picked = this.edit ? this.t.films.filter((f) => this.edit.films[f.path]) : [];
+      const ids = new Set(picked.map((f) => f.tmdb));
+      return (ids.size === 1 && (this.t.tmdb || {})[picked[0].tmdb]) || { names: [] };
     },
 
     // Коротким путём, без окна: собрать как есть или взять имя из TMDb.
@@ -110,7 +128,14 @@ document.addEventListener("alpine:init", () => {
     },
 
     // --------------------------------------------------------- картинки --
-    shown(kind) { return this.edit[kind] ? this.edit[kind].thumb : this.edit.now[kind]; },
+    shown(kind) {
+      if (this.edit[kind]) return this.edit[kind].thumb;
+      return this.edit.now[kind] || (this.t.art_dir && this.tmdb[kind]) || "";
+    },
+    pictureNote(kind) {
+      if (this.edit[kind] && this.edit.now[kind]) return "заменит прежнюю";
+      return this.shown(kind) && !this.edit.now[kind] ? "запишется" : "";
+    },
     async openPictures(kind) {
       this.loading = true;
       try {

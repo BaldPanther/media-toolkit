@@ -67,9 +67,21 @@ def test_scan_lists_sets_and_films(env):
     assert st.jobs.last.to_dict()["tabs"] == ["sets"]
     s, = t["sets"]
     assert (s["name"], s["better"], s["count"], s["apart"], s["own"]) == (OLD, NEW, 2, 0, False)
-    assert s["names"] == [NEW, OLD] and s["titles"] == ["Рыбалка (1998)", "Охота (2000)"]
+    assert s["titles"] == ["Рыбалка (1998)", "Охота (2000)"]
     assert [f["label"] for f in t["films"]] == ["Sara (1997)", "Охота (2000)", "Рыбалка (1998)"]
     assert t["unready"] == 1 and t["offers"] == []
+
+
+def test_film_shows_its_tmdb_collection_even_when_not_gathered(env):
+    # «Мальчишник 2» один и в movie.nfo коллекции нет — а чья это часть, видно всё равно.
+    st, c, movies, art = env
+    film(movies / "Hangover 2 (2011)", 7, title="Мальчишник 2")
+    st.tabs["sets"].lookup.films[7] = (100, "en")
+    t = _scan(st, c)
+    f = {x["folder"]: x for x in t["films"]}
+    assert (f["Hangover 2 (2011)"]["set"], f["Hangover 2 (2011)"]["tmdb"]) == ("", 100)
+    assert f["Sara (1997)"]["tmdb"] == 0
+    assert t["tmdb"]["100"]["names"] == [NEW, OLD]             # первым — по-русски
 
 
 def test_rename_through_page(env, monkeypatch):

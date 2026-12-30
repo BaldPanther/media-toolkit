@@ -99,8 +99,8 @@
             <div class="field">
               <label for="s-name">Название</label>
               <input id="s-name" class="input" type="text" x-model="edit.name" spellcheck="false" placeholder="Например, Super Collection">
-              <div class="small muted row set-names" x-show="edit.names.length">Из TMDb:
-                <template x-for="n in edit.names" :key="n">
+              <div class="small muted row set-names" x-show="tmdb.names.length">Из TMDb:
+                <template x-for="n in tmdb.names" :key="n">
                   <button type="button" class="link" @click="edit.name = n" x-text="n"></button>
                 </template>
               </div>
@@ -117,7 +117,7 @@
                     <img :src="shown(k[0])" x-show="shown(k[0])" alt="">
                     <span class="faint" x-show="!shown(k[0])">нет</span>
                   </div>
-                  <div class="small art-label change-text" x-text="edit[k[0]] ? (edit.now[k[0]] ? 'заменит прежнюю' : 'запишется') : ''"></div>
+                  <div class="small art-label change-text" x-text="pictureNote(k[0])"></div>
                   <div class="art-actions">
                     <button type="button" class="btn btn-sm" @click="openPictures(k[0])" :disabled="loading || !t.art_dir"
                             :title="t.art_dir ? '' : 'Не задана папка картинок коллекций'">Выбрать…</button>
@@ -132,17 +132,17 @@
             <div class="row nowrap">
               <span class="label" x-text="'Фильмы: ' + selected().length"></span>
               <div class="spacer"></div>
-              <input class="input" type="text" x-model="filter" placeholder="Найти фильм" spellcheck="false" aria-label="Найти фильм">
+              <input class="input" type="text" x-model="filter" placeholder="Фильм или коллекция" spellcheck="false" aria-label="Найти фильм или коллекцию">
             </div>
             <div class="list set-list">
               <template x-for="f in filmRows()" :key="f.path">
                 <label class="list-item check" :title="f.folder">
                   <input type="checkbox" :checked="edit.films[f.path]" @change="edit.films[f.path] = $event.target.checked">
                   <span class="grow" x-text="f.label"></span>
-                  <span class="small faint" x-show="f.set && f.set !== edit.old" x-text="'в «' + f.set + '»'"></span>
+                  <span class="small faint" x-show="filmNote(f)" x-text="filmNote(f)" :title="filmNote(f)"></span>
                 </label>
               </template>
-              <div class="list-empty" x-show="!filmRows().length">Нет фильма с таким названием.</div>
+              <div class="list-empty" x-show="!filmRows().length">Нет такого фильма или коллекции.</div>
             </div>
             <span class="hint" x-show="t.unready" x-text="'Ещё не разложены и сюда не попали: ' + t.unready + '. Сначала - «Медиатека».'"></span>
           </div>

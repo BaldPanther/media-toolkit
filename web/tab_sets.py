@@ -106,9 +106,7 @@ class SetsTab:
             "apart": len(apart), "shell": bool(shells),
             "poster": self._picture(s, moviesets.POSTER),
             "fanart": self._picture(s, moviesets.FANART),
-            "fresh": self.defaults(s.films, [s.name]),
             "own": found is None and bool(self.lookup.films),
-            "names": _names(found),
             "better": moviesets.better_name(s, self.lookup, settings),
         }
 
@@ -122,12 +120,13 @@ class SetsTab:
             "tmdb_error": self.tmdb_error,
             "sets": [self._set_dict(s, settings) for s in self.sets],
             "offers": [{"name": o.name, "into": o.into, "films": [str(f.folder) for f in o.films],
-                        "titles": [f.label for f in o.films],
-                        "names": _names(self.lookup.of(o.films)),
-                        "overview": getattr(self.lookup.of(o.films), "overview", "")}
-                       for o in self.offers],
+                        "titles": [f.label for f in o.films]} for o in self.offers],
+            # `tmdb` — коллекция TMDb фильма, собран он в неё или нет: по ней в окне видно,
+            # чьи это части, и подставляются имя и картинки.
             "films": [{"path": str(f.folder), "label": f.label, "set": f.set_name,
-                       "folder": f.folder.name} for f in self.films],
+                       "folder": f.folder.name, "tmdb": self.lookup.set_id(f)} for f in self.films],
+            "tmdb": {i: {"names": _names(s), "overview": s.overview, "poster": s.poster, "fanart": s.fanart}
+                     for i, s in self.lookup.sets.items()},
         }
 
 
@@ -136,10 +135,8 @@ def _query(**params) -> str:
     return urlencode(params)
 
 
-def _names(found) -> list[str]:
-    """Имена коллекции в TMDb — подсказками под полем названия."""
-    if found is None:
-        return []
+def _names(found: moviesets.TmdbSet) -> list[str]:
+    """Имена коллекции в TMDb — подсказками под полем названия; первым — на языке описаний."""
     return list(dict.fromkeys(n for n in (found.names.get("local"), found.names.get("en")) if n))
 
 
